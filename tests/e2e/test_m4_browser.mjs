@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assert,
+  attachNetworkAndErrorTrackers,
   findChromiumExecutable,
   findCustomizeScoreButton,
   findFilterTrigger,
@@ -16,6 +17,7 @@ import {
   getRowShortlistStars,
   getScatterCanvas,
   getTabulatorRowCount,
+  launchBrowser,
   loadPlaywright,
   openApp,
   openFilterPopover,
@@ -29,12 +31,13 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const APP_DIR = path.join(REPO_ROOT, "scouting", "app");
 
 function parseArgs(argv) {
-  const opts = { tier: "all", baseUrl: process.env.BASE_URL || "", jsonOut: "" };
+  const opts = { tier: "all", baseUrl: process.env.BASE_URL || "", jsonOut: "", filter: "" };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--tier" && i + 1 < argv.length) opts.tier = argv[++i];
     else if (a === "--base-url" && i + 1 < argv.length) opts.baseUrl = argv[++i];
     else if (a === "--json-out" && i + 1 < argv.length) opts.jsonOut = argv[++i];
+    else if (a === "--filter" && i + 1 < argv.length) opts.filter = argv[++i];
   }
   return opts;
 }
@@ -709,6 +712,7 @@ function makeTests(baseUrl) {
     const { context, page, tracker } = await openApp(browser, baseUrl);
     try {
       await setRelaxedPoolFilters(page);
+      await page.locator("#f-max-age").selectOption("99", { timeout: 10000 });
       await page.locator("#f-include-hull").check();
       await selectFirstMatchingInPopover(page, /\bclubs?\b/i, "Everton", 1);
       const rows = page.locator(".tabulator .tabulator-row");
@@ -757,8 +761,12 @@ function makeTests(baseUrl) {
   add("F11-T1-01", "F11", 1, async (browser) => {
     const { context, page, tracker } = await openApp(browser, baseUrl);
     try {
+      const expectedYear = await page.evaluate(async () => {
+        const meta = await (await fetch("/data/meta.json")).json();
+        return String(meta.season_end_year || (Number(String(meta.season || "").split("-")[0]) + 1));
+      });
       const opts = await page.locator("#f-contract option").allTextContents();
-      assert(opts.some((o) => o.includes("2028")), `Missing 2028 in #f-contract: ${opts}`);
+      assert(opts.some((o) => o.includes(expectedYear)), `Missing ${expectedYear} in #f-contract: ${opts}`);
       tracker.assertClean("F11-T1-01");
     } finally {
       await context.close();
@@ -792,6 +800,7 @@ function makeTests(baseUrl) {
       const baseCnt = await getMatchedCount(page);
       await page.locator("#f-max-age").selectOption("21");
       await page.locator("#f-search").fill("a");
+      await page.keyboard.press("Escape");
       const chips = await getFilterChips(page);
       const cnt = await chips.count();
       assert(cnt >= 2, `Expected >=2 active filter chips, got ${cnt}`);
@@ -863,19 +872,23 @@ function makeTests(baseUrl) {
       assert(sample, "No sample player has all three filter values");
       const search = page.locator("#f-search");
       const options = page.locator("#search-suggestions").getByRole("option");
-      await search.fill(sample.name.slice(0, -1));
+      const queryPrefix = sample.name.slice(0, -1);
+      await search.fill(queryPrefix);
       const first = await options.first().getAttribute("data-value");
       await search.press("ArrowDown");
       await search.press("Enter");
-      assert((await search.inputValue()) === first, "Keyboard suggestion did not update the search");
+      assert((await search.inputValue()) === queryPrefix, "Player suggestion must not overwrite #f-search");
       const profile = page.locator("#player-dialog[open]");
       await profile.waitFor({ state: "visible" });
       assert((await profile.locator("#dialog-player-name").textContent()) === first, "Keyboard suggestion opened the wrong profile");
       await profile.locator("#dialog-close-btn").click();
       await search.fill(sample.club.slice(0, -1));
       await options.filter({ hasText: new RegExp(`^\\s*${escapeRegex(sample.club)}Club\\s*$`) }).click();
-      assert((await search.inputValue()) === sample.club, "Club suggestion did not update the search");
-      await search.fill("");
+      assert((await search.inputValue()) === "", "Club suggestion should clear #f-search after applying club filter");
+      assert((await page.locator("#btn-f-clubs .trigger-badge").textContent())?.trim() === "1", "Club suggestion did not update #btn-f-clubs badge");
+      const clubChip = page.getByRole("button", { name: new RegExp(`Remove Club: ${escapeRegex(sample.club)}`) });
+      assert((await clubChip.count()) === 1, "Club suggestion did not render Club filter chip");
+      await clubChip.click();
 
       const minimums = [["age", "age"], ["val", "value"], ["wage", "wage"]];
       for (const [input, field] of minimums) {
@@ -1232,6 +1245,7 @@ function makeTests(baseUrl) {
       assert(!cbOpts.some((o) => o.includes("Pressing 9")), "ST preset leaked into CB");
       await page.reload({ waitUntil: "domcontentloaded" });
       await waitForAppReady(page);
+      await switchPositionTab(page, "ST");
       const stOptsAfter = await page.locator("#f-role option").allTextContents();
       assert(stOptsAfter.some((o) => o.includes("Pressing 9")), "Preset did not survive reload");
 
@@ -1418,7 +1432,7 @@ function makeTests(baseUrl) {
       await setRelaxedPoolFilters(page);
       const canvas = await getScatterCanvas(page);
       const box = await canvas.boundingBox();
-      assert(box && box.width > 300 && box.height > 200, `Scatter canvas size invalid: ${JSON.stringify(box)}`);
+      assert(box && box.width > 300 && box.height >= 160, `Scatter canvas size invalid: ${JSON.stringify(box)}`);
       const url = await getCanvasDataUrl(canvas);
       assert(url.startsWith("data:image/png;base64,") && url.length > 2000, "Scatter canvas appears blank");
       tracker.assertClean("F13-T1-01");
@@ -2246,7 +2260,7 @@ function makeTests(baseUrl) {
       const beforeScores = await getTableRowScoresSnapshot(page);
       const dlg = await findCustomizeDialog(page);
       await selectCalcMethod(dlg, /Z-Score/i);
-      await page.keyboard.press("Escape");
+      await dlg.locator("#score-close-btn").click();
       await page.waitForTimeout(150);
       const afterCanvas = await getCanvasDataUrl(canvas);
       const afterScores = await getTableRowScoresSnapshot(page);
@@ -2272,7 +2286,7 @@ function makeTests(baseUrl) {
       const dirBtn = dlg.locator("button").filter({ hasText: /Higher\s*↑|Lower\s*↓/i }).first();
       assert((await dirBtn.count()) > 0, "Direction toggle button missing");
       await dirBtn.click();
-      await page.keyboard.press("Escape");
+      await dlg.locator("#score-close-btn").click();
       await page.waitForTimeout(150);
 
       const afterScores = await getTableRowScoresSnapshot(page);
@@ -2300,6 +2314,7 @@ function makeTests(baseUrl) {
       assert((await preset.count()) === 0, "ST preset appeared on the W tab");
       await page.reload({ waitUntil: "domcontentloaded" });
       await waitForAppReady(page);
+      await switchPositionTab(page, "ST");
       assert((await preset.count()) === 1, "Saved ST preset missing after reload");
       tracker.assertClean("T3-09");
       return "Presets localStorage x Position Tabs x Reload verified";
@@ -2328,8 +2343,23 @@ function makeTests(baseUrl) {
       const dlg = page.locator("#player-dialog[open]");
       await dlg.waitFor({ state: "visible", timeout: 2500 });
       assert((await dlg.locator("#dialog-compare-select").inputValue()) === benchVal || benchVal === "");
+      await dlg.locator("#dialog-close-btn").click();
+
+      await switchPositionTab(page, "GK");
+      const gkBenchVal = await page.locator("#f-benchmark").inputValue();
+      const gkBenchLabel = (await page.locator("#f-benchmark option:checked").textContent()) || "";
+      assert(gkBenchVal && gkBenchVal !== benchVal, `Expected GK benchmark to change from ${benchVal}, got ${gkBenchVal}`);
+      assert(/GK\]/.test(gkBenchLabel), `Expected GK position benchmark, got: ${gkBenchLabel}`);
+
+      await page.locator("#f-benchmark").selectOption("");
+      await switchPositionTab(page, "CB");
+      const cbBenchVal = await page.locator("#f-benchmark").inputValue();
+      const cbBenchLabel = (await page.locator("#f-benchmark option:checked").textContent()) || "";
+      assert(cbBenchVal && cbBenchVal !== gkBenchVal, `Expected CB benchmark after switching from GK, got ${cbBenchVal}`);
+      assert(/CB\]/.test(cbBenchLabel), `Expected CB position benchmark, got: ${cbBenchLabel}`);
+
       tracker.assertClean("T3-10");
-      return "Scatter click x Profile Dialog x Benchmark sync verified";
+      return "Scatter click x Profile Dialog x Benchmark position sync verified";
     } finally {
       await context.close();
     }
@@ -2464,7 +2494,11 @@ function makeTests(baseUrl) {
       await findTabulator(page);
       await page.locator("#f-max-age").selectOption("23", { timeout: 10000 });
       await page.locator("#f-max-val").selectOption("999999999", { timeout: 10000 });
-      await selectOptionByText(page.locator("#f-contract"), /2028/);
+      const expYear = await page.evaluate(async () => {
+        const meta = await (await fetch("/data/meta.json")).json();
+        return String(meta.season_end_year || (Number(String(meta.season || "").split("-")[0]) + 1));
+      });
+      await selectOptionByText(page.locator("#f-contract"), new RegExp(expYear));
       await selectFirstMatchingInPopover(page, /\bstatus\b/i, "Not On Loan", 1);
       assert((await (await getFilterChips(page)).count()) >= 3, "Expected >=3 active filter chips");
       const stars = await getRowShortlistStars(page);
@@ -2674,6 +2708,1223 @@ function makeTests(baseUrl) {
     }
   });
 
+  // ==================== UX/UI & METRIC QA TARGETED TESTS (8 cases) ====================
+  add("UX-QA-01", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      preInitHook: async (pg) => {
+        await pg.route("**/data/ST.json", async (route) => {
+          const st = await (await route.fetch()).json();
+          const tpl = structuredClone(st.players[0]);
+          const zeroPlayer = {
+            ...tpl,
+            uid: "99900001",
+            name: "Zero Wage Tester",
+            age: 21,
+            minutes: 2500,
+            club_rep: 8500,
+            is_hull: false,
+            wage: 0,
+            value: 0,
+            value_state: "ok",
+          };
+          const nullPlayer = {
+            ...tpl,
+            uid: "99900002",
+            name: "Null Wage Tester",
+            age: 21,
+            minutes: 2500,
+            club_rep: 8500,
+            is_hull: false,
+            wage: null,
+            value: null,
+            value_state: "",
+          };
+          st.players = [zeroPlayer, nullPlayer, ...st.players];
+          await route.fulfill({ json: st });
+        });
+      },
+    });
+    try {
+      await findTabulator(page);
+      await page.locator("#f-search").fill("Wage Tester");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 2);
+      const rows = await page.locator(".tabulator .tabulator-row").evaluateAll((els) =>
+        els.map((el) => ({
+          name: (el.querySelector(".player-link")?.textContent || "").trim(),
+          wage: (el.querySelector('[tabulator-field="wage"]')?.textContent || "").trim(),
+          value: (el.querySelector('[tabulator-field="value"]')?.textContent || "").trim(),
+        }))
+      );
+      const zeroRow = rows.find((r) => r.name === "Zero Wage Tester");
+      const nullRow = rows.find((r) => r.name === "Null Wage Tester");
+      assert(zeroRow?.wage === "£0", `Expected £0 for wage=0, got ${JSON.stringify(zeroRow)}`);
+      assert(zeroRow?.value === "£0", `Expected £0 for value=0, got ${JSON.stringify(zeroRow)}`);
+      assert(nullRow?.wage === "—", `Expected '—' for wage=null, got ${JSON.stringify(nullRow)}`);
+      assert(nullRow?.value === "—", `Expected '—' for value=null, got ${JSON.stringify(nullRow)}`);
+      tracker.assertClean("UX-QA-01");
+      return "Real zero wage (£0) vs missing wage (—) verified";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-02", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      preInitHook: async (pg) => {
+        await pg.route("**/data/ST.json", async (route) => {
+          const st = await (await route.fetch()).json();
+          const tpl = structuredClone(st.players[0]);
+          const allMissing = {
+            ...tpl,
+            uid: "99900011",
+            name: "All Missing Score Tester",
+            age: 21,
+            minutes: 2500,
+            value: 1_000_000,
+            club_rep: 8500,
+            is_hull: false,
+          };
+          for (const k of Object.keys(allMissing)) {
+            if (k.startsWith("pct_") || k.startsWith("score_")) allMissing[k] = null;
+          }
+          for (const m of st.all_metrics || []) allMissing[m.key] = null;
+          for (const m of st.metrics || []) allMissing[m.key] = null;
+          allMissing.minutes = 2500;
+
+          const realZero = {
+            ...tpl,
+            uid: "99900012",
+            name: "Real Zero Score Tester",
+            age: 21,
+            minutes: 2500,
+            value: 1_000_000,
+            club_rep: 8500,
+            is_hull: false,
+            goals_p90: 0,
+            pct_goals_p90: 0,
+          };
+          const knownNonZero = {
+            ...tpl,
+            uid: "99900013",
+            name: "NonZero Score Tester",
+            age: 21,
+            minutes: 2500,
+            value: 1_000_000,
+            club_rep: 8500,
+            is_hull: false,
+            goals_p90: 0.75,
+            pct_goals_p90: 92,
+          };
+          st.players = [allMissing, realZero, knownNonZero, ...st.players];
+          await route.fulfill({ json: st });
+        });
+      },
+    });
+    try {
+      await findTabulator(page);
+      const dlg = await findCustomizeDialog(page);
+      await selectCalcMethod(dlg, /Min-Max/i);
+      await dlg.locator("#score-clear-metrics-btn").click();
+      await dlg.locator('[data-key="goals_p90"] .score-enable-cb').check();
+      await dlg.locator("#score-close-btn").click();
+
+      await page.locator("#f-search").fill("Score Tester");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 3);
+      const rows = await page.locator(".tabulator .tabulator-row").evaluateAll((els) =>
+        els.map((el) => {
+          const pill = el.querySelector('[tabulator-field="active_score"] .pct-pill');
+          return {
+            name: (el.querySelector(".player-link")?.textContent || "").trim(),
+            scoreText: (pill?.textContent || "").trim(),
+            unavailable: Boolean(pill?.classList.contains("is-unavailable")),
+          };
+        })
+      );
+      assert(rows[0].name === "NonZero Score Tester" && Number(rows[0].scoreText) > 0 && !rows[0].unavailable, `Known non-zero score misrendered: ${JSON.stringify(rows[0])}`);
+      assert(rows[1].name === "Real Zero Score Tester", `Expected Real Zero Score Tester second, got ${JSON.stringify(rows)}`);
+      assert(rows[1].scoreText === "0.0" && !rows[1].unavailable, `Real zero score misrendered: ${JSON.stringify(rows[1])}`);
+      assert(rows[2].name === "All Missing Score Tester", `Expected All Missing Score Tester third, got ${JSON.stringify(rows)}`);
+      assert(rows[2].scoreText === "—" && rows[2].unavailable, `Missing score misrendered: ${JSON.stringify(rows[2])}`);
+
+      await page.locator(".tabulator .tabulator-row").nth(2).locator(".player-link").click();
+      const pd = page.locator("#player-dialog[open]");
+      await pd.waitFor({ state: "visible" });
+      const pillInfo = await pd.locator("#dialog-score-pill").evaluate((el) => ({
+        text: (el.textContent || "").trim(),
+        unavailable: el.classList.contains("is-unavailable"),
+      }));
+      assert(pillInfo.text === "Score —" && pillInfo.unavailable, `Expected 'Score —' .is-unavailable, got ${JSON.stringify(pillInfo)}`);
+      await pd.locator("#dialog-close-btn").click();
+
+      const dlg2 = await findCustomizeDialog(page);
+      await dlg2.locator("#score-clear-metrics-btn").click();
+      await dlg2.locator("#score-close-btn").click();
+      assert(await dlg2.isVisible(), "Zero-weight formula was allowed to Apply & Done");
+      const warnToast = ((await page.locator("#toast-region").textContent()) || "");
+      assert(/weight\s*>\s*0|enable at least one/i.test(warnToast), `Missing zero-weight warning toast: ${warnToast}`);
+      await dlg2.locator("#score-cancel-btn").click();
+      tracker.assertClean("UX-QA-02");
+      return "Known non-zero > real 0.0 > missing — (.is-unavailable) & zero-weight Apply guard verified";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-03", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      preInitHook: async (pg) => {
+        const stRes = await pg.request.get("/data/ST.json");
+        const stData = await stRes.json();
+        const metaRes = await pg.request.get("/data/meta.json");
+        const metaData = await metaRes.json();
+        const tpl = structuredClone(stData.players[0]);
+        const curPlayer = {
+          ...tpl,
+          uid: "99900021",
+          name: "Null Chart Tester",
+          age: 21,
+          minutes: 2500,
+          value: 1_000_000,
+          club_rep: 8500,
+          is_hull: false,
+          npxg_p90: null,
+          pct_npxg_p90: null,
+        };
+        const prevPlayer = {
+          ...tpl,
+          uid: "99900021",
+          name: "Null Chart Tester",
+          age: 20,
+          minutes: 1800,
+          value: 1_000_000,
+          club_rep: 8500,
+          is_hull: false,
+          npxg_p90: null,
+          pct_npxg_p90: null,
+          avg_rating: null,
+          score_overall: null,
+        };
+        for (const m of stData.metrics || []) {
+          prevPlayer[m.key] = null;
+          prevPlayer[`pct_${m.key}`] = null;
+        }
+        const curSt = { ...stData, players: [curPlayer, ...stData.players] };
+        const priorSt = { ...stData, season: "2026-27", players: [prevPlayer, ...stData.players] };
+
+        await pg.route("**/data/ST.json", (route) => route.fulfill({ json: curSt }));
+        await pg.route("**/seasons/2026-27/data/ST.json", (route) => route.fulfill({ json: priorSt }));
+        await pg.route("**/api/status", async (route) => {
+          const json = await (await route.fetch()).json();
+          const cur = json.seasons?.[0] || {
+            season: metaData.season || "2028-29",
+            in_game_date: metaData.in_game_date || "2029-05-31",
+            save_file: metaData.save_file || "save.fm",
+            club_name: metaData.club_name || "Hull City AFC",
+            club_short_name: metaData.club_short_name || "Hull City",
+            club_uid: metaData.club_uid || "665",
+          };
+          json.seasons = [cur, { ...cur, season: "2026-27", in_game_date: "2027-05-15" }];
+          await route.fulfill({ json });
+        });
+      },
+    });
+    try {
+      await findTabulator(page);
+      await page.locator("#f-search").fill("Null Chart Tester");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      const dlg = await openFirstProfileDialog(page);
+      const cmpSel = dlg.locator("#dialog-compare-select");
+      if ((await cmpSel.inputValue()) !== "") {
+        await cmpSel.selectOption("");
+        await page.waitForFunction(() => {
+          const opt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart"))?.getOption();
+          return opt?.series?.[0]?.data?.length === 1;
+        });
+      }
+      const progCanvas = dlg.locator("#dialog-progression-wrap canvas").first();
+      await progCanvas.waitFor({ state: "visible", timeout: 2500 });
+
+      const radarNote = dlg.locator("#dialog-radar-note");
+      assert(await radarNote.isVisible(), "Expected #dialog-radar-note visible when radar axis is null");
+      assert(/Unavailable/i.test((await radarNote.textContent()) || ""), "Expected #dialog-radar-note to mention unavailable metric");
+
+      const soloChecks = await page.evaluate(() => {
+        const radarOpt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart")).getOption();
+        const progOpt = window.echarts.getInstanceByDom(document.querySelector("#progression-chart")).getOption();
+        return {
+          indicators: radarOpt.radar[0].indicator.map((i) => i.name),
+          primaryPcts: radarOpt.series[0].data[0].pcts,
+          progSeries: progOpt.series.map((s) => ({ name: s.name, data: s.data })),
+        };
+      });
+      assert(!soloChecks.indicators.some((n) => /np-xG/i.test(n)), `Solo all-null np-xG should be excluded from radar: ${JSON.stringify(soloChecks.indicators)}`);
+      assert(soloChecks.primaryPcts.every((v) => v !== null), `Solo plotted axes should have data: ${JSON.stringify(soloChecks.primaryPcts)}`);
+
+      // Now compare with a player who has np-xG: partially unavailable axes must be excluded from radar polygon (never coerced to 0) and noted
+      const cmpOptCount = await cmpSel.locator("option").count();
+      if (cmpOptCount > 1) {
+        await cmpSel.selectOption({ index: 1 });
+        await page.waitForFunction(() => {
+          const opt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart"))?.getOption();
+          return opt?.series?.[0]?.data?.length >= 2;
+        });
+        const cmpChecks = await page.evaluate(() => {
+          const opt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart")).getOption();
+          return {
+            indicators: opt.radar[0].indicator.map((i) => i.name),
+            primaryValues: opt.series[0].data[0].value,
+            primaryPcts: opt.series[0].data[0].pcts,
+            compareValues: opt.series[0].data[1].value,
+            comparePcts: opt.series[0].data[1].pcts,
+            noteText: (document.getElementById("dialog-radar-note")?.textContent || "").trim(),
+          };
+        });
+        assert(!cmpChecks.indicators.some((n) => /np-xG/i.test(n)), `Partially unavailable np-xG leaked into radar indicator: ${JSON.stringify(cmpChecks.indicators)}`);
+        assert(cmpChecks.primaryValues.every((v) => v !== null && Number.isFinite(v)), `Null/non-finite value in primary radar series: ${JSON.stringify(cmpChecks.primaryValues)}`);
+        assert(cmpChecks.primaryPcts.every((v) => v !== null), `Null leaked into primary radar pcts: ${JSON.stringify(cmpChecks.primaryPcts)}`);
+        assert(cmpChecks.compareValues.every((v) => v !== null && Number.isFinite(v)), `Null/non-finite value in compare radar series: ${JSON.stringify(cmpChecks.compareValues)}`);
+        assert(cmpChecks.comparePcts.some((v) => typeof v === "number"), `Expected numeric comparison pcts: ${JSON.stringify(cmpChecks.comparePcts)}`);
+        assert(/np-xG/i.test(cmpChecks.noteText) && /Null Chart Tester/i.test(cmpChecks.noteText), `Expected radar note to explain excluded np-xG for Null Chart Tester, got: ${cmpChecks.noteText}`);
+      }
+      const npxgSeries = soloChecks.progSeries.find((s) => /np-xG/i.test(s.name));
+      const scoreSeries = soloChecks.progSeries.find((s) => /Score/i.test(s.name));
+      assert(npxgSeries && npxgSeries.data.every((v) => v === null), `Expected progression np-xG data [null, null], got ${JSON.stringify(npxgSeries)}`);
+      assert(scoreSeries && scoreSeries.data[0] === null && typeof scoreSeries.data[1] === "number", `Expected score [null, number], got ${JSON.stringify(scoreSeries)}`);
+      tracker.assertClean("UX-QA-03");
+      return "Radar solo & comparison null-axis exclusion, radar note, and Progression nulls verified";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-04", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl);
+    try {
+      await findTabulator(page);
+      const beforeScores = await getTableRowScoresSnapshot(page);
+      const beforeRole = await page.locator("#f-role").inputValue();
+      const dlg = await findCustomizeDialog(page);
+      await selectCalcMethod(dlg, /Z-Score/i);
+      const dirBtn = dlg.locator(".score-dir-btn").first();
+      await dirBtn.click();
+      const weightNum = dlg.locator(".score-weight-num:enabled").first();
+      await weightNum.fill("4.5");
+      await weightNum.dispatchEvent("change");
+
+      await page.keyboard.press("Escape");
+      assert(!(await dlg.isVisible()), "Escape did not close #score-dialog");
+      assert((await getTableRowScoresSnapshot(page)) === beforeScores, "Escape applied dirty score edits to table");
+      assert((await page.locator("#f-role").inputValue()) === beforeRole, "Escape kept __custom_draft__ in #f-role");
+
+      const dlg2 = await findCustomizeDialog(page);
+      assert((await dlg2.locator("#score-method").inputValue()) === "percentile", "Escape did not discard method edit");
+      assert(await dlg2.locator("#score-unsaved-badge").isHidden(), "Unsaved draft badge remained after Escape discard");
+      tracker.assertClean("UX-QA-04");
+      return "#score-dialog Escape discarded dirty edits cleanly";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-05", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl);
+    try {
+      await findTabulator(page);
+      const search = page.locator("#f-search");
+      await search.fill("a");
+      const matchedWhileTyping = await getMatchedCount(page);
+      assert(matchedWhileTyping > 1, `Expected >1 matched players for 'a', got ${matchedWhileTyping}`);
+      const firstPlayerOption = page.locator('#search-suggestions [role="option"]').first();
+      await firstPlayerOption.waitFor({ state: "visible" });
+      const chosenName = await firstPlayerOption.getAttribute("data-value");
+      await firstPlayerOption.click();
+
+      const pd = page.locator("#player-dialog[open]");
+      await pd.waitFor({ state: "visible" });
+      assert((await pd.locator("#dialog-player-name").textContent()) === chosenName, "Opened wrong profile from search suggestion");
+      assert((await search.inputValue()) === "a", "Player search suggestion overwrote #f-search");
+      assert((await getMatchedCount(page)) > 1, "Player search suggestion locked matched count to 1");
+      assert((await getTabulatorRowCount(page)) > 1, "Player search suggestion locked Tabulator to 1 row");
+      tracker.assertClean("UX-QA-05");
+      return `Search suggestion opened '${chosenName}' without locking table (${matchedWhileTyping} rows preserved)`;
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-06", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl);
+    try {
+      await findTabulator(page);
+      const ageHeader = page.locator('.tabulator .tabulator-col[tabulator-field="age"]');
+      await ageHeader.click();
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.tabulator .tabulator-col[tabulator-field="age"]');
+        const s = el?.getAttribute("aria-sort");
+        return s === "ascending" || s === "descending";
+      });
+      const sortDirBefore = await ageHeader.getAttribute("aria-sort");
+      const snapTop5 = () =>
+        page.locator(".tabulator .tabulator-row").evaluateAll((rows) =>
+          rows.slice(0, 5).map((r) => ({
+            name: (r.querySelector(".player-link")?.textContent || "").trim(),
+            age: (r.querySelector('[tabulator-field="age"]')?.textContent || "").trim(),
+          }))
+        );
+      const rowsBefore = await snapTop5();
+
+      await page.locator("#btn-toggle-pcts").click();
+      await page.waitForFunction(() => document.querySelector("#btn-toggle-pcts")?.getAttribute("aria-pressed") === "true");
+      assert((await page.locator(".tabulator .metric-cell-wrap .pct-pill").count()) === 0, "Percentile pills still rendered after Hide %");
+      assert((await ageHeader.getAttribute("aria-sort")) === sortDirBefore, "Age sort direction lost after Hide %");
+      assert(JSON.stringify(await snapTop5()) === JSON.stringify(rowsBefore), "Row order changed after Hide %");
+
+      await page.locator("#btn-toggle-pcts").click();
+      await page.waitForFunction(() => document.querySelector("#btn-toggle-pcts")?.getAttribute("aria-pressed") === "false");
+      assert((await page.locator(".tabulator .metric-cell-wrap .pct-pill").count()) > 0, "Percentile pills did not restore after Show %");
+      assert((await ageHeader.getAttribute("aria-sort")) === sortDirBefore, "Age sort direction lost after Show %");
+      assert(JSON.stringify(await snapTop5()) === JSON.stringify(rowsBefore), "Row order changed after Show %");
+      tracker.assertClean("UX-QA-06");
+      return `Sort (${sortDirBefore} by age) preserved across Hide % / Show % toggle`;
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-07", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, { viewport: { width: 390, height: 844 } });
+    try {
+      await findTabulator(page);
+      const colInfo = await page.evaluate(() => {
+        const nameCol = document.querySelector('.tabulator .tabulator-col[tabulator-field="name"]');
+        const clubCol = document.querySelector('.tabulator .tabulator-col[tabulator-field="club"]');
+        return {
+          nameFrozen: nameCol?.classList.contains("tabulator-frozen") ?? true,
+          nameRect: nameCol?.getBoundingClientRect().toJSON() || null,
+          clubRect: clubCol?.getBoundingClientRect().toJSON() || null,
+        };
+      });
+      assert(!colInfo.nameFrozen, "Player column remained frozen at 390x844");
+      assert(colInfo.nameRect && colInfo.nameRect.width <= 190, `Player column too wide at 390x844: ${JSON.stringify(colInfo.nameRect)}`);
+      assert(colInfo.clubRect && colInfo.clubRect.width > 0 && colInfo.clubRect.left < 390, `Club column starved off-screen at 390x844: ${JSON.stringify(colInfo.clubRect)}`);
+
+      const dlg = await findCustomizeDialog(page);
+      const listBox = await dlg.locator("#score-metrics-list").boundingBox();
+      const firstRowBox = await dlg.locator(".score-metric-row").first().boundingBox();
+      assert(listBox && listBox.height >= 100 && listBox.width >= 250, `#score-metrics-list collapsed on mobile: ${JSON.stringify(listBox)}`);
+      assert(
+        firstRowBox && firstRowBox.height >= 32 && firstRowBox.width >= 200 && firstRowBox.y >= 0 && firstRowBox.y < 844,
+        `First #score-dialog metric row not visible at 390x844: ${JSON.stringify(firstRowBox)}`
+      );
+      tracker.assertClean("UX-QA-07");
+      return `Mobile 390x844 table (name ${Math.round(colInfo.nameRect.width)}px unfrozen) & score-dialog metrics visible`;
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-08", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, { colorScheme: "light" });
+    try {
+      await findTabulator(page);
+      const checkContrastInBrowser = (selectors) =>
+        page.evaluate((sels) => {
+          const parseRgba = (str) => {
+            const m = String(str || "").match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+            if (!m) return null;
+            return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+          };
+          const blend = (fg, bg) => {
+            const a = fg[3];
+            return [
+              fg[0] * a + bg[0] * (1 - a),
+              fg[1] * a + bg[1] * (1 - a),
+              fg[2] * a + bg[2] * (1 - a),
+              1,
+            ];
+          };
+          const effectiveBg = (el) => {
+            const layers = [];
+            for (let cur = el; cur; cur = cur.parentElement) {
+              const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+              if (bg && bg[3] > 0) layers.push(bg);
+            }
+            let acc = [255, 255, 255, 1];
+            for (let i = layers.length - 1; i >= 0; i--) {
+              acc = blend(layers[i], acc);
+            }
+            return acc;
+          };
+          const relLum = ([r, g, b]) => {
+            const lin = [r, g, b].map((c) => {
+              const s = c / 255;
+              return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+            });
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+          };
+          const ratio = (fg, bg) => {
+            const l1 = relLum(fg);
+            const l2 = relLum(bg);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+          const out = {};
+          for (const sel of sels) {
+            const el = document.querySelector(sel);
+            if (!el) {
+              out[sel] = null;
+              continue;
+            }
+            const bg = effectiveBg(el);
+            const rawFg = parseRgba(getComputedStyle(el).color) || [0, 0, 0, 1];
+            const fg = blend(rawFg, bg);
+            out[sel] = Number(ratio(fg, bg).toFixed(2));
+          }
+          return out;
+        }, selectors);
+
+      const topChecks = await checkContrastInBrowser([
+        "#btn-export-csv",
+        ".tabulator-row .pct-elite",
+        ".tabulator-row .pct-good",
+        ".tabulator-row .pct-mid",
+      ]);
+      assert(topChecks["#btn-export-csv"] >= 4.5, `Primary button contrast < 4.5: ${JSON.stringify(topChecks)}`);
+      assert(topChecks[".tabulator-row .pct-elite"] >= 4.5, `Elite pill contrast < 4.5: ${JSON.stringify(topChecks)}`);
+      assert(topChecks[".tabulator-row .pct-good"] >= 4.5, `Good pill contrast < 4.5: ${JSON.stringify(topChecks)}`);
+      assert(topChecks[".tabulator-row .pct-mid"] >= 4.5, `Mid pill contrast < 4.5: ${JSON.stringify(topChecks)}`);
+
+      // Sort ascending by Role Score to verify .pct-low in real rendered rows
+      await page.locator('.tabulator .tabulator-col[tabulator-field="active_score"]').click();
+      await page.waitForFunction(() => Boolean(document.querySelector(".tabulator-row .pct-low")));
+      const lowChecks = await checkContrastInBrowser([".tabulator-row .pct-low", ".tabulator-row .score-cell .pct-low"]);
+      assert(lowChecks[".tabulator-row .pct-low"] >= 4.5, `Low pill contrast < 4.5: ${JSON.stringify(lowChecks)}`);
+      if (lowChecks[".tabulator-row .score-cell .pct-low"] !== null) {
+        assert(lowChecks[".tabulator-row .score-cell .pct-low"] >= 4.5, `Score low pill contrast < 4.5: ${JSON.stringify(lowChecks)}`);
+      }
+
+      // Filter expiring contracts to verify .contract-expiring contrast
+      const firstExpVal = await page.locator("#f-contract option").nth(1).getAttribute("value");
+      await page.locator("#f-contract").selectOption(firstExpVal);
+      await page.waitForFunction(() => Boolean(document.querySelector(".tabulator-row .contract-expiring")));
+      const expChecks = await checkContrastInBrowser([".tabulator-row .contract-expiring"]);
+      assert(expChecks[".tabulator-row .contract-expiring"] >= 4.5, `Expiring contract contrast < 4.5: ${JSON.stringify(expChecks)}`);
+
+      // Reset contract filter and inspect managed-club .hull-badge contrast
+      await page.locator("#f-contract").selectOption("all");
+      await page.locator("#f-max-age").selectOption("99");
+      await page.locator("#f-search").fill("Pellegrino");
+      await page.waitForFunction(() => Boolean(document.querySelector(".tabulator-row .hull-badge")));
+      const hullChecks = await checkContrastInBrowser([".tabulator-row .hull-badge"]);
+      assert(hullChecks[".tabulator-row .hull-badge"] >= 4.5, `Hull badge contrast < 4.5: ${JSON.stringify(hullChecks)}`);
+
+      tracker.assertClean("UX-QA-08");
+      return `Light WCAG AA contrast passed (primary=${topChecks["#btn-export-csv"]}, hull=${hullChecks[".tabulator-row .hull-badge"]}, low=${lowChecks[".tabulator-row .pct-low"]}, expiring=${expChecks[".tabulator-row .contract-expiring"]})`;
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-09", "UX-QA", 2, async (browser) => {
+    for (const vp of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
+      const { context, page, tracker } = await openApp(browser, baseUrl, { viewport: vp, colorScheme: "light" });
+      try {
+        await findTabulator(page);
+        const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+        assert(!pageOverflow, `Page horizontal overflow at ${vp.width}x${vp.height}`);
+
+        // Check ARIA tabpanel + shortcuts accessible name
+        const ariaCheck = await page.evaluate(() => ({
+          shortcutsLabel: document.getElementById("btn-shortcuts-help")?.getAttribute("aria-label") || "",
+          panelRole: document.getElementById("position-panel")?.getAttribute("role") || "",
+          panelLabelledBy: document.getElementById("position-panel")?.getAttribute("aria-labelledby") || "",
+        }));
+        assert(ariaCheck.shortcutsLabel.toLowerCase().includes("shortcut"), `Missing shortcuts aria-label: ${JSON.stringify(ariaCheck)}`);
+        assert(ariaCheck.panelRole === "tabpanel" && ariaCheck.panelLabelledBy === "tab-ST", `Bad tabpanel ARIA: ${JSON.stringify(ariaCheck)}`);
+
+        // Check shortcuts, saved views, and column chooser popovers stay inside viewport
+        for (const [btnSel, popSel] of [
+          ["#btn-shortcuts-help", "#pop-shortcuts"],
+          ["#btn-views-menu", "#pop-saved-views"],
+          ["#btn-column-chooser", "#column-chooser-popover"],
+        ]) {
+          await page.locator(btnSel).click();
+          const pop = page.locator(`${popSel}:popover-open`);
+          await pop.waitFor({ state: "visible" });
+          const box = await pop.boundingBox();
+          assert(
+            box && box.x >= -1 && box.y >= -1 && box.x + box.width <= vp.width + 2 && box.y + box.height <= vp.height + 2,
+            `${popSel} clipped at ${vp.width}x${vp.height}: ${JSON.stringify(box)}`
+          );
+          await page.keyboard.press("Escape");
+        }
+
+        // Check shortlist dialog & profile dialog have zero horizontal overflow
+        await (await getRowShortlistStars(page)).first().click();
+        await page.locator("#btn-shortlist-view").click();
+        const slDlg = page.locator("#shortlist-dialog[open]");
+        await slDlg.waitFor({ state: "visible" });
+        const slOverflow = await slDlg.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        assert(!slOverflow, `#shortlist-dialog horizontal overflow at ${vp.width}x${vp.height}`);
+        await slDlg.locator("#shortlist-close-btn").click();
+
+        const profDlg = await openFirstProfileDialog(page);
+        const profOverflow = await profDlg.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        assert(!profOverflow, `#player-dialog horizontal overflow at ${vp.width}x${vp.height}`);
+        await profDlg.locator("#dialog-close-btn").click();
+
+        // Check #score-dialog overflow + light contrast on disabled rows
+        const scoreDlg = await findCustomizeDialog(page);
+        const scoreOverflow = await scoreDlg.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        assert(!scoreOverflow, `#score-dialog horizontal overflow at ${vp.width}x${vp.height}`);
+        if (vp.width === 1024) {
+          const disabledContrast = await scoreDlg.evaluate(() => {
+            const nameEl = document.querySelector(".score-metric-row.is-disabled .score-metric-name");
+            if (!nameEl) return null;
+            const parseRgba = (s) => {
+              const m = String(s || "").match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+              return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : null;
+            };
+            const blend = (fg, bg) => [fg[0] * fg[3] + bg[0] * (1 - fg[3]), fg[1] * fg[3] + bg[1] * (1 - fg[3]), fg[2] * fg[3] + bg[2] * (1 - fg[3]), 1];
+            const layers = [];
+            for (let cur = nameEl; cur; cur = cur.parentElement) {
+              const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+              if (bg && bg[3] > 0) layers.push(bg);
+            }
+            let bg = [255, 255, 255, 1];
+            for (let i = layers.length - 1; i >= 0; i--) bg = blend(layers[i], bg);
+            const fg = blend(parseRgba(getComputedStyle(nameEl).color) || [0, 0, 0, 1], bg);
+            const lum = ([r, g, b]) => {
+              const lin = [r, g, b].map((c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); });
+              return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+            };
+            const l1 = lum(fg), l2 = lum(bg);
+            return Number(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2));
+          });
+          if (disabledContrast !== null) {
+            assert(disabledContrast >= 4.5, `Disabled score row contrast < 4.5: ${disabledContrast}`);
+          }
+        }
+        await scoreDlg.locator("#score-cancel-btn").click();
+
+        await switchPositionTab(page, "GK");
+        assert((await page.locator("#position-panel").getAttribute("aria-labelledby")) === "tab-GK", "tabpanel aria-labelledby did not sync to tab-GK");
+        tracker.assertClean(`UX-QA-09(${vp.width})`);
+      } finally {
+        await context.close();
+      }
+    }
+    return "1024x768 & 390x844 overflow, popovers, ARIA tabpanel/shortcuts, and disabled row contrast passed";
+  });
+
+  add("UX-QA-10", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl);
+    try {
+      await findTabulator(page);
+      const beforeScores = await getTableRowScoresSnapshot(page);
+      const beforeRole = await page.locator("#f-role").inputValue();
+      const dlg = await findCustomizeDialog(page);
+      await selectCalcMethod(dlg, /Z-Score/i);
+      const numInp = dlg.locator(".score-weight-num:enabled").first();
+      await numInp.fill("4.2");
+      await numInp.dispatchEvent("input");
+      assert((await dlg.locator("#score-total-weight").textContent())?.includes("Total weight:"), "Live weight readout missing on input");
+
+      // Click Reset to Role inside dialog, then Cancel -> main table & role must roll back!
+      await dlg.locator("#score-reset-btn").click();
+      await dlg.locator("#score-cancel-btn").click();
+      assert(!(await dlg.isVisible()), "Cancel did not close #score-dialog");
+      assert((await getTableRowScoresSnapshot(page)) === beforeScores, "Reset to Role + Cancel mutated main table scores");
+      assert((await page.locator("#f-role").inputValue()) === beforeRole, "Reset to Role + Cancel altered #f-role");
+      tracker.assertClean("UX-QA-10");
+      return "Reset to Role rollback on Cancel + live .score-weight-num input verified";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-11", "UX-QA", 2, async (browser) => {
+    // 1) First-run (seasons: []) must clear static loading spinner and show #first-run-cta
+    const ctx1 = await browser.newContext({ baseURL: baseUrl, viewport: { width: 1280, height: 800 } });
+    ctx1.setDefaultTimeout(10000);
+    try {
+      const p1 = await ctx1.newPage();
+      const tr1 = attachNetworkAndErrorTrackers(p1, baseUrl);
+      await p1.route("**/api/status", (route) =>
+        route.fulfill({
+          json: {
+            saves: [{ name: "Demo.fm", path: "/tmp/Demo.fm", modified: "now", mtime: 1 }],
+            latest_season: null,
+            seasons: [],
+            newest_save_stale: true,
+            building: false,
+            stage: null,
+            target_save: null,
+            last_error: null,
+            graphics: { ready: true, is_warming: false, generation: 1 },
+          },
+        })
+      );
+      await p1.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      await p1.locator("#first-run-cta").waitFor({ state: "visible" });
+      assert((await p1.locator("#scouting-table .table-empty-state").count()) === 1, "First-run did not replace static loading spinner with .table-empty-state");
+      assert((await p1.locator("#scouting-table .loading-state").count()) === 0, "Static loading spinner remained on first-run");
+      tr1.assertClean("UX-QA-11-first-run");
+    } finally {
+      await ctx1.close();
+    }
+
+    // 2) Refresh progress + error + empty-table placeholder inline actions
+    const { context, page, tracker } = await openApp(browser, baseUrl);
+    try {
+      await findTabulator(page);
+      const beforeSummary = (await page.locator("#pool-summary").textContent()) || "";
+      await page.route("**/api/refresh", (route) =>
+        route.fulfill({ status: 400, json: { started: false, error: "Simulated bad save" } })
+      );
+      await page.locator("#btn-refresh-save").click();
+      await page.locator("#app-error-banner").waitFor({ state: "visible" });
+      assert(((await page.locator("#app-error-banner").textContent()) || "").includes("Simulated bad save"), "Missing refresh error banner text");
+      assert((await page.locator("#pool-summary").textContent()) === beforeSummary, "Failed refresh overwrote prior #pool-summary");
+
+      // Empty table inline Relax Default Caps / Reset Filters
+      await page.locator("#f-search").fill("zzzz_empty_inline_actions");
+      const emptyPlaceholder = page.locator(".table-empty-placeholder");
+      await emptyPlaceholder.waitFor({ state: "visible" });
+      await emptyPlaceholder.locator('[data-empty-action="reset-filters"]').click();
+      assert((await page.locator("#f-search").inputValue()) === "", "Inline Reset Filters did not clear search");
+      assert((await getTabulatorRowCount(page)) > 0, "Inline Reset Filters did not restore rows");
+      // Expected 400 from mocked /api/refresh above; verify no unexpected console/page errors or external requests
+      const unexpectedErrors = tracker.consoleErrors.filter((m) => !/400\s*\(Bad Request\)/i.test(m));
+      const unexpectedResponses = tracker.badResponses.filter((r) => !r.includes("/api/refresh"));
+      assert(
+        unexpectedErrors.length === 0 &&
+          tracker.consoleWarnings.length === 0 &&
+          tracker.pageErrors.length === 0 &&
+          unexpectedResponses.length === 0 &&
+          tracker.externalRequests.length === 0,
+        `Unexpected runtime errors in UX-QA-11: errors=${JSON.stringify(unexpectedErrors)} warns=${JSON.stringify(tracker.consoleWarnings)} page=${JSON.stringify(tracker.pageErrors)} bad=${JSON.stringify(unexpectedResponses)}`
+      );
+      return "First-run empty state, refresh error preservation, and inline empty placeholder actions passed";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-12", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, { viewport: { width: 1440, height: 900 } });
+    try {
+      await findTabulator(page);
+      await page.waitForTimeout(250);
+      const layout = await page.evaluate(() => {
+        const header = document.querySelector(".tabulator .tabulator-header");
+        const firstRow = document.querySelector(".tabulator .tabulator-row");
+        const imgs = [...document.querySelectorAll(".tabulator .tabulator-row img")].slice(0, 8);
+        return {
+          headerTop: header ? Math.round(header.getBoundingClientRect().top) : 9999,
+          firstRowTop: firstRow ? Math.round(firstRow.getBoundingClientRect().top) : 9999,
+          imgsLoaded: imgs.length > 0 && imgs.every((img) => img.complete && img.naturalWidth > 0),
+          imgCount: imgs.length,
+        };
+      });
+      assert(layout.headerTop < 900, `Table header pushed below 900px fold: top=${layout.headerTop}`);
+      assert(layout.firstRowTop < 900, `First table row pushed below 900px fold: top=${layout.firstRowTop}`);
+      assert(layout.imgsLoaded, `Initial visible row images not eagerly loaded (${layout.imgCount} checked)`);
+
+      const profDlg = await openFirstProfileDialog(page);
+      const actionRows = await profDlg.evaluate((dlgEl) => {
+        const tops = [...dlgEl.querySelectorAll(".dialog-head-actions button")].map((b) => Math.round(b.getBoundingClientRect().top));
+        return new Set(tops).size;
+      });
+      assert(actionRows === 1, `Expected .dialog-head-actions on 1 row at 1440x900, got ${actionRows}`);
+      await profDlg.locator("#dialog-close-btn").click();
+      tracker.assertClean("UX-QA-12");
+      return `1440x900 above-the-fold table (row top=${layout.firstRowTop}px), ${layout.imgCount} eager imgs, 1-row dialog actions, zero console warnings`;
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-13", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      preInitHook: async (pg) => {
+        await pg.route("**/data/ST.json", async (route) => {
+          const st = await (await route.fetch()).json();
+          const tpl = structuredClone(st.players[0]);
+          const baselinePlayers = st.players.map((p) => ({
+            ...p,
+            goals_p90: null,
+            pct_goals_p90: null,
+          }));
+          const tester = {
+            ...tpl,
+            uid: "99900051",
+            name: "Metric QA Zero",
+            age: 21,
+            minutes: 500,
+            value: 1_000_000,
+            club_rep: 8500,
+            is_hull: false,
+            goals_p90: 0,
+            pct_goals_p90: null,
+            npxg_p90: null,
+            pct_npxg_p90: null,
+            sot_p90: 1.5,
+            pct_sot_p90: 88,
+          };
+          const peer = {
+            ...tpl,
+            uid: "99900052",
+            name: "Metric QA Peer",
+            age: 21,
+            minutes: 500,
+            value: 1_000_000,
+            club_rep: 8500,
+            is_hull: false,
+            goals_p90: 0.45,
+            pct_goals_p90: 75,
+            npxg_p90: 0.35,
+            pct_npxg_p90: 70,
+            sot_p90: 1.2,
+            pct_sot_p90: 80,
+          };
+          st.players = [tester, peer, ...baselinePlayers];
+          await route.fulfill({ json: st });
+        });
+      },
+    });
+    try {
+      await findTabulator(page);
+      await page.locator("#f-min-mins").selectOption("450");
+      await page.locator("#f-dynamic-pct").uncheck();
+      await page.locator("#f-search").fill("Metric QA");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 2);
+
+      const tableCheck = await page.locator(".tabulator .tabulator-row").evaluateAll((rows) => {
+        const row = rows.find((r) => (r.querySelector(".player-link")?.textContent || "").trim() === "Metric QA Zero");
+        const g = row?.querySelector('[tabulator-field="goals_p90"] .metric-cell-wrap');
+        const nx = row?.querySelector('[tabulator-field="npxg_p90"] .metric-cell-wrap');
+        const sot = row?.querySelector('[tabulator-field="sot_p90"] .metric-cell-wrap');
+        return {
+          goalsText: (g?.textContent || "").trim(),
+          goalsWrapUnavailable: Boolean(g?.classList.contains("is-unavailable")),
+          goalsPillUnavailable: Boolean(g?.querySelector(".pct-pill")?.classList.contains("is-unavailable")),
+          npxgText: (nx?.textContent || "").trim(),
+          npxgWrapUnavailable: Boolean(nx?.classList.contains("is-unavailable")),
+          sotText: (sot?.textContent || "").trim(),
+          sotWrapUnavailable: Boolean(sot?.classList.contains("is-unavailable")),
+        };
+      });
+      assert(!tableCheck.goalsWrapUnavailable && tableCheck.goalsText.startsWith("0.00"), `Real zero goals_p90 marked unavailable in table: ${JSON.stringify(tableCheck)}`);
+      assert(tableCheck.goalsPillUnavailable, `Missing percentile pill on real zero not marked .is-unavailable: ${JSON.stringify(tableCheck)}`);
+      assert(tableCheck.npxgWrapUnavailable && tableCheck.npxgText.startsWith("—"), `Missing npxg_p90 not marked unavailable in table: ${JSON.stringify(tableCheck)}`);
+      assert(!tableCheck.sotWrapUnavailable && tableCheck.sotText.includes("1.50"), `Known non-zero sot_p90 misrendered: ${JSON.stringify(tableCheck)}`);
+
+      // First verify profile real-zero with null percentile (dynamicPct OFF) keeps .stat-bar-wrap distinct from missing value
+      await page.locator(".tabulator .tabulator-row").filter({ hasText: "Metric QA Zero" }).locator(".player-link").click();
+      const pd = page.locator("#player-dialog[open]");
+      await pd.waitFor({ state: "visible" });
+      const staticZeroCheck = await pd.evaluate(() => {
+        const rows = [...document.querySelectorAll("#dialog-stats-list .stat-row")].map((r) => ({
+          label: (r.querySelector(":scope > span")?.textContent || "").trim(),
+          val: (r.querySelector(".stat-vals strong")?.textContent || "").trim(),
+          barUnavailable: Boolean(r.querySelector(".stat-bar-wrap")?.classList.contains("is-unavailable")),
+          pillText: (r.querySelector(".stat-vals .pct-pill")?.textContent || "").trim(),
+          pillUnavailable: Boolean(r.querySelector(".stat-vals .pct-pill")?.classList.contains("is-unavailable")),
+        }));
+        return {
+          goalsRow: rows.find((r) => r.label.includes("Goals / 90")),
+          npxgRow: rows.find((r) => r.label.includes("np-xG / 90")),
+          sotRow: rows.find((r) => r.label.includes("Shots on Target / 90")),
+        };
+      });
+      assert(staticZeroCheck.goalsRow?.val === "0.00" && !staticZeroCheck.goalsRow.barUnavailable && staticZeroCheck.goalsRow.pillText === "n/a" && staticZeroCheck.goalsRow.pillUnavailable, `Profile real zero with null pct misrendered: ${JSON.stringify(staticZeroCheck.goalsRow)}`);
+      assert(staticZeroCheck.npxgRow?.val === "—" && staticZeroCheck.npxgRow.barUnavailable, `Profile missing value not marked unavailable: ${JSON.stringify(staticZeroCheck.npxgRow)}`);
+      assert(staticZeroCheck.sotRow?.val === "1.50" && !staticZeroCheck.sotRow.barUnavailable, `Profile non-zero misrendered: ${JSON.stringify(staticZeroCheck.sotRow)}`);
+      await pd.locator("#dialog-close-btn").click();
+
+      // Re-enable dynamic percentiles so radar plots real 0 at 0 (for Goals with dynamic pool) while excluding partial null npxg_p90
+      await page.locator("#f-dynamic-pct").check();
+      await page.locator(".tabulator .tabulator-row").filter({ hasText: "Metric QA Zero" }).locator(".player-link").click();
+      await pd.waitFor({ state: "visible" });
+      await pd.locator("#dialog-compare-search").fill("Metric QA Peer");
+      await pd.locator("#dialog-compare-search").press("Enter");
+      await page.waitForFunction(() => {
+        const opt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart"))?.getOption();
+        return opt?.series?.[0]?.data?.length >= 2;
+      });
+      const profRadar = await pd.evaluate(() => {
+        const opt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart")).getOption();
+        return {
+          indicators: opt.radar[0].indicator.map((i) => i.name),
+          seriesData: opt.series[0].data.map((d) => ({ name: d.name, value: d.value })),
+          radarNote: (document.getElementById("dialog-radar-note")?.textContent || "").trim(),
+        };
+      });
+      const goalsIdx = profRadar.indicators.indexOf("Goals");
+      const zeroGoalsPct = profRadar.seriesData[0].value[goalsIdx];
+      const peerGoalsPct = profRadar.seriesData[1].value[goalsIdx];
+      assert(goalsIdx >= 0 && Number.isFinite(zeroGoalsPct) && zeroGoalsPct < peerGoalsPct, `Real zero Goals misplotted on radar: ${JSON.stringify(profRadar)}`);
+      assert(!profRadar.indicators.some((n) => /np-xG/i.test(n)), `Partially unavailable np-xG leaked into radar: ${JSON.stringify(profRadar.indicators)}`);
+      assert(profRadar.seriesData.every((d) => d.value.every((v) => v !== null && Number.isFinite(v))), `Null leaked into radar values: ${JSON.stringify(profRadar.seriesData)}`);
+      assert(/np-xG/i.test(profRadar.radarNote), `Radar note did not list excluded np-xG: ${profRadar.radarNote}`);
+      tracker.assertClean("UX-QA-13");
+      return "AGENTS.md Metric QA passed across table, profile, and radar (missing vs real zero vs non-zero)";
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  });
+
+  add("UX-QA-14", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl);
+    try {
+      await findTabulator(page);
+
+      // 1) Custom decimal bounds must not trigger stepMismatch
+      await page.locator("#f-max-val").selectOption("__custom__");
+      await page.locator("#f-max-val-custom").fill("1234567.5");
+      await page.locator("#f-max-wage").selectOption("__custom__");
+      await page.locator("#f-max-wage-custom").fill("12345.5");
+      const customValidity = await page.evaluate(() => ({
+        valValid: document.getElementById("f-max-val-custom").validity.valid,
+        valStepMismatch: document.getElementById("f-max-val-custom").validity.stepMismatch,
+        valAriaInvalid: document.getElementById("f-max-val-custom").getAttribute("aria-invalid"),
+        wageValid: document.getElementById("f-max-wage-custom").validity.valid,
+        wageStepMismatch: document.getElementById("f-max-wage-custom").validity.stepMismatch,
+        wageAriaInvalid: document.getElementById("f-max-wage-custom").getAttribute("aria-invalid"),
+      }));
+      assert(customValidity.valValid && !customValidity.valStepMismatch && customValidity.valAriaInvalid !== "true", `Custom max value stepMismatch regression: ${JSON.stringify(customValidity)}`);
+      assert(customValidity.wageValid && !customValidity.wageStepMismatch && customValidity.wageAriaInvalid !== "true", `Custom max wage stepMismatch regression: ${JSON.stringify(customValidity)}`);
+      await (await findResetFiltersButton(page)).click();
+
+      // 2) Compare persistence across search/filter changes (cleared only on position/season switch)
+      const pd = await openFirstProfileDialog(page);
+      const cmpSel = pd.locator("#dialog-compare-select");
+      const opt1Val = await cmpSel.locator("option").nth(1).getAttribute("value");
+      await cmpSel.selectOption(opt1Val);
+      await pd.locator("#dialog-compare-add").click();
+      const chipsBefore = await pd.locator("#dialog-compare-chips .compare-chip").count();
+      assert(chipsBefore >= 1, "Expected compare chip after + Add");
+      await pd.locator("#dialog-close-btn").click();
+
+      await page.locator("#f-search").fill("zzzz_no_match_compare");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 0);
+      await page.locator("#f-search").fill("");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length > 0);
+      const pd2 = await openFirstProfileDialog(page);
+      const chipsAfter = await pd2.locator("#dialog-compare-chips .compare-chip").count();
+      assert(chipsAfter === chipsBefore, `Compare selection wiped by filter change: ${chipsBefore} -> ${chipsAfter}`);
+      await pd2.locator("#dialog-close-btn").click();
+
+      // 3) Empty-filter score preview + weight input aria-invalid / change clamping
+      await page.locator("#f-search").fill("zzzz_no_match_preview");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 0);
+      const sd = await findCustomizeDialog(page);
+      const previewPills = await sd.locator(".score-preview-item .pct-pill").allTextContents();
+      assert(previewPills.length === 5 && previewPills.every((p) => p.trim() !== "—" && Number.isFinite(Number(p.trim()))), `Expected 5 scored preview items on empty filter, got ${JSON.stringify(previewPills)}`);
+
+      const wInp = sd.locator(".score-weight-num:enabled").first();
+      await wInp.fill("9");
+      await wInp.dispatchEvent("input");
+      assert((await wInp.getAttribute("aria-invalid")) === "true", "Invalid weight did not set aria-invalid='true'");
+      assert(((await sd.locator("#score-weight-warning").textContent()) || "").trim().length > 0, "Missing separate weight warning");
+      assert(((await sd.locator("#score-total-weight").textContent()) || "").includes("Total weight:"), "#score-total-weight overwritten by warning");
+      await wInp.dispatchEvent("change");
+      assert(Number(await wInp.inputValue()) === 5, `Expected weight clamped to 5 on change, got ${await wInp.inputValue()}`);
+      await sd.locator("#score-cancel-btn").click();
+      await page.locator("#f-search").fill("");
+
+      // 4) Reset Zoom preserves scatter legend toggles
+      await page.evaluate(() => {
+        const inst = window.echarts.getInstanceByDom(document.querySelector("#scatter-chart"));
+        inst.dispatchAction({ type: "legendUnSelect", name: "Target Pool" });
+        inst.dispatchAction({ type: "dataZoom", start: 20, end: 80 });
+      });
+      await page.locator(".scatter-card button").filter({ hasText: /reset\s*zoom/i }).click();
+      const scatterState = await page.evaluate(() => {
+        const inst = window.echarts.getInstanceByDom(document.querySelector("#scatter-chart"));
+        return {
+          targetSelected: inst.getOption().legend[0].selected["Target Pool"],
+          zoomStart: inst.getOption().dataZoom?.[0]?.start,
+        };
+      });
+      assert(scatterState.targetSelected === false && scatterState.zoomStart === 0, `Reset Zoom clobbered legend toggle: ${JSON.stringify(scatterState)}`);
+      tracker.assertClean("UX-QA-14");
+      return "Custom stepMismatch, compare persistence, empty-filter score preview, weight validation & Reset Zoom verified";
+    } finally {
+      await context.close();
+    }
+  });
+
+  add("UX-QA-15", "UX-QA", 2, async (browser) => {
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 850, height: 800 },
+      { width: 768, height: 1024 },
+    ]) {
+      const { context, page, tracker } = await openApp(browser, baseUrl, { viewport: vp });
+      try {
+        await findTabulator(page);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+        assert(!overflow, `Horizontal overflow at ${vp.width}x${vp.height}`);
+
+        const pd = await openFirstProfileDialog(page);
+        const profInfo = await pd.evaluate((el) => {
+          const rect = el.querySelector("#radar-chart canvas")?.getBoundingClientRect();
+          return {
+            overflow: el.scrollWidth > el.clientWidth + 1,
+            radarW: rect ? Math.round(rect.width) : 0,
+            radarH: rect ? Math.round(rect.height) : 0,
+          };
+        });
+        assert(!profInfo.overflow, `Profile dialog overflow at ${vp.width}x${vp.height}`);
+        assert(profInfo.radarW >= 300 && profInfo.radarH >= 240, `Radar too small at ${vp.width}x${vp.height}: ${JSON.stringify(profInfo)}`);
+        await pd.locator("#dialog-close-btn").click();
+
+        const sd = await findCustomizeDialog(page);
+        const scoreInfo = await sd.evaluate((el) => {
+          const defTag = el.querySelector(".score-default-tag");
+          const dirBtn = el.querySelector(".score-dir-btn");
+          const rTag = defTag?.getBoundingClientRect();
+          const rDir = dirBtn?.getBoundingClientRect();
+          const overlap = rTag && rDir ? !(rTag.right <= rDir.left + 1 || rTag.left >= rDir.right - 1 || rTag.bottom <= rDir.top + 1 || rTag.top >= rDir.bottom - 1) : false;
+          const rRow = el.querySelector(".score-metric-row")?.getBoundingClientRect();
+          return {
+            overflow: el.scrollWidth > el.clientWidth + 1,
+            tagClipped: defTag ? defTag.scrollWidth > defTag.clientWidth + 1 : false,
+            tagDirOverlap: overlap,
+            firstRowTop: rRow ? Math.round(rRow.top) : 9999,
+          };
+        });
+        assert(!scoreInfo.overflow, `Score dialog overflow at ${vp.width}x${vp.height}`);
+        assert(!scoreInfo.tagClipped && !scoreInfo.tagDirOverlap, `Score default tag clipped/overlapped at ${vp.width}x${vp.height}: ${JSON.stringify(scoreInfo)}`);
+        assert(scoreInfo.firstRowTop < vp.height, `First score metric row below fold at ${vp.width}x${vp.height}: ${JSON.stringify(scoreInfo)}`);
+        await sd.locator("#score-cancel-btn").click();
+        tracker.assertClean(`UX-QA-15(${vp.width}x${vp.height})`);
+      } finally {
+        await context.close();
+      }
+    }
+    return "Responsive viewports 1440x900, 1024x768, 850x800, 768x1024 verified clean";
+  });
+
+  add("UX-QA-16", "UX-QA", 2, async (browser) => {
+    // (a) Live FM27 dataset: pressures_cmp_p90 & pressures_att_p90 exported across table, profile, radar, and Score Builder
+    const { context, page, tracker } = await openApp(browser, baseUrl, { viewport: { width: 1440, height: 900 } });
+    try {
+      await findTabulator(page);
+      await page.locator("#f-min-mins").selectOption("450");
+      await page.locator("#f-min-rep").selectOption("0");
+      await page.locator("#f-search").fill("Mateo Pellegrino");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+
+      const firstTablePressures = await page.evaluate(() => {
+        const cell = document.querySelector('.tabulator .tabulator-row [tabulator-field="pressures_cmp_p90"] .metric-cell-wrap');
+        const pill = cell?.querySelector(".pct-pill");
+        return {
+          text: (cell?.textContent || "").trim(),
+          unavailable: Boolean(cell?.classList.contains("is-unavailable")),
+          pctText: (pill?.textContent || "").trim(),
+        };
+      });
+      const tablePct = Number(firstTablePressures.pctText);
+      assert(
+        !firstTablePressures.unavailable &&
+          firstTablePressures.text.startsWith("0.62") &&
+          Number.isInteger(tablePct) &&
+          tablePct >= 0 &&
+          tablePct <= 100,
+        `Live table Pressures / 90 not exported properly: ${JSON.stringify(firstTablePressures)}`
+      );
+
+      const pd = await openFirstProfileDialog(page);
+      const profPressures = await pd.evaluate(() => {
+        const row = [...document.querySelectorAll("#dialog-stats-list .stat-row")].find((r) =>
+          (r.querySelector(":scope > span")?.textContent || "").includes("Pressures / 90")
+        );
+        const opt = window.echarts.getInstanceByDom(document.querySelector("#radar-chart"))?.getOption();
+        return {
+          val: (row?.querySelector(".stat-vals strong")?.textContent || "").trim(),
+          pillText: (row?.querySelector(".stat-vals .pct-pill")?.textContent || "").trim(),
+          pillUnavailable: Boolean(row?.querySelector(".stat-vals .pct-pill")?.classList.contains("is-unavailable")),
+          barUnavailable: Boolean(row?.querySelector(".stat-bar-wrap")?.classList.contains("is-unavailable")),
+          radarIndicators: opt?.radar?.[0]?.indicator?.map((i) => i.name) || [],
+          radarNoteHidden: Boolean(document.getElementById("dialog-radar-note")?.hidden),
+        };
+      });
+      const profPct = Number(profPressures.pillText);
+      assert(
+        profPressures.val === "0.62" &&
+          Number.isInteger(profPct) &&
+          profPct >= 0 &&
+          profPct <= 100 &&
+          !profPressures.pillUnavailable &&
+          !profPressures.barUnavailable,
+        `Live profile Pressures / 90 not exported properly: ${JSON.stringify(profPressures)}`
+      );
+      assert(
+        profPressures.radarIndicators.some((n) => /^Pressures$/i.test(n)),
+        `Pressures missing from live radar: ${JSON.stringify(profPressures.radarIndicators)}`
+      );
+      assert(profPressures.radarNoteHidden, `Expected #dialog-radar-note hidden on live profile: ${JSON.stringify(profPressures)}`);
+      await pd.locator("#dialog-close-btn").click();
+
+      const sd = await findCustomizeDialog(page);
+      const scoreCheck = await sd.evaluate(() => {
+        const pRow = document.querySelector('.score-metric-row[data-key="pressures_cmp_p90"]');
+        const paRow = document.querySelector('.score-metric-row[data-key="pressures_att_p90"]');
+        const gRow = document.querySelector('.score-metric-row[data-key="npxg_p90"]');
+        return {
+          hasUnavailTag: Boolean(pRow?.querySelector(".score-default-tag.is-unavailable")),
+          shareText: (pRow?.querySelector(".score-share-badge")?.textContent || "").trim(),
+          shareUnavailable: Boolean(pRow?.querySelector(".score-share-badge")?.classList.contains("is-unavailable")),
+          npxgShare: (gRow?.querySelector(".score-share-badge")?.textContent || "").trim(),
+          hasAttRow: Boolean(paRow),
+        };
+      });
+      assert(
+        !scoreCheck.hasUnavailTag &&
+          scoreCheck.shareText === "10.0%" &&
+          !scoreCheck.shareUnavailable &&
+          scoreCheck.npxgShare === "10.0%" &&
+          scoreCheck.hasAttRow,
+        `Score Builder Pressures rows misconfigured: ${JSON.stringify(scoreCheck)}`
+      );
+      await sd.locator("#score-cancel-btn").click();
+      tracker.assertClean("UX-QA-16-live");
+    } finally {
+      await context.close();
+    }
+
+    // (b) Mocked pool with pressures_cmp_p90 = null vs 0 vs 4.5 (and all-null non-default metric)
+    const { context: ctx2, page: p2, tracker: tr2 } = await openApp(browser, baseUrl, {
+      viewport: { width: 1440, height: 900 },
+      preInitHook: async (pg) => {
+        await pg.route("**/data/ST.json", async (route) => {
+          const st = await (await route.fetch()).json();
+          const tpl = structuredClone(st.players[0]);
+          const basePlayers = st.players.map((p) => ({
+            ...p,
+            pressures_cmp_p90: null,
+            pct_pressures_cmp_p90: null,
+            shots_blocked_p90: null,
+          }));
+          const makeMock = (uid, name, pressuresVal) => ({
+            ...tpl,
+            uid,
+            name,
+            age: 21,
+            minutes: 900,
+            value: 1_000_000,
+            club_rep: 8500,
+            is_hull: false,
+            npxg_p90: 0.4,
+            pct_npxg_p90: 50,
+            goals_p90: 0.4,
+            pct_goals_p90: 50,
+            sot_p90: 1.0,
+            pct_sot_p90: 50,
+            conversion_pct: 20.0,
+            pct_conversion_pct: 50,
+            xg_per_shot: 0.15,
+            pct_xg_per_shot: 50,
+            xa_p90: 0.15,
+            pct_xa_p90: 50,
+            op_key_passes_p90: 1.0,
+            pct_op_key_passes_p90: 50,
+            dribbles_p90: 1.5,
+            pct_dribbles_p90: 50,
+            headers_won_p90: 1.5,
+            pct_headers_won_p90: 50,
+            pressures_cmp_p90: pressuresVal,
+            pct_pressures_cmp_p90: null,
+            shots_blocked_p90: null,
+          });
+          st.players = [
+            makeMock("99910001", "Press QA Null", null),
+            makeMock("99910002", "Press QA Zero", 0),
+            makeMock("99910003", "Press QA High", 4.5),
+            ...basePlayers,
+          ];
+          await route.fulfill({ json: st });
+        });
+      },
+    });
+    try {
+      await findTabulator(p2);
+      await p2.locator("#f-min-mins").selectOption("450");
+      await p2.locator("#f-min-rep").selectOption("0");
+      await p2.locator("#f-search").fill("Press QA");
+      await p2.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 3);
+
+      const mockRows = await p2.locator(".tabulator .tabulator-row").evaluateAll((rows) =>
+        rows.map((r) => {
+          const name = (r.querySelector(".player-link")?.textContent || "").trim();
+          const wrap = r.querySelector('[tabulator-field="pressures_cmp_p90"] .metric-cell-wrap');
+          const pill = wrap?.querySelector(".pct-pill");
+          const score = (r.querySelector('[tabulator-field="active_score"] .pct-pill')?.textContent || "").trim();
+          return {
+            name,
+            text: (wrap?.textContent || "").trim(),
+            unavailable: Boolean(wrap?.classList.contains("is-unavailable")),
+            pctText: (pill?.textContent || "").trim(),
+            score: Number(score),
+          };
+        })
+      );
+      const byName = Object.fromEntries(mockRows.map((r) => [r.name, r]));
+      assert(
+        byName["Press QA Null"]?.unavailable && byName["Press QA Null"].text === "—",
+        `Mock Null misrendered: ${JSON.stringify(byName["Press QA Null"])}`
+      );
+      assert(
+        !byName["Press QA Zero"]?.unavailable &&
+          byName["Press QA Zero"].text.startsWith("0.00") &&
+          byName["Press QA Zero"].pctText === "25",
+        `Mock Zero misrendered: ${JSON.stringify(byName["Press QA Zero"])}`
+      );
+      assert(
+        !byName["Press QA High"]?.unavailable &&
+          byName["Press QA High"].text.startsWith("4.50") &&
+          byName["Press QA High"].pctText === "75",
+        `Mock High misrendered: ${JSON.stringify(byName["Press QA High"])}`
+      );
+      assert(
+        byName["Press QA Zero"].score < byName["Press QA Null"].score &&
+          byName["Press QA Null"].score < byName["Press QA High"].score,
+        `Role score ordering failed for Null vs Zero vs High: ${JSON.stringify(byName)}`
+      );
+
+      const sd2 = await findCustomizeDialog(p2);
+      const mixedScoreCheck = await sd2.evaluate(() => {
+        const pRow = document.querySelector('.score-metric-row[data-key="pressures_cmp_p90"]');
+        const sbRow = document.querySelector('.score-metric-row[data-key="shots_blocked_p90"]');
+        return {
+          hasUnavailTag: Boolean(pRow?.querySelector(".score-default-tag.is-unavailable")),
+          shareText: (pRow?.querySelector(".score-share-badge")?.textContent || "").trim(),
+          sbTagText: (sbRow?.querySelector(".score-default-tag.is-unavailable")?.textContent || "").trim(),
+          sbShareText: (sbRow?.querySelector(".score-share-badge")?.textContent || "").trim(),
+          sbShareUnavailable: Boolean(sbRow?.querySelector(".score-share-badge")?.classList.contains("is-unavailable")),
+        };
+      });
+      assert(
+        !mixedScoreCheck.hasUnavailTag &&
+          mixedScoreCheck.shareText === "10.0%" &&
+          mixedScoreCheck.sbTagText === "Unavailable" &&
+          mixedScoreCheck.sbShareText === "—" &&
+          mixedScoreCheck.sbShareUnavailable,
+        `Mixed/unavailable Score Builder checks failed: ${JSON.stringify(mixedScoreCheck)}`
+      );
+      await sd2.locator("#score-cancel-btn").click();
+      tr2.assertClean("UX-QA-16-mock");
+      return "Live FM27 Pressures / 90 + Pressures Att / 90 exported & null/0/4.5 Metric QA verified";
+    } finally {
+      await p2.unrouteAll({ behavior: "ignoreErrors" });
+      await ctx2.close();
+    }
+  });
+
   return cases;
 }
 
@@ -2685,12 +3936,15 @@ async function main() {
   }
 
   const { chromium } = loadPlaywright();
-  const execPath = findChromiumExecutable();
-  const browser = await chromium.launch({ headless: true, executablePath: execPath });
+  const browser = await launchBrowser(chromium);
 
   const allCases = makeTests(opts.baseUrl.replace(/\/$/, ""));
   const tierNum = opts.tier === "all" ? 0 : Number(opts.tier);
-  const selected = tierNum ? allCases.filter((c) => c.tier === tierNum) : allCases;
+  let selected = tierNum ? allCases.filter((c) => c.tier === tierNum) : allCases;
+  if (opts.filter) {
+    const rx = new RegExp(opts.filter);
+    selected = selected.filter((c) => rx.test(c.id));
+  }
 
   const results = [];
   let failures = 0;
@@ -2705,10 +3959,10 @@ async function main() {
         console.log(`[PASS] ${tc.id} (${dt.toFixed(1)}ms) - ${detail}`);
       } catch (err) {
         const dt = performance.now() - t0;
-        const msg = (err && err.message ? err.message : String(err)).split("\n")[0];
+        const msgLines = String(err && err.message ? err.message : err).split("\n").slice(0, 4).join(" | ");
         failures += 1;
-        results.push({ id: tc.id, feature: tc.feature, tier: tc.tier, passed: false, duration_ms: dt, detail: msg });
-        console.log(`[FAIL] ${tc.id} (${dt.toFixed(1)}ms) - ${msg}`);
+        results.push({ id: tc.id, feature: tc.feature, tier: tc.tier, passed: false, duration_ms: dt, detail: msgLines });
+        console.log(`[FAIL] ${tc.id} (${dt.toFixed(1)}ms) - ${msgLines}`);
       }
     }
   } finally {

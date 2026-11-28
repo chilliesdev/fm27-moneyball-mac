@@ -1,3 +1,4 @@
+import { METHOD_LABELS } from "./constants.js";
 import { els, state } from "./state.js";
 import { escapeHtml } from "./utils.js";
 
@@ -153,7 +154,7 @@ export function scoreMetric(val, method, higher, dist, fallbackPct, defaultHighe
   const x = Number(val);
   if (!Number.isFinite(x)) return null;
   if (!dist || dist.n === 0) {
-    if (fallbackPct !== null && fallbackPct !== undefined) {
+    if (method === "percentile" && fallbackPct !== null && fallbackPct !== undefined) {
       return higher === defaultHigher ? fallbackPct : 100 - fallbackPct;
     }
     return null;
@@ -177,13 +178,70 @@ export function scoreMetric(val, method, higher, dist, fallbackPct, defaultHighe
   return Math.max(0, Math.min(100, Math.round(pct)));
 }
 
+export function getActiveScoreConfig(dataset) {
+  if (!dataset) return null;
+  if (dataset.position === state.pos && state.scoreConfig) return state.scoreConfig;
+  if (state.customDrafts?.[dataset.position]) return state.customDrafts[dataset.position];
+  return buildScoreConfigFromRole(dataset, "overall", "percentile");
+}
+
+export function getActiveScoreMeta(dataset) {
+  const cfg = getActiveScoreConfig(dataset);
+  if (!cfg) return null;
+  const method = cfg.method || "percentile";
+  const methodLabel = METHOD_LABELS[method] || "Percentile";
+  let label = "Overall Moneyball Score";
+  if (cfg.roleSlug === "__custom_draft__") {
+    const basePreset = cfg.presetId ? getPosPresets(dataset.position).find((p) => p.id === cfg.presetId) : null;
+    label = basePreset ? `${basePreset.name} (Draft)` : "Custom (Unsaved)";
+  } else if (cfg.roleSlug?.startsWith("custom:")) {
+    const presetId = cfg.roleSlug.slice(7);
+    label = getPosPresets(dataset.position).find((p) => p.id === presetId)?.name || "Custom Preset";
+  } else if (cfg.roleSlug && cfg.roleSlug !== "overall") {
+    label = dataset.roles?.[cfg.roleSlug]?.label || cfg.roleSlug;
+  }
+  return { roleSlug: cfg.roleSlug, label, method, methodLabel };
+}
+
+export function resolvePlayerActiveScore(player, dataset, baseline) {
+  if (!player || !dataset) {
+    return { score: null, hasScoreContext: false, meta: null };
+  }
+  const meta = getActiveScoreMeta(dataset);
+  if (Object.prototype.hasOwnProperty.call(player, "active_score")) {
+    return { score: player.active_score, hasScoreContext: true, meta };
+  }
+  const cfg = getActiveScoreConfig(dataset);
+  const catalog = getMetricCatalog(dataset);
+  const method = cfg?.method || "percentile";
+  const enabledItems = (cfg?.metrics || []).filter((m) => m.enabled);
+  let totalWeight = 0;
+  for (const item of enabledItems) totalWeight += item.weight;
+  if (totalWeight <= 0) {
+    return { score: null, hasScoreContext: true, meta };
+  }
+  let weightedSum = 0;
+  let usedWeight = 0;
+  for (const item of enabledItems) {
+    const catMeta = catalog.byKey.get(item.key);
+    const defaultHigher = catMeta?.higher_is_better ?? true;
+    const dist = getMetricDist(dataset, baseline, item.key);
+    const rawVal = scoreMetric(player[item.key], method, item.higher_is_better, dist, player[`pct_${item.key}`], defaultHigher);
+    if (rawVal === undefined || rawVal === null) continue;
+    weightedSum += rawVal * item.weight;
+    usedWeight += item.weight;
+  }
+  const score = usedWeight > 0 ? Math.round((weightedSum / usedWeight) * 10) / 10 : null;
+  return { score, hasScoreContext: true, meta };
+}
+
 export function getPlayerMetricPct(player, key, dataset, baseline) {
   if (player?.active_pcts && Object.prototype.hasOwnProperty.call(player.active_pcts, key)) {
     return player.active_pcts[key];
   }
   const catalog = getMetricCatalog(dataset);
   const meta = catalog.byKey.get(key);
-  const config = dataset.position === state.pos ? state.scoreConfig : null;
+  const config = getActiveScoreConfig(dataset);
   const cfgItem = config?.metrics.find((m) => m.key === key);
   const higher = cfgItem ? cfgItem.higher_is_better : (meta?.higher_is_better ?? true);
   const method = config?.method || "percentile";
@@ -315,7 +373,7 @@ export function computePoolRows(dataset, scalar, matchesFn) {
       }
     }
 
-    let activeScore = 0;
+    let activeScore = null;
     if (totalWeight > 0) {
       let weightedSum = 0;
       let usedWeight = 0;

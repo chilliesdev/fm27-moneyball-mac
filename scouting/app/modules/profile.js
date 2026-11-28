@@ -1,8 +1,14 @@
-import { collator } from "./constants.js";
-import { els, saveShortlist, state } from "./state.js";
+import { POS_LABELS, collator, getMetricDescription } from "./constants.js";
+import { els, saveShortlist, seasonEndYear, state } from "./state.js";
 import { getProfileDisplayMetrics, renderPlayerProgression, renderRadar } from "./charts.js";
 import { readScalarFilters } from "./filters.js";
-import { getBaselinePool, getPlayerMetricPct } from "./scoring.js";
+import {
+  getActiveScoreConfig,
+  getActiveScoreMeta,
+  getBaselinePool,
+  getPlayerMetricPct,
+  resolvePlayerActiveScore,
+} from "./scoring.js";
 import {
   clubImgUrl,
   clubNameOf,
@@ -20,7 +26,15 @@ import {
 
 function renderProfileFacts(element, facts) {
   element.innerHTML = facts
-    .map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value ?? "—")}</dd></div>`)
+    .map((item) => {
+      if (Array.isArray(item)) {
+        const [label, value] = item;
+        return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value ?? "—")}</dd></div>`;
+      }
+      const { label, value, html } = item;
+      const body = html !== undefined ? html : escapeHtml(value ?? "—");
+      return `<div><dt>${escapeHtml(label)}</dt><dd>${body}</dd></div>`;
+    })
     .join("");
 }
 
@@ -36,15 +50,24 @@ function getOrderedTableRows() {
   return state.filtered || [];
 }
 
-function updatePrevNextButtons(player, dataset) {
+function updatePrevNextButtons(player, dataset, season = state.season) {
   if (!els.dialogPrevPlayer || !els.dialogNextPlayer) return;
-  const rows = dataset ? getOrderedTableRows() : [];
+  const sameContext =
+    Boolean(dataset) && dataset.position === state.pos && (season ?? state.season) === state.season;
+  const rows = sameContext ? getOrderedTableRows() : [];
   const idx = rows.findIndex((r) => r.uid === player.uid);
-  const canStep = Boolean(dataset) && idx >= 0 && rows.length > 1;
+  const canStep = sameContext && idx >= 0 && rows.length > 1;
   els.dialogPrevPlayer.disabled = !canStep || idx <= 0;
   els.dialogNextPlayer.disabled = !canStep || idx >= rows.length - 1;
+  if (!sameContext || idx < 0) {
+    els.dialogPrevPlayer.title = "Player is not in the current filtered table";
+    els.dialogNextPlayer.title = "Player is not in the current filtered table";
+  } else {
+    els.dialogPrevPlayer.title = idx <= 0 ? "At first player in table" : "Previous player in table (Left Arrow)";
+    els.dialogNextPlayer.title = idx >= rows.length - 1 ? "At last player in table" : "Next player in table (Right Arrow)";
+  }
   if (els.dialogRowPos) {
-    if (Boolean(dataset) && idx >= 0) {
+    if (sameContext && idx >= 0) {
       els.dialogRowPos.textContent = `${idx + 1} / ${rows.length}`;
       els.dialogRowPos.hidden = false;
     } else {
@@ -57,11 +80,17 @@ function updatePrevNextButtons(player, dataset) {
 export function stepPlayerDialog(delta, loadPositionFn) {
   const active = state.activeProfile;
   if (!active?.dataset) return;
+  if (active.dataset.position !== state.pos || (active.season ?? state.season) !== state.season) return;
   const rows = getOrderedTableRows();
   const idx = rows.findIndex((r) => r.uid === active.player.uid);
   const next = rows[idx + delta];
   if (!next) return;
-  openPlayerDialog(next, active.dataset, active.season, loadPositionFn, { preserveCompare: true });
+  openPlayerDialog(next, active.dataset, active.season, loadPositionFn, {
+    preserveCompare: true,
+    preserveScroll: true,
+    preserveProgressionMetric: true,
+    extraComparePlayers: (state.activeComparePlayers || []).slice(),
+  });
 }
 
 export function openPlayerDialog(player, dataset, season = state.season, loadPositionFn, options = {}) {
@@ -74,9 +103,12 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   state.activeProfile = { player, dataset, season };
   state.dialogOpenToken += 1;
   const openToken = state.dialogOpenToken;
-  updatePrevNextButtons(player, dataset);
+  updatePrevNextButtons(player, dataset, season);
   const dialogBody = els.playerDialog?.querySelector(".dialog-body");
-  if (dialogBody) dialogBody.scrollTop = 0;
+  if (dialogBody && !options?.preserveScroll) dialogBody.scrollTop = 0;
+
+  const scalar = readScalarFilters();
+  const baseline = dataset ? getBaselinePool(dataset, scalar.minMins, scalar.minRep, scalar.dynamicPct) : null;
 
   els.dialogPlayerImg.src = personImgUrl(player);
   els.dialogPlayerImg.alt = playerName(player);
@@ -87,16 +119,42 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   els.dialogMeta.textContent = [clubNameOf(player), player.league].filter(Boolean).join(" · ");
 
   if (els.dialogScorePill) {
-    const rawScore = player.active_score ?? player.score_overall;
-    if (dataset && rawScore != null && Number.isFinite(Number(rawScore))) {
-      const numScore = Number(rawScore);
-      els.dialogScorePill.textContent = `Score ${numScore.toFixed(1)}`;
-      els.dialogScorePill.className = `pct-pill ${pctClass(Math.round(numScore))}`;
-      els.dialogScorePill.hidden = false;
+    if (dataset) {
+      const resolved = resolvePlayerActiveScore(player, dataset, baseline);
+      const rawScore = resolved.score;
+      const meta = resolved.meta;
+      const shortRole = meta?.label === "Overall Moneyball Score" ? "Overall" : meta?.label || "";
+      const methodSuffix = meta?.method && meta.method !== "percentile" ? ` · ${meta.methodLabel}` : "";
+      const fullContext = meta ? `${meta.label} (${meta.methodLabel})` : "Role Score";
+      if (rawScore != null && Number.isFinite(Number(rawScore))) {
+        const numScore = Number(rawScore);
+        els.dialogScorePill.textContent = `Score ${numScore.toFixed(1)}${shortRole ? ` · ${shortRole}` : ""}${methodSuffix}`;
+        els.dialogScorePill.title = fullContext;
+        els.dialogScorePill.setAttribute("aria-label", `Score ${numScore.toFixed(1)} — ${fullContext}`);
+        els.dialogScorePill.className = `pct-pill ${pctClass(Math.round(numScore))}`;
+        els.dialogScorePill.hidden = false;
+      } else {
+        els.dialogScorePill.textContent = "Score —";
+        els.dialogScorePill.title = `${fullContext} unavailable (missing required metrics)`;
+        els.dialogScorePill.setAttribute("aria-label", `Score unavailable — ${fullContext}`);
+        els.dialogScorePill.className = "pct-pill pct-mid is-unavailable";
+        els.dialogScorePill.hidden = false;
+      }
     } else {
       els.dialogScorePill.hidden = true;
     }
   }
+
+  const endYr = seasonEndYear();
+  const contractRaw = player.contract_end || "";
+  const contractYr = Number(String(contractRaw).slice(0, 4));
+  const contractExpiring = Boolean(contractRaw && Number.isFinite(contractYr) && contractYr > 0 && contractYr <= endYr);
+  const contractFact = contractExpiring
+    ? {
+        label: "Contract Ends",
+        html: `<span class="contract-expiring" title="Contract expiring soon">${escapeHtml(contractRaw)}</span>`,
+      }
+    : ["Contract Ends", contractRaw || "—"];
 
   const accomplishedList = parsePlayerPositions(player.accomplished);
   renderProfileFacts(els.dialogProfileFacts, [
@@ -108,18 +166,22 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     ...(accomplishedList.length ? [["Accomplished", accomplishedList.join(", ")]] : []),
     ["Transfer Value", formatPlayerValue(player)],
     ["Weekly Wage", formatMoney(player.wage)],
-    ["Contract Ends", player.contract_end || "—"],
+    contractFact,
     ...(player.on_loan ? [["On Loan From", player.loan_parent || "—"]] : []),
   ]);
 
   if (els.dialogRolesSection && els.dialogRoleScores) {
+    const rolesHeading = document.getElementById("dialog-roles-heading");
+    if (rolesHeading) {
+      rolesHeading.textContent = "Role Fit Breakdown (Global %)";
+    }
     const roleEntries = [];
-    if (dataset && player.score_overall != null) {
+    if (dataset && player.score_overall != null && player.score_overall !== "" && Number.isFinite(Number(player.score_overall))) {
       roleEntries.push(["Overall", Number(player.score_overall)]);
     }
     for (const [slug, info] of Object.entries(dataset?.roles || {})) {
       const val = player[`score_${slug}`];
-      if (val != null && Number.isFinite(Number(val))) {
+      if (val != null && val !== "" && Number.isFinite(Number(val))) {
         roleEntries.push([info.label, Number(val)]);
       }
     }
@@ -212,8 +274,73 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     return true;
   });
 
+  const playerByUid = new Map(dataset.players.map((p) => [p.uid, p]));
+  for (const h of hullOther) {
+    if (!playerByUid.has(h.uid)) playerByUid.set(h.uid, h);
+  }
+
+  let compareAddBtn = document.getElementById("dialog-compare-add");
+  if (!compareAddBtn && els.dialogCompareSelect) {
+    const selectWrap = els.dialogCompareSelect.closest("label");
+    if (selectWrap && selectWrap.parentElement) {
+      const field = document.createElement("div");
+      field.className = "field";
+      const lbl = document.createElement("label");
+      lbl.htmlFor = els.dialogCompareSelect.id;
+      lbl.textContent = "Compare Player";
+      const row = document.createElement("div");
+      row.className = "role-select-row";
+      compareAddBtn = document.createElement("button");
+      compareAddBtn.type = "button";
+      compareAddBtn.id = "dialog-compare-add";
+      compareAddBtn.className = "btn secondary btn-compact";
+      compareAddBtn.textContent = "+ Add";
+      compareAddBtn.title = "Keep current player in comparison and pick another (max 3)";
+      compareAddBtn.setAttribute("aria-label", "Add to compare");
+      selectWrap.replaceWith(field);
+      row.append(els.dialogCompareSelect, compareAddBtn);
+      field.append(lbl, row);
+    }
+  }
+
   if (els.dialogCompareSearch) els.dialogCompareSearch.value = "";
   if (els.dialogCompareSearchStatus) els.dialogCompareSearchStatus.hidden = true;
+  let compareResultsEl = document.getElementById("dialog-compare-results");
+  if (!compareResultsEl && els.dialogCompareSearch?.parentElement) {
+    compareResultsEl = document.createElement("div");
+    compareResultsEl.id = "dialog-compare-results";
+    compareResultsEl.className = "compare-search-results";
+    compareResultsEl.hidden = true;
+    els.dialogCompareSearch.parentElement.append(compareResultsEl);
+  }
+  if (compareResultsEl) {
+    compareResultsEl.innerHTML = "";
+    compareResultsEl.hidden = true;
+  }
+
+  const fmtOpt = (p, showClub = true) =>
+    `<option value="${escapeHtml(p.uid)}">${escapeHtml(playerName(p))} (${escapeHtml(
+      showClub ? clubNameOf(p) : p.positions
+    )}, ${p.minutes ?? "—"}m)</option>`;
+
+  let extraCompareList = [];
+  const getSelectedCompareObjects = () => {
+    const curUid = els.dialogCompareSelect?.value;
+    const list = [];
+    const seen = new Set([player.uid]);
+    const primary = curUid ? playerByUid.get(curUid) : null;
+    if (primary && !seen.has(primary.uid)) {
+      seen.add(primary.uid);
+      list.push(primary);
+    }
+    for (const ex of extraCompareList) {
+      if (ex && !seen.has(ex.uid) && list.length < 3) {
+        seen.add(ex.uid);
+        list.push(ex);
+      }
+    }
+    return list;
+  };
 
   const rebuildCompareOptions = (searchQuery = "") => {
     const q = normalizeSearchText(searchQuery);
@@ -226,23 +353,60 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
       : [];
     const searchMatches = allSearchMatches.slice(0, 25);
 
+    const activeSelected = getSelectedCompareObjects();
+    const preservedExtra = [...extraCompare];
+    const preservedUids = new Set([...seenCompareUids, ...preservedExtra.map((e) => e.uid)]);
+    for (const sel of activeSelected) {
+      if (sel && !preservedUids.has(sel.uid)) {
+        preservedUids.add(sel.uid);
+        preservedExtra.push(sel);
+      }
+    }
+
     if (els.dialogCompareSearchStatus) {
       if (q) {
+        const shownNote = allSearchMatches.length > 5 ? " · Showing top 5 quick-picks" : "";
         els.dialogCompareSearchStatus.textContent = allSearchMatches.length
-          ? `${allSearchMatches.length} match${allSearchMatches.length === 1 ? "" : "es"} in ${dataset.position}`
+          ? `${allSearchMatches.length} match${allSearchMatches.length === 1 ? "" : "es"} in ${dataset.position}${shownNote} — Enter to compare ${playerName(searchMatches[0])}`
           : `No matches in ${dataset.position}`;
         els.dialogCompareSearchStatus.hidden = false;
       } else {
         els.dialogCompareSearchStatus.hidden = true;
       }
     }
+    if (compareResultsEl) {
+      if (q && searchMatches.length) {
+        const canAddMore = activeSelected.length < 3;
+        const alreadySelectedSet = new Set(activeSelected.map((s) => s.uid));
+        compareResultsEl.innerHTML = searchMatches
+          .slice(0, 5)
+          .map((m) => {
+            const already = alreadySelectedSet.has(m.uid);
+            const addBtn =
+              activeSelected.length > 0
+                ? `<button type="button" class="btn-link compare-add-btn" data-cmp-add-uid="${escapeHtml(m.uid)}" ${
+                    already || !canAddMore ? "disabled" : ""
+                  } title="${
+                    already
+                      ? "Already in comparison"
+                      : canAddMore
+                        ? `Add ${escapeHtml(playerName(m))} to comparison (max 3)`
+                        : "Max 3 comparison players selected"
+                  }" aria-label="Add ${escapeHtml(playerName(m))} to comparison">+</button>`
+                : "";
+            return `<span class="compare-match-item"><button type="button" class="btn-link compare-match-btn" data-cmp-uid="${escapeHtml(
+              m.uid
+            )}">${escapeHtml(playerName(m))} (${escapeHtml(clubNameOf(m))})</button>${addBtn}</span>`;
+          })
+          .join("");
+        compareResultsEl.hidden = false;
+      } else {
+        compareResultsEl.innerHTML = "";
+        compareResultsEl.hidden = true;
+      }
+    }
 
     const curVal = els.dialogCompareSelect.value;
-    const fmtOpt = (p, showClub = true) =>
-      `<option value="${escapeHtml(p.uid)}">${escapeHtml(playerName(p))} (${escapeHtml(
-        showClub ? clubNameOf(p) : p.positions
-      )}, ${p.minutes}m)</option>`;
-
     els.dialogCompareSelect.innerHTML = [
       `<option value="">No comparison</option>`,
       ...hullPool.map((h) => fmtOpt(h, false)),
@@ -250,8 +414,8 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
         ? [`<optgroup label="Managed Squad (Other Pos)">${hullOther.map((h) => fmtOpt(h, false)).join("")}</optgroup>`]
         : []),
       ...(pinnedCmp ? [`<optgroup label="Pinned">${fmtOpt(pinnedCmp)}</optgroup>`] : []),
-      ...(extraCompare.length
-        ? [`<optgroup label="Selected">${extraCompare.map((e) => fmtOpt(e)).join("")}</optgroup>`]
+      ...(preservedExtra.length
+        ? [`<optgroup label="Selected">${preservedExtra.map((e) => fmtOpt(e)).join("")}</optgroup>`]
         : []),
       ...(shortlistCompare.length
         ? [`<optgroup label="Shortlisted">${shortlistCompare.map((s) => fmtOpt(s)).join("")}</optgroup>`]
@@ -270,7 +434,19 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   rebuildCompareOptions("");
 
   const benchUid = els.benchmark.value;
-  if (
+  const initialExtra = (options?.extraComparePlayers || []).filter((p) => p && p.uid !== player.uid);
+  if (options?.preserveCompare && prevCompare === player.uid) {
+    const promoted = initialExtra.shift() || null;
+    if (promoted && [...els.dialogCompareSelect.options].some((o) => o.value === promoted.uid)) {
+      els.dialogCompareSelect.value = promoted.uid;
+    } else if (pinnedCmp && pinnedCmp.uid !== player.uid) {
+      els.dialogCompareSelect.value = pinnedCmp.uid;
+    } else {
+      els.dialogCompareSelect.value = "";
+    }
+  } else if (options?.preserveCompare && prevCompare === "" && pinnedCmp) {
+    els.dialogCompareSelect.value = pinnedCmp.uid;
+  } else if (
     prevCompare !== undefined &&
     prevCompare !== player.uid &&
     (prevCompare === "" || [...els.dialogCompareSelect.options].some((o) => o.value === prevCompare))
@@ -282,34 +458,12 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     els.dialogCompareSelect.value = benchUid;
   }
 
-  const scalar = readScalarFilters();
-  const baseline = getBaselinePool(dataset, scalar.minMins, scalar.minRep, scalar.dynamicPct);
-  const displayMetrics = getProfileDisplayMetrics(dataset);
-  const playerByUid = new Map(dataset.players.map((p) => [p.uid, p]));
-  for (const h of hullOther) {
-    if (!playerByUid.has(h.uid)) playerByUid.set(h.uid, h);
-  }
+  extraCompareList = initialExtra.filter((p) => p.uid !== els.dialogCompareSelect.value).slice(0, 2);
 
-  const initialExtra = (options?.extraComparePlayers || [])
-    .filter((p) => p && p.uid !== player.uid && p.uid !== els.dialogCompareSelect.value)
-    .slice(0, 2);
-  let extraCompareList = initialExtra;
+  const displayMetrics = getProfileDisplayMetrics(dataset);
 
   const getActiveCompares = () => {
-    const cid = els.dialogCompareSelect.value;
-    const primary = cid ? playerByUid.get(cid) || null : null;
-    const list = [];
-    const seen = new Set([player.uid]);
-    if (primary && !seen.has(primary.uid)) {
-      seen.add(primary.uid);
-      list.push(primary);
-    }
-    for (const ex of extraCompareList) {
-      if (ex && !seen.has(ex.uid) && list.length < 3) {
-        seen.add(ex.uid);
-        list.push(ex);
-      }
-    }
+    const list = getSelectedCompareObjects();
     state.activeComparePlayers = list;
     return list;
   };
@@ -342,13 +496,33 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
         } else {
           extraCompareList = extraCompareList.filter((e) => e.uid !== uid);
         }
+        rebuildCompareOptions(els.dialogCompareSearch?.value || "");
         drawCompare();
       });
     });
   };
 
+  const compareInitials = (cmp) => {
+    const parts = playerName(cmp).trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    return (parts[0] || "?").slice(0, 2).toUpperCase();
+  };
+
   const renderMetricRows = (compareList) => {
     const cmps = Array.isArray(compareList) ? compareList : [];
+    const activeCfg = getActiveScoreConfig(dataset);
+    const activeMeta = getActiveScoreMeta(dataset);
+    const cfgByKey = new Map((activeCfg?.metrics || []).map((item) => [item.key, item]));
+    const metricsHeading = els.dialogProfileMetrics?.querySelector("h3");
+    if (metricsHeading) {
+      const scaleText =
+        activeMeta?.method === "zscore"
+          ? "Z-Scores"
+          : activeMeta?.method === "minmax"
+            ? "Min-Max Scores"
+            : "Percentiles";
+      metricsHeading.textContent = `Per-90 Output & ${scaleText}`;
+    }
     if (els.dialogCompareLegend) {
       if (cmps.length) {
         els.dialogCompareLegend.textContent = `vs ${cmps.map((c) => playerName(c)).join(", ")}`;
@@ -361,31 +535,40 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
       .map((m) => {
         const formatted = formatStat(m.key, player[m.key]);
         const pct = getPlayerMetricPct(player, m.key, dataset, baseline);
-        const isUnavailable = formatted === "—" || pct === null || pct === undefined;
-        const pctHtml = isUnavailable
-          ? `<span class="pct-pill pct-mid is-unavailable">n/a</span>`
-          : `<span class="pct-pill ${pctClass(pct)}">${pct}</span>`;
+        const valueUnavailable = formatted === "—";
+        const hasPct = !valueUnavailable && pct !== null && pct !== undefined;
+        const pctHtml = hasPct
+          ? `<span class="pct-pill ${pctClass(pct)}">${pct}</span>`
+          : `<span class="pct-pill pct-mid is-unavailable" title="${valueUnavailable ? "Unavailable" : "Percentile unavailable"}">n/a</span>`;
+        const higherIsBetter = cfgByKey.get(m.key)?.higher_is_better ?? m.higher_is_better;
+        const dirCue =
+          higherIsBetter === false
+            ? ` <span class="subtitle" title="Lower values are better">↓</span>`
+            : "";
+        const metricTip = getMetricDescription({ ...m, higher_is_better: higherIsBetter });
         const cmpHtml = cmps
           .map((cmp, idx) => {
             const cFormatted = formatStat(m.key, cmp[m.key]);
             const cmpPct = getPlayerMetricPct(cmp, m.key, dataset, baseline);
-            const cPill =
-              cFormatted === "—" || cmpPct === null || cmpPct === undefined
-                ? ""
-                : ` <span class="pct-pill ${pctClass(cmpPct)}">${cmpPct}</span>`;
-            return `<span class="stat-cmp-val cmp-slot-${idx}">vs ${cFormatted}${cPill}</span>`;
+            const cValueUnavailable = cFormatted === "—";
+            const cHasPct = !cValueUnavailable && cmpPct !== null && cmpPct !== undefined;
+            const cPill = cHasPct
+              ? ` <span class="pct-pill ${pctClass(cmpPct)}">${cmpPct}</span>`
+              : ` <span class="pct-pill pct-mid is-unavailable" title="${cValueUnavailable ? "Unavailable" : "Percentile unavailable"}">n/a</span>`;
+            const tag = compareInitials(cmp);
+            return `<span class="stat-cmp-val cmp-slot-${idx}" title="${escapeHtml(playerName(cmp))}">${escapeHtml(tag)}: ${cFormatted}${cPill}</span>`;
           })
           .join("");
         return `
           <div class="stat-row">
-            <span>${escapeHtml(m.label)}</span>
+            <span title="${escapeHtml(metricTip)}">${escapeHtml(m.label)}${dirCue}</span>
             <div class="stat-vals">
               <strong>${formatted}</strong>
               ${pctHtml}
               ${cmpHtml}
             </div>
-            <div class="stat-bar-wrap">${
-              isUnavailable ? "" : `<div class="stat-bar-fill ${pctClass(pct)}" style="width:${pct}%"></div>`
+            <div class="stat-bar-wrap${valueUnavailable ? " is-unavailable" : ""}"${valueUnavailable ? ' title="Unavailable"' : ""}>${
+              hasPct ? `<div class="stat-bar-fill ${pctClass(pct)}" style="width:${pct}%"></div>` : ""
             }</div>
           </div>
         `;
@@ -396,13 +579,51 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   const cmpClubLabel = (cmp) =>
     cmp?.is_hull && season === state.season ? state.meta?.club_short_name || "Club" : clubNameOf(cmp);
 
-  const drawCompare = () => {
+  const syncCompareAddButton = (activeCmps) => {
+    if (!compareAddBtn) return;
+    const curUid = els.dialogCompareSelect?.value;
+    const canKeepAndAdd = Boolean(curUid) && activeCmps.length < 3;
+    compareAddBtn.disabled = !canKeepAndAdd;
+    compareAddBtn.title =
+      activeCmps.length >= 3
+        ? "Maximum 3 comparison players selected"
+        : curUid
+          ? "Keep current player in comparison and pick another (max 3)"
+          : "Select a player first to add to comparison";
+  };
+
+  const drawCompare = (refreshProgression = true) => {
     const activeCmps = getActiveCompares();
+    syncCompareAddButton(activeCmps);
     renderCompareChips(activeCmps);
     renderRadar(player, activeCmps, dataset, baseline, cmpClubLabel);
     renderMetricRows(activeCmps);
+    if (refreshProgression && !els.progressionChart.hidden) {
+      renderPlayerProgression(player, dataset.position, season, openToken, loadPositionFn, activeCmps);
+    }
   };
-  els.dialogCompareSelect.onchange = drawCompare;
+  els.dialogCompareSelect.onchange = () => {
+    const curUid = els.dialogCompareSelect.value;
+    if (curUid) extraCompareList = extraCompareList.filter((e) => e.uid !== curUid);
+    rebuildCompareOptions(els.dialogCompareSearch?.value || "");
+    drawCompare();
+  };
+  if (compareAddBtn) {
+    compareAddBtn.onclick = () => {
+      const curUid = els.dialogCompareSelect.value;
+      const curObj = curUid ? playerByUid.get(curUid) : null;
+      if (!curObj) return;
+      const active = getSelectedCompareObjects();
+      if (active.length >= 3) return;
+      if (!extraCompareList.some((e) => e.uid === curObj.uid)) {
+        extraCompareList = [...extraCompareList, curObj].slice(0, 2);
+      }
+      els.dialogCompareSelect.value = "";
+      rebuildCompareOptions(els.dialogCompareSearch?.value || "");
+      drawCompare();
+      els.dialogCompareSelect.focus();
+    };
+  }
   if (els.dialogCompareSearch) {
     els.dialogCompareSearch.oninput = () => {
       rebuildCompareOptions(els.dialogCompareSearch.value);
@@ -413,16 +634,51 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
         if (matches.length) {
           ev.preventDefault();
           els.dialogCompareSelect.value = matches[0].uid;
+          extraCompareList = extraCompareList.filter((e) => e.uid !== matches[0].uid);
+          els.dialogCompareSearch.value = "";
+          if (els.dialogCompareSearchStatus) els.dialogCompareSearchStatus.hidden = true;
+          if (compareResultsEl) compareResultsEl.hidden = true;
+          rebuildCompareOptions("");
           drawCompare();
         }
       }
+    };
+  }
+  if (compareResultsEl) {
+    compareResultsEl.onclick = (ev) => {
+      const addBtn = ev.target.closest(".compare-add-btn[data-cmp-add-uid]");
+      if (addBtn) {
+        const addUid = addBtn.dataset.cmpAddUid;
+        const added = playerByUid.get(addUid);
+        if (!added) return;
+        const current = getSelectedCompareObjects();
+        if (current.length >= 3 || current.some((c) => c.uid === addUid)) return;
+        if (!els.dialogCompareSelect.value) {
+          els.dialogCompareSelect.value = addUid;
+        } else {
+          extraCompareList = [...extraCompareList.filter((e) => e.uid !== addUid), added].slice(0, 2);
+        }
+        rebuildCompareOptions(els.dialogCompareSearch?.value || "");
+        drawCompare();
+        return;
+      }
+      const btn = ev.target.closest(".compare-match-btn[data-cmp-uid]");
+      if (!btn) return;
+      const uid = btn.dataset.cmpUid;
+      extraCompareList = extraCompareList.filter((e) => e.uid !== uid);
+      els.dialogCompareSelect.value = uid;
+      if (els.dialogCompareSearch) els.dialogCompareSearch.value = "";
+      if (els.dialogCompareSearchStatus) els.dialogCompareSearchStatus.hidden = true;
+      compareResultsEl.hidden = true;
+      rebuildCompareOptions("");
+      drawCompare();
     };
   }
 
   renderMetricRows([]);
   els.progressionChart.hidden = true;
   if (els.dialogProgressionMetric) {
-    els.dialogProgressionMetric.value = "";
+    if (!options?.preserveProgressionMetric) els.dialogProgressionMetric.value = "";
     els.dialogProgressionMetric.hidden = true;
   }
   els.dialogProgressionEmpty.hidden = true;
@@ -430,7 +686,7 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
 
   requestAnimationFrame(() => {
     if (!els.playerDialog.open || state.dialogOpenToken !== openToken) return;
-    drawCompare();
+    drawCompare(false);
     renderPlayerProgression(player, dataset.position, season, openToken, loadPositionFn, state.activeComparePlayers);
   });
 }
@@ -439,11 +695,28 @@ export function toggleRowShortlist(player, position = state.pos, season = state.
   const uid = player.uid;
   const name = playerName(player);
   if (state.shortlist[uid]) {
+    const prevEntry = state.shortlist[uid];
+    const hadCompare = state.shortlistCompareUids.has(uid);
     delete state.shortlist[uid];
     state.shortlistCompareUids.delete(uid);
     saveShortlist();
     window.dispatchEvent(new Event("moneyball:shortlist-changed"));
-    showToast(`Removed ${name} from shortlist`);
+    showToast(`Removed ${name} from shortlist`, {
+      actionLabel: "Undo",
+      onAction: () => {
+        state.shortlist[uid] = prevEntry;
+        if (hadCompare) state.shortlistCompareUids.add(uid);
+        saveShortlist();
+        window.dispatchEvent(new Event("moneyball:shortlist-changed"));
+        if (state.tabulatorTable?.getData?.()?.some((r) => r.uid === uid)) {
+          state.tabulatorTable.getRow(uid)?.reformat?.();
+        }
+        if (els.shortlistDialog?.open) renderShortlist();
+        if (els.playerDialog?.open && state.activeProfile?.player?.uid === uid && els.dialogShortlistBtn) {
+          els.dialogShortlistBtn.textContent = "Remove from Shortlist";
+        }
+      },
+    });
     return false;
   }
   state.shortlist[uid] = {
@@ -496,7 +769,7 @@ function enrichShortlistEntry(entry) {
     age: cachedMatch.age ?? entry.age,
     minutes: cachedMatch.minutes ?? entry.minutes,
     avg_rating: cachedMatch.avg_rating ?? entry.avg_rating,
-    active_score: filteredMatch?.active_score ?? cachedMatch.score_overall ?? entry.active_score,
+    active_score: filteredMatch ? filteredMatch.active_score : (cachedMatch.score_overall ?? entry.active_score),
     score_label: roleLabel,
     value: cachedMatch.value ?? entry.value,
     value_state: cachedMatch.value_state ?? entry.value_state,
@@ -511,7 +784,11 @@ export function filteredShortlist() {
   const query = normalizeSearchText(els.shortlistSearch?.value);
   const saved = Object.values(state.shortlist).map(enrichShortlistEntry);
   const list = saved.filter((player) => {
-    if (position && !parsePlayerPositions(player.positions).includes(position)) return false;
+    if (position) {
+      const matchesGroup = player.pos_group ? player.pos_group === position : false;
+      const matchesToken = !player.pos_group && parsePlayerPositions(player.positions).includes(position);
+      if (!matchesGroup && !matchesToken) return false;
+    }
     if (query) {
       const hay = normalizeSearchText(`${player.name ?? ""} ${player.club ?? ""} ${player.league ?? ""} ${player.note ?? ""}`);
       if (!hay.includes(query)) return false;
@@ -519,7 +796,11 @@ export function filteredShortlist() {
     return true;
   });
   if (sortBy === "score") {
-    list.sort((a, b) => (Number(b.active_score) || -1) - (Number(a.active_score) || -1) || collator.compare(playerName(a), playerName(b)));
+    list.sort((a, b) => {
+      const sa = a.active_score != null && Number.isFinite(Number(a.active_score)) ? Number(a.active_score) : -Infinity;
+      const sb = b.active_score != null && Number.isFinite(Number(b.active_score)) ? Number(b.active_score) : -Infinity;
+      return sb - sa || collator.compare(playerName(a), playerName(b));
+    });
   } else if (sortBy === "value") {
     list.sort((a, b) => {
       const av = Number.isFinite(Number(a.value)) && a.value != null ? Number(a.value) : Infinity;
@@ -527,7 +808,11 @@ export function filteredShortlist() {
       return av - bv || collator.compare(playerName(a), playerName(b));
     });
   } else if (sortBy === "age") {
-    list.sort((a, b) => (Number(a.age) || 999) - (Number(b.age) || 999) || collator.compare(playerName(a), playerName(b)));
+    list.sort((a, b) => {
+      const aa = a.age != null && Number.isFinite(Number(a.age)) ? Number(a.age) : Infinity;
+      const ba = b.age != null && Number.isFinite(Number(b.age)) ? Number(b.age) : Infinity;
+      return aa - ba || collator.compare(playerName(a), playerName(b));
+    });
   } else if (sortBy === "name") {
     list.sort((a, b) => collator.compare(playerName(a), playerName(b)));
   } else {
@@ -578,11 +863,20 @@ export async function refreshShortlistDatasets(loadPositionFn) {
 
 export function renderShortlist() {
   const saved = Object.values(state.shortlist);
-  const positions = [...new Set(saved.flatMap((player) => parsePlayerPositions(player.positions)))].sort(collator.compare);
+  const posGroups = [
+    ...new Set(
+      saved.flatMap((player) =>
+        player.pos_group ? [player.pos_group] : parsePlayerPositions(player.positions)
+      )
+    ),
+  ].sort(collator.compare);
   const selected = els.shortlistPosition.value;
-  els.shortlistPosition.replaceChildren(new Option("All Positions", ""), ...positions.map((position) => new Option(position)));
-  els.shortlistPosition.value = positions.includes(selected) ? selected : "";
-  els.shortlistPosition.disabled = !positions.length;
+  els.shortlistPosition.replaceChildren(
+    new Option("All Position Groups", ""),
+    ...posGroups.map((grp) => new Option(POS_LABELS[grp] ? `${grp} — ${POS_LABELS[grp]}` : grp, grp))
+  );
+  els.shortlistPosition.value = posGroups.includes(selected) ? selected : "";
+  els.shortlistPosition.disabled = !posGroups.length;
 
   const items = filteredShortlist();
   els.btnExportShortlist.disabled = !items.length;
@@ -598,14 +892,20 @@ export function renderShortlist() {
           const scorePill =
             player.active_score != null && Number.isFinite(Number(player.active_score))
               ? `<span class="pct-pill ${pctClass(Math.round(Number(player.active_score)))}" title="${escapeHtml(player.score_label || "Role Score")}">${Number(player.active_score).toFixed(1)}</span>`
-              : "";
+              : `<span class="pct-pill pct-mid is-unavailable" title="Score unavailable">—</span>`;
           const isCmp = state.shortlistCompareUids.has(player.uid);
           const posMismatch = Boolean(lockedPos && !isCmp && player.pos_group !== lockedPos);
           const cmpDisabled = !player.pos_group || posMismatch;
-          const cmpTitle = posMismatch
-            ? `Only ${lockedPos} players can be compared together`
-            : "Select to compare";
+          const cmpTitle = !player.pos_group
+            ? "No scouting stats available for comparison"
+            : posMismatch
+              ? `Only ${lockedPos} players can be compared together`
+              : "Select to compare";
           const posTag = player.pos_group ? `<span class="score-default-tag">${escapeHtml(player.pos_group)}</span>` : "";
+          const seasonTag =
+            player.season && state.season && player.season !== state.season
+              ? `<span class="score-default-tag" title="Saved from season ${escapeHtml(player.season)}">${escapeHtml(player.season)}</span>`
+              : "";
           return `
     <div class="shortlist-item" data-uid="${escapeHtml(player.uid)}">
       <div class="shortlist-item-check">
@@ -619,6 +919,7 @@ export function renderShortlist() {
           <button type="button" class="player-link" data-action="profile">${escapeHtml(playerName(player))}</button>
           ${scorePill}
           ${posTag}
+          ${seasonTag}
           <img class="tab-crest" src="${clubImgUrl(player.club_img_id || player.club_uid, clubNameOf(player))}" alt="" width="16" height="16" loading="lazy" decoding="async">
           <span>${escapeHtml(clubNameOf(player))} · Age ${escapeHtml(player.age ?? "?")} · ${escapeHtml(parsePlayerPositions(player.positions).join(", ") || "—")}</span>
         </div>

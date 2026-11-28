@@ -29,11 +29,11 @@
     <div class="topbar-actions">
       <label class="top-select server-only">
         <span>Season</span>
-        <select id="f-season" aria-label="Select archived season"></select>
+        <select id="f-season" title="Select archived season"></select>
       </label>
       <label class="top-select server-only">
         <span>Save</span>
-        <select id="f-save" aria-label="Select FM27 save file"></select>
+        <select id="f-save" title="Select FM27 save file"></select>
       </label>
       <button type="button" id="btn-refresh-save" class="btn secondary server-only">
         Refresh Save
@@ -41,8 +41,8 @@
       <button type="button" id="btn-shortlist-view" class="btn secondary">
         Shortlist (<span id="shortlist-count">0</span>)
       </button>
-      <button type="button" id="btn-shortcuts-help" class="btn secondary btn-compact" popovertarget="pop-shortcuts" aria-expanded="false" aria-controls="pop-shortcuts" title="Keyboard shortcuts (?)">?</button>
-      <div id="pop-shortcuts" popover="auto" class="filter-popover shortcuts-popover" data-anchor="btn-shortcuts-help" aria-label="Keyboard shortcuts">
+      <button type="button" id="btn-shortcuts-help" class="btn secondary btn-compact" popovertarget="pop-shortcuts" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><span aria-hidden="true">?</span></button>
+      <div id="pop-shortcuts" popover="auto" role="dialog" class="filter-popover shortcuts-popover" data-anchor="btn-shortcuts-help" aria-label="Keyboard shortcuts">
         <div class="popover-actions">
           <span class="popover-hint">Keyboard Shortcuts</span>
           <button type="button" class="btn-link" popovertarget="pop-shortcuts" popovertargetaction="hide">Close</button>
@@ -73,20 +73,29 @@
     <span id="refresh-banner-text">Refreshing save in background...</span>
   </div>
 
+  <div id="app-error-banner" class="error-banner" role="alert" hidden></div>
+
   <main class="container">
+    <section id="first-run-cta" class="first-run-card" aria-labelledby="first-run-heading" hidden>
+      <h2 id="first-run-heading">No Scouting Dataset Built Yet</h2>
+      <p id="first-run-save-note" class="subtitle">Choose an FM27 save file above or build the initial dataset from your latest save.</p>
+      <button type="button" id="btn-first-run-build" class="btn primary">Build Initial Dataset</button>
+    </section>
+
     <nav class="tabs-bar" aria-label="Position groups">
       <div id="position-tablist" class="tablist" role="tablist" aria-label="Scout positions">
-        <button type="button" role="tab" id="tab-ST" data-pos="ST" aria-selected="true" tabindex="0"><span class="tab-label">ST</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-W" data-pos="W" aria-selected="false" tabindex="-1"><span class="tab-label">W / Wide</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-AM" data-pos="AM" aria-selected="false" tabindex="-1"><span class="tab-label">AM</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-CM" data-pos="CM" aria-selected="false" tabindex="-1"><span class="tab-label">CM</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-DM" data-pos="DM" aria-selected="false" tabindex="-1"><span class="tab-label">DM</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-FB_WB" data-pos="FB_WB" aria-selected="false" tabindex="-1"><span class="tab-label">FB / WB</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-CB" data-pos="CB" aria-selected="false" tabindex="-1"><span class="tab-label">CB</span><span class="tab-count" hidden></span></button>
-        <button type="button" role="tab" id="tab-GK" data-pos="GK" aria-selected="false" tabindex="-1"><span class="tab-label">GK</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-ST" data-pos="ST" aria-selected="true" aria-controls="position-panel" tabindex="0"><span class="tab-label">ST</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-W" data-pos="W" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">W / Wide</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-AM" data-pos="AM" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">AM</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-CM" data-pos="CM" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">CM</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-DM" data-pos="DM" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">DM</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-FB_WB" data-pos="FB_WB" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">FB / WB</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-CB" data-pos="CB" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">CB</span><span class="tab-count" hidden></span></button>
+        <button type="button" role="tab" id="tab-GK" data-pos="GK" aria-selected="false" aria-controls="position-panel" tabindex="-1"><span class="tab-label">GK</span><span class="tab-count" hidden></span></button>
       </div>
     </nav>
 
+    <div id="position-panel" class="position-panel" role="tabpanel" aria-labelledby="tab-ST">
     <section class="filters-panel" aria-label="Scouting filters">
       <div class="filters-header">
         <div class="filters-header-left">
@@ -101,14 +110,14 @@
           <button type="button" id="btn-restore-view" class="btn secondary btn-compact" hidden>Restore Last View</button>
           <label class="top-select view-select">
             <span>View</span>
-            <select id="f-saved-view" aria-label="Saved scouting views">
+            <select id="f-saved-view" title="Saved scouting views">
               <option value="">— Saved Views —</option>
             </select>
           </label>
-          <button type="button" id="btn-views-menu" class="btn secondary btn-compact" popovertarget="pop-saved-views" aria-expanded="false" aria-controls="pop-saved-views">
+          <button type="button" id="btn-views-menu" class="btn secondary btn-compact" popovertarget="pop-saved-views" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-saved-views">
             Manage Views
           </button>
-          <div id="pop-saved-views" popover="auto" class="filter-popover saved-views-popover" data-anchor="btn-views-menu">
+          <div id="pop-saved-views" popover="auto" role="dialog" aria-label="Manage saved views" class="filter-popover saved-views-popover" data-anchor="btn-views-menu">
             <div class="popover-actions">
               <span class="popover-hint">Manage saved views</span>
               <button type="button" class="btn-link" popovertarget="pop-saved-views" popovertargetaction="hide">Close</button>
@@ -131,16 +140,16 @@
 
       <div class="scoring-bar" aria-label="Role scoring and benchmark settings">
         <div class="field scoring-role-field">
-          <span>Role Score</span>
+          <label for="f-role">Role Score</label>
           <div class="role-select-row">
-            <select id="f-role" aria-label="Role Score"></select>
+            <select id="f-role"></select>
             <button type="button" id="btn-customize-score" class="btn secondary btn-compact" title="Customize Role Score formula">Customize</button>
           </div>
         </div>
 
         <div class="field scoring-benchmark-field">
-          <span>Benchmark Player</span>
-          <select id="f-benchmark" aria-label="Club Benchmark" title="Highlighted on scatter plot and pre-selected in player radar comparisons"></select>
+          <label for="f-benchmark">Benchmark Player</label>
+          <select id="f-benchmark" title="Highlighted on scatter plot and pre-selected in player radar comparisons"></select>
         </div>
 
         <label class="field checkbox-field">
@@ -167,11 +176,11 @@
 
         <div class="field">
           <span id="lbl-f-leagues">Leagues</span>
-          <button type="button" class="multi-trigger" id="btn-f-leagues" popovertarget="pop-leagues" aria-haspopup="listbox" aria-expanded="false" aria-controls="list-leagues" aria-labelledby="lbl-f-leagues btn-f-leagues">
+          <button type="button" class="multi-trigger" id="btn-f-leagues" popovertarget="pop-leagues" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-leagues" aria-labelledby="lbl-f-leagues btn-f-leagues">
             <span class="trigger-label">All Leagues</span>
             <span class="trigger-badge" hidden>0</span>
           </button>
-          <div id="pop-leagues" popover="auto" class="filter-popover" data-facet="leagues" data-anchor="btn-f-leagues">
+          <div id="pop-leagues" popover="auto" role="dialog" aria-label="Leagues filter" class="filter-popover" data-facet="leagues" data-anchor="btn-f-leagues">
             <div class="popover-search-wrap">
               <input type="search" class="popover-search" placeholder="Search leagues..." aria-label="Search leagues">
               <button type="button" class="search-clear-btn popover-search-clear" aria-label="Clear search" hidden>×</button>
@@ -189,11 +198,11 @@
 
         <div class="field">
           <span id="lbl-f-clubs">Clubs</span>
-          <button type="button" class="multi-trigger" id="btn-f-clubs" popovertarget="pop-clubs" aria-haspopup="listbox" aria-expanded="false" aria-controls="list-clubs" aria-labelledby="lbl-f-clubs btn-f-clubs">
+          <button type="button" class="multi-trigger" id="btn-f-clubs" popovertarget="pop-clubs" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-clubs" aria-labelledby="lbl-f-clubs btn-f-clubs">
             <span class="trigger-label">All Clubs</span>
             <span class="trigger-badge" hidden>0</span>
           </button>
-          <div id="pop-clubs" popover="auto" class="filter-popover" data-facet="clubs" data-anchor="btn-f-clubs">
+          <div id="pop-clubs" popover="auto" role="dialog" aria-label="Clubs filter" class="filter-popover" data-facet="clubs" data-anchor="btn-f-clubs">
             <div class="popover-search-wrap">
               <input type="search" class="popover-search" placeholder="Search clubs..." aria-label="Search clubs">
               <button type="button" class="search-clear-btn popover-search-clear" aria-label="Clear search" hidden>×</button>
@@ -215,11 +224,11 @@
 
         <div class="field">
           <span id="lbl-f-positions">Positions</span>
-          <button type="button" class="multi-trigger" id="btn-f-positions" popovertarget="pop-positions" aria-haspopup="listbox" aria-expanded="false" aria-controls="list-positions" aria-labelledby="lbl-f-positions btn-f-positions">
+          <button type="button" class="multi-trigger" id="btn-f-positions" popovertarget="pop-positions" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-positions" aria-labelledby="lbl-f-positions btn-f-positions">
             <span class="trigger-label">All Positions</span>
             <span class="trigger-badge" hidden>0</span>
           </button>
-          <div id="pop-positions" popover="auto" class="filter-popover" data-facet="positions" data-anchor="btn-f-positions">
+          <div id="pop-positions" popover="auto" role="dialog" aria-label="Positions filter" class="filter-popover" data-facet="positions" data-anchor="btn-f-positions">
             <div class="popover-actions">
               <span class="popover-hint">Matches any selected</span>
               <div class="popover-action-btns">
@@ -233,11 +242,11 @@
 
         <div class="field">
           <span id="lbl-f-nations">Nationality</span>
-          <button type="button" class="multi-trigger" id="btn-f-nations" popovertarget="pop-nations" aria-haspopup="listbox" aria-expanded="false" aria-controls="list-nations" aria-labelledby="lbl-f-nations btn-f-nations">
+          <button type="button" class="multi-trigger" id="btn-f-nations" popovertarget="pop-nations" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-nations" aria-labelledby="lbl-f-nations btn-f-nations">
             <span class="trigger-label">All Nationalities</span>
             <span class="trigger-badge" hidden>0</span>
           </button>
-          <div id="pop-nations" popover="auto" class="filter-popover" data-facet="nations" data-anchor="btn-f-nations">
+          <div id="pop-nations" popover="auto" role="dialog" aria-label="Nationality filter" class="filter-popover" data-facet="nations" data-anchor="btn-f-nations">
             <div class="popover-search-wrap">
               <input type="search" class="popover-search" placeholder="Search nationalities..." aria-label="Search nationalities">
               <button type="button" class="search-clear-btn popover-search-clear" aria-label="Clear search" hidden>×</button>
@@ -255,11 +264,11 @@
 
         <div class="field">
           <span id="lbl-f-feet">Preferred Foot</span>
-          <button type="button" class="multi-trigger" id="btn-f-feet" popovertarget="pop-feet" aria-haspopup="listbox" aria-expanded="false" aria-controls="list-feet" aria-labelledby="lbl-f-feet btn-f-feet">
+          <button type="button" class="multi-trigger" id="btn-f-feet" popovertarget="pop-feet" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-feet" aria-labelledby="lbl-f-feet btn-f-feet">
             <span class="trigger-label">Any Foot</span>
             <span class="trigger-badge" hidden>0</span>
           </button>
-          <div id="pop-feet" popover="auto" class="filter-popover" data-facet="feet" data-anchor="btn-f-feet">
+          <div id="pop-feet" popover="auto" role="dialog" aria-label="Preferred Foot filter" class="filter-popover" data-facet="feet" data-anchor="btn-f-feet">
             <div class="popover-actions">
               <span class="popover-hint">Multi-select</span>
               <div class="popover-action-btns">
@@ -273,11 +282,11 @@
 
         <div class="field">
           <span id="lbl-f-statuses">Status</span>
-          <button type="button" class="multi-trigger" id="btn-f-statuses" popovertarget="pop-statuses" aria-haspopup="listbox" aria-expanded="false" aria-controls="list-statuses" aria-labelledby="lbl-f-statuses btn-f-statuses">
+          <button type="button" class="multi-trigger" id="btn-f-statuses" popovertarget="pop-statuses" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-statuses" aria-labelledby="lbl-f-statuses btn-f-statuses">
             <span class="trigger-label">Any Status</span>
             <span class="trigger-badge" hidden>0</span>
           </button>
-          <div id="pop-statuses" popover="auto" class="filter-popover" data-facet="statuses" data-anchor="btn-f-statuses">
+          <div id="pop-statuses" popover="auto" role="dialog" aria-label="Status filter" class="filter-popover" data-facet="statuses" data-anchor="btn-f-statuses">
             <div class="popover-actions">
               <span class="popover-hint">Matches any selected</span>
               <div class="popover-action-btns">
@@ -308,8 +317,8 @@
           <input type="number" id="f-min-age" min="0" max="60" step="1" list="dl-min-age" placeholder="Any age">
         </label>
 
-        <label class="field">
-          <span>Max Age</span>
+        <div class="field">
+          <label for="f-max-age">Max Age</label>
           <select id="f-max-age">
             <option value="99">Any Age</option>
             <option value="21">U21 (&le; 21)</option>
@@ -326,15 +335,15 @@
             <option value="__custom__">Custom&hellip;</option>
           </select>
           <input type="number" id="f-max-age-custom" class="custom-bound-input" min="14" max="60" step="1" placeholder="Custom max age" aria-label="Custom max age" hidden>
-        </label>
+        </div>
 
         <label class="field">
           <span>Min Transfer Value (£)</span>
           <input type="number" id="f-min-val" min="0" step="any" list="dl-min-val" placeholder="Any value">
         </label>
 
-        <label class="field">
-          <span>Max Transfer Value (£)</span>
+        <div class="field">
+          <label for="f-max-val">Max Transfer Value (£)</label>
           <select id="f-max-val">
             <option value="999999999">Any Value</option>
             <option value="1000000">&le; 1M</option>
@@ -353,16 +362,16 @@
             <option value="150000000">&le; 150M</option>
             <option value="__custom__">Custom&hellip;</option>
           </select>
-          <input type="number" id="f-max-val-custom" class="custom-bound-input" min="0" step="100000" placeholder="Custom max value (£)" aria-label="Custom max transfer value" hidden>
-        </label>
+          <input type="number" id="f-max-val-custom" class="custom-bound-input" min="0" step="any" placeholder="Custom max value (£)" aria-label="Custom max transfer value" hidden>
+        </div>
 
         <label class="field">
           <span>Min Weekly Wage (£)</span>
           <input type="number" id="f-min-wage" min="0" step="any" list="dl-min-wage" placeholder="Any wage">
         </label>
 
-        <label class="field">
-          <span>Max Weekly Wage (£)</span>
+        <div class="field">
+          <label for="f-max-wage">Max Weekly Wage (£)</label>
           <select id="f-max-wage">
             <option value="999999999" selected>Any Wage</option>
             <option value="5000">&le; 5k/wk</option>
@@ -380,8 +389,8 @@
             <option value="500000">&le; 500k/wk</option>
             <option value="__custom__">Custom&hellip;</option>
           </select>
-          <input type="number" id="f-max-wage-custom" class="custom-bound-input" min="0" step="500" placeholder="Custom max wage (£/wk)" aria-label="Custom max weekly wage" hidden>
-        </label>
+          <input type="number" id="f-max-wage-custom" class="custom-bound-input" min="0" step="any" placeholder="Custom max wage (£/wk)" aria-label="Custom max weekly wage" hidden>
+        </div>
 
         <label class="field">
           <span>Contract Expiry</span>
@@ -399,6 +408,7 @@
             <option value="6500">6,500+ (Upper Tier)</option>
             <option value="7500">7,500+ (Elite)</option>
           </select>
+          <span id="f-min-rep-note" class="field-hint" hidden>Unavailable in this dataset</span>
         </label>
       </div>
 
@@ -467,7 +477,7 @@
       </div>
     </section>
 
-    <section class="table-section" aria-label="Scouting results table">
+    <section class="table-section" aria-labelledby="table-caption">
       <div class="table-toolbar">
         <div>
           <h2 id="table-caption">Filtered Moneyball Scouting Table</h2>
@@ -478,13 +488,18 @@
           <button type="button" id="btn-clear-compare" class="btn secondary btn-compact" hidden title="Clear comparison selection">Clear</button>
           <button type="button" id="btn-toggle-pcts" class="btn secondary btn-compact" aria-pressed="false" title="Toggle percentile badges in metric cells">Hide %</button>
           <button type="button" id="btn-expand-table" class="btn secondary btn-compact" aria-pressed="false" title="Expand table height to reduce nested scrolling">Expand Table</button>
-          <button type="button" id="btn-column-chooser" class="btn secondary btn-compact" popovertarget="column-chooser-popover" aria-haspopup="true" aria-expanded="false" aria-controls="column-chooser-popover">Columns <span id="col-chooser-count" class="trigger-badge" hidden></span></button>
-          <div id="column-chooser-popover" class="filter-popover column-chooser-popover" popover="auto" data-anchor="btn-column-chooser" aria-label="Choose table columns"></div>
+          <button type="button" id="btn-column-chooser" class="btn secondary btn-compact" popovertarget="column-chooser-popover" aria-haspopup="dialog" aria-expanded="false" aria-controls="column-chooser-popover">Columns <span id="col-chooser-count" class="trigger-badge" hidden></span></button>
+          <div id="column-chooser-popover" class="filter-popover column-chooser-popover" popover="auto" role="dialog" data-anchor="btn-column-chooser" aria-label="Choose table columns"></div>
           <button type="button" id="btn-export-csv" class="btn primary btn-compact">Export Filtered CSV</button>
         </div>
       </div>
       <div id="sort-status" role="status" class="sr-only"></div>
-      <div id="scouting-table" aria-labelledby="table-caption"></div>
+      <div id="scouting-table">
+        <div class="table-loading-state" role="status">
+          <span class="refresh-spinner" aria-hidden="true"></span>
+          <span>Loading scouting table…</span>
+        </div>
+      </div>
       <section id="squad-results" class="squad-results" aria-labelledby="squad-title" hidden>
         <h3 id="squad-title">Squad Profiles</h3>
         <p id="squad-status" class="subtitle" role="status"></p>
@@ -492,6 +507,7 @@
         <button type="button" id="btn-more-squad" class="btn secondary btn-compact" hidden>Show More Players</button>
       </section>
     </section>
+    </div>
   </main>
 
   <dialog id="player-dialog" closedby="any" aria-labelledby="dialog-player-name">
@@ -517,7 +533,7 @@
           <button type="button" id="dialog-copy-name" class="btn secondary">Copy Name</button>
           <button type="button" id="dialog-pin-compare" class="btn secondary" title="Pin this player to compare against others">Pin Compare</button>
           <button type="button" id="dialog-shortlist-btn" class="btn secondary">Shortlist</button>
-          <button type="button" id="dialog-close-btn" class="btn primary" aria-label="Close player profile">Close</button>
+          <button type="button" id="dialog-close-btn" class="btn secondary" aria-label="Close player profile">Close</button>
         </div>
       </header>
       <div class="dialog-body">
@@ -554,21 +570,21 @@
             <div id="radar-chart" class="radar-chart" role="img" aria-label="Player percentile radar chart"></div>
             <p id="dialog-radar-note" class="subtitle radar-note" hidden></p>
           </div>
-          <div id="dialog-profile-metrics" class="profile-metrics">
+          <section id="dialog-profile-metrics" class="profile-metrics" aria-labelledby="dialog-metrics-heading">
             <div class="profile-metrics-head">
-              <h3>Per-90 Output &amp; Percentiles</h3>
+              <h3 id="dialog-metrics-heading">Per-90 Output &amp; Percentiles</h3>
               <span id="dialog-compare-legend" class="subtitle" hidden></span>
             </div>
             <div id="dialog-stats-list" class="stats-grid"></div>
-            <div id="dialog-progression-wrap">
+            <div id="dialog-progression-wrap" role="region" aria-labelledby="dialog-progression-heading">
               <div class="progression-head-row">
-                <h3 class="progression-heading">Season-by-Season Progression</h3>
+                <h4 id="dialog-progression-heading" class="progression-heading">Season-by-Season Progression</h4>
                 <select id="dialog-progression-metric" class="progression-metric-select" aria-label="Progression metric" hidden></select>
               </div>
               <p id="dialog-progression-empty" class="subtitle" hidden></p>
               <div id="progression-chart" class="progression-chart" role="img" aria-label="Season progression chart" hidden></div>
             </div>
-          </div>
+          </section>
         </div>
       </div>
     </div>
@@ -632,7 +648,7 @@
             <button type="button" id="score-defaults-btn" class="btn-link" title="Enable position default metrics">Defaults</button>
             <button type="button" id="score-equalize-btn" class="btn-link" title="Reset enabled metric weights to 1.0">Equalize 1.0</button>
             <button type="button" id="score-clear-metrics-btn" class="btn-link" title="Disable all metrics">Clear All</button>
-            <span id="score-total-weight" class="score-total-weight">Total weight: 0.0</span>
+            <span id="score-total-weight" class="score-total-weight" aria-live="polite">Total weight: 0.0</span>
           </div>
           <div id="score-metrics-list" class="score-metrics-list"></div>
         </div>
@@ -657,7 +673,7 @@
           <button type="button" id="btn-shortlist-clear-compare" class="btn secondary" hidden>Clear Selection</button>
           <button type="button" id="btn-export-shortlist" class="btn primary">Export Shortlist CSV</button>
           <button type="button" id="btn-clear-shortlist" class="btn secondary">Clear Shortlist</button>
-          <button type="button" id="shortlist-close-btn" class="btn secondary">Close</button>
+          <button type="button" id="shortlist-close-btn" class="btn secondary" aria-label="Close shortlist">Close</button>
         </div>
       </header>
       <div class="shortlist-body">
@@ -687,7 +703,7 @@
     </div>
   </dialog>
 
-  <div id="toast-region" class="toast-region" popover="manual" role="region" aria-label="Notifications" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-region" class="toast-region" popover="manual" role="region" aria-label="Notifications" aria-live="polite"></div>
 
   <script src="vendor/echarts/echarts.min.js"></script>
   <script src="vendor/tabulator/tabulator.min.js"></script>

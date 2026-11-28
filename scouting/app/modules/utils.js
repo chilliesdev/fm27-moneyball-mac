@@ -1,4 +1,4 @@
-import { els } from "./state.js";
+import { els, state } from "./state.js";
 
 export function escapeHtml(str) {
   return String(str ?? "")
@@ -42,11 +42,15 @@ export function clubKeyOf(p) {
 export function personImgUrl(p) {
   const id = p.img_id || p.uid || "";
   const name = playerName(p);
-  return `/api/img/person/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}`;
+  const gen = Number(state.graphicsGeneration) || 0;
+  const gParam = gen > 0 ? `&g=${gen}` : "";
+  return `/api/img/person/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}${gParam}`;
 }
 
 export function clubImgUrl(id, name) {
-  return `/api/img/club/${encodeURIComponent(id || "")}?name=${encodeURIComponent(name || "Club")}`;
+  const gen = Number(state.graphicsGeneration) || 0;
+  const gParam = gen > 0 ? `&g=${gen}` : "";
+  return `/api/img/club/${encodeURIComponent(id || "")}?name=${encodeURIComponent(name || "Club")}${gParam}`;
 }
 
 export function formatMoney(val) {
@@ -101,12 +105,15 @@ export function showToast(message, options = null) {
   }
   const item = document.createElement("div");
   item.className = "toast-item";
+  item.setAttribute("role", "status");
+  item.setAttribute("aria-live", "polite");
+  item.setAttribute("aria-atomic", "true");
   const textSpan = document.createElement("span");
   textSpan.className = "toast-message";
   textSpan.textContent = message;
   item.append(textSpan);
 
-  let remaining = options?.duration ?? (options?.onAction ? 5000 : 3000);
+  let remaining = options?.duration ?? (options?.onAction ? 8000 : 3000);
   let startedAt = Date.now();
   let timer = null;
 
@@ -114,6 +121,7 @@ export function showToast(message, options = null) {
     clearTimeout(timer);
     item.remove();
     if (!els.toastRegion.children.length) {
+      els.toastRegion.classList.remove("is-fallback");
       try {
         if (els.toastRegion.matches(":popover-open")) els.toastRegion.hidePopover();
       } catch {
@@ -134,6 +142,14 @@ export function showToast(message, options = null) {
     item.append(actionBtn);
   }
 
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close";
+  closeBtn.setAttribute("aria-label", "Dismiss notification");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", dismiss);
+  item.append(closeBtn);
+
   const schedule = () => {
     startedAt = Date.now();
     clearTimeout(timer);
@@ -153,9 +169,12 @@ export function showToast(message, options = null) {
     if (typeof els.toastRegion.showPopover === "function") {
       if (els.toastRegion.matches(":popover-open")) els.toastRegion.hidePopover();
       els.toastRegion.showPopover();
+      els.toastRegion.classList.remove("is-fallback");
+    } else {
+      els.toastRegion.classList.add("is-fallback");
     }
   } catch {
-    // Ignore popover support differences
+    els.toastRegion.classList.add("is-fallback");
   }
   schedule();
 }
@@ -186,6 +205,8 @@ export function getThemeColors() {
   const isDark = isDarkColorScheme();
   const mode = isDark ? "dark" : "light";
   const read = (prop) => cs.getPropertyValue(`--${prop}-${mode}`).trim();
+  const readCompare = (prop, fallback) =>
+    read(prop) || cs.getPropertyValue(`--${prop}`).trim() || fallback;
   return {
     surface: read("surface"),
     border: read("border"),
@@ -193,8 +214,8 @@ export function getThemeColors() {
     muted: read("muted"),
     accent: read("accent"),
     compare: read("compare"),
-    compare2: isDark ? "#4ade80" : "#15803d",
-    compare3: isDark ? "#c084fc" : "#7e22ce",
+    compare2: readCompare("compare-2", isDark ? "#4ade80" : "#15803d"),
+    compare3: readCompare("compare-3", isDark ? "#c084fc" : "#7e22ce"),
     positive: isDark ? "#4ade80" : "#16a34a",
     poolDot: read("pool-dot"),
     gridLine: isDark ? "rgba(154, 166, 181, 0.16)" : "rgba(82, 93, 109, 0.15)",
@@ -216,8 +237,36 @@ export function parsePlayerPositions(posStr) {
     .filter(Boolean);
 }
 
-export function downloadCsv(rows, filename, dataset, visibleFields = null) {
-  if (!rows.length) return;
+const CSV_FIELD_LABELS = {
+  name: "Player",
+  club: "Club",
+  league: "League",
+  nation: "Nation",
+  foot: "Foot",
+  age: "Age",
+  positions: "Pos",
+  pos_group: "Position Group",
+  minutes: "Mins",
+  apps: "Apps",
+  value: "Value",
+  wage: "Wage/wk",
+  contract_end: "Contract",
+  avg_rating: "Avg Rating",
+  active_score: "Role Score",
+  note: "Note",
+};
+
+export function resolveCsvHeaderLabel(field, dataset = null, headerLabels = null) {
+  if (headerLabels && headerLabels[field]) return headerLabels[field];
+  const metric = (dataset?.all_metrics || dataset?.metrics || []).find((m) => m.key === field);
+  return metric?.label || CSV_FIELD_LABELS[field] || field;
+}
+
+export function downloadCsv(rows, filename, dataset, visibleFields = null, headerLabels = null) {
+  if (!rows.length) {
+    showToast("No matching players to export");
+    return;
+  }
   const cols = visibleFields?.length
     ? visibleFields
     : [
@@ -241,7 +290,11 @@ export function downloadCsv(rows, filename, dataset, visibleFields = null) {
     const s = String(v ?? "");
     return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replaceAll('"', '""')}"` : s;
   };
-  const lines = [cols.join(","), ...rows.map((r) => cols.map((c) => escapeCsv(r[c])).join(","))];
+  const headerNames = cols.map((c) => resolveCsvHeaderLabel(c, dataset, headerLabels));
+  const lines = [
+    headerNames.map(escapeCsv).join(","),
+    ...rows.map((r) => cols.map((c) => escapeCsv(r[c])).join(",")),
+  ];
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

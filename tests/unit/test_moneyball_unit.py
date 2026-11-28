@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import struct
 import sys
 import tempfile
 import time
 import unittest
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from http import HTTPStatus
 from pathlib import Path
@@ -78,6 +80,329 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         self.assertEqual(z["goals_p90"], 0.0)
         self.assertEqual(z["pass_pct"], 0.0)
         self.assertEqual(z["avg_rating"], 0.0)
+
+    def test_compute_metrics_preserves_none_vs_real_zero_vs_nonzero(self) -> None:
+        def make_raw(pressures_completed: float | None, **extra: float | None) -> dict[str, float | None]:
+            raw: dict[str, float | None] = {field: 0.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            raw.update(
+                {
+                    "minutes": 900.0,
+                    "starts": 10.0,
+                    "substitute_appearances": 0.0,
+                    "_rating_sum": 70.0,
+                    "_rating_apps": 10.0,
+                    "pressures_attempted": None if pressures_completed is None else pressures_completed * 2.0,
+                    "pressures_completed": pressures_completed,
+                }
+            )
+            raw.update(extra)
+            return raw
+
+        m_none = build_moneyball._compute_metrics(
+            make_raw(
+                None,
+                expected_goals=None,
+                shots=None,
+                aerial_challenges_attempted=None,
+                saves_held=None,
+                clean_sheets=None,
+                passes_attempted=None,
+            )
+        )
+        self.assertIsNone(m_none["pressures_att_p90"])
+        self.assertIsNone(m_none["pressures_cmp_p90"])
+        self.assertIsNone(m_none["xg_per_shot"])
+        self.assertIsNone(m_none["headers_lost_p90"])
+        self.assertIsNone(m_none["headers_won_pct"])
+        self.assertIsNone(m_none["saves_p90"])
+        self.assertIsNone(m_none["save_pct"])
+        self.assertIsNone(m_none["clean_sheet_pct"])
+        self.assertIsNone(m_none["pass_pct"])
+
+        m_zero = build_moneyball._compute_metrics(make_raw(0.0))
+        self.assertEqual(m_zero["pressures_att_p90"], 0.0)
+        self.assertEqual(m_zero["pressures_cmp_p90"], 0.0)
+        self.assertIsNotNone(m_zero["pressures_cmp_p90"])
+        self.assertEqual(m_zero["xg_per_shot"], 0.0)
+
+        m_nonzero = build_moneyball._compute_metrics(make_raw(45.0))
+        self.assertEqual(m_nonzero["pressures_att_p90"], 9.0)
+        self.assertEqual(m_nonzero["pressures_cmp_p90"], 4.5)
+
+    def test_load_save_snapshot_preserves_none_zero_and_mixed_stints(self) -> None:
+        clubs = [
+            SimpleNamespace(
+                uid=10,
+                unique_id=10,
+                name="Club A",
+                short_name="Club A",
+                nation_id=1,
+                reputation=5000,
+                gender=SimpleNamespace(raw=0),
+            )
+        ]
+        players = [
+            SimpleNamespace(uid=1, unique_id=101, name="Unsupported Player", club_uid=10, team_club_uid=None, team_slot=0),
+            SimpleNamespace(uid=2, unique_id=102, name="Zero Player", club_uid=10, team_club_uid=None, team_slot=0),
+            SimpleNamespace(uid=3, unique_id=103, name="NonZero Player", club_uid=10, team_club_uid=None, team_slot=0),
+            SimpleNamespace(uid=4, unique_id=104, name="Mixed Stint Player", club_uid=10, team_club_uid=None, team_slot=0),
+        ]
+
+        def make_stat(player_uid: int, pressures_completed: float | None, goals: float = 1.0) -> SimpleNamespace:
+            data: dict[str, object] = {field: 0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            data.update(
+                {
+                    "player_uid": player_uid,
+                    "club_uid": 10,
+                    "kind": "league",
+                    "minutes": 500,
+                    "starts": 6,
+                    "rated_appearances": 6,
+                    "average_rating": 7.0,
+                    "goals": goals,
+                    "pressures_attempted": None if pressures_completed is None else pressures_completed * 2,
+                    "pressures_completed": pressures_completed,
+                }
+            )
+            return SimpleNamespace(**data)
+
+        fake_save = SimpleNamespace(
+            info=SimpleNamespace(game_date=date(2030, 5, 1)),
+            managed_clubs=lambda: [SimpleNamespace(club_uid=10, club_name="Club A", club_short_name="Club A", manager_name="Mgr")],
+            clubs=lambda: clubs,
+            nations=lambda: [SimpleNamespace(nation_id=1, database_id=1)],
+            competitions=lambda: [],
+            league_tables=lambda: [],
+            fixtures=lambda: [],
+            players=lambda: players,
+            player_season_stats=lambda: [
+                make_stat(1, None),
+                make_stat(2, 0),
+                make_stat(3, 25),
+                make_stat(4, 15, goals=2),
+                make_stat(4, None, goals=3),
+            ],
+        )
+
+        class _Ctx:
+            def __enter__(self) -> SimpleNamespace:
+                return fake_save
+
+            def __exit__(self, *_: object) -> None:
+                return None
+
+        with (
+            mock.patch.object(build_moneyball.fmsave, "open", return_value=_Ctx()),
+            mock.patch.object(build_moneyball, "_club_reputation_map", return_value={10: 5000}),
+        ):
+            snap = build_moneyball._load_save_snapshot(Path("dummy.fm"), {}, {1: "England"})
+
+        agg = snap["stats_agg"]
+        self.assertIsNone(agg[1]["pressures_completed"])
+        self.assertEqual(agg[2]["pressures_completed"], 0.0)
+        self.assertEqual(agg[3]["pressures_completed"], 25.0)
+        self.assertIsNone(agg[4]["pressures_completed"])
+        self.assertEqual(agg[4]["goals"], 5.0)
+
+    def test_recover_league_pressures_and_snapshot_alignment(self) -> None:
+        from fmsave._layouts.fm27_27_0_0 import SEASON_STATS as FM27_SEASON_STATS
+        from fmsave.readers.season_stats import RawSeasonRecord, SeasonStatsWalk
+
+        lg_slot = FM27_SEASON_STATS.slot_kinds.index("league")
+        field_offs = {name: (off, code) for name, off, code, _ in FM27_SEASON_STATS.fields}
+        min_off, min_code = field_offs["minutes"]
+        pa_off, pa_code = field_offs["pressures_attempted"]
+        pc_off, pc_code = field_offs["pressures_completed"]
+
+        def make_line(mins: int, pa: int, pc: int) -> bytes:
+            buf = bytearray(FM27_SEASON_STATS.line_bytes)
+            struct.pack_into(f"<{min_code}", buf, min_off, mins)
+            struct.pack_into(f"<{pa_code}", buf, pa_off, pa)
+            struct.pack_into(f"<{pc_code}", buf, pc_off, pc)
+            return bytes(buf)
+
+        def pack_lines(specs: list[tuple[int, int, int]]) -> tuple[bytes, list[int]]:
+            raw = bytearray()
+            offs = []
+            for mins, pa, pc in specs:
+                offs.append(len(raw))
+                raw.extend(make_line(mins, pa, pc))
+            return bytes(raw), offs
+
+        body, offs = pack_lines([
+            (900, 52, 18),  # 0: uid 1, team 10 -> non-zero
+            (900, 0, 0),    # 1: uid 2, team 10 -> real zero
+            (0, 99, 99),    # 2: uid 3, team 10 -> 0-minute skipped row (same team key!)
+            (500, 30, 10),  # 3: uid 3, team 10 -> valid row after 0-minute skip
+            (900, 44, 12),  # 4: uid 4, team 10 -> minutes mismatch against st.minutes=450
+        ])
+
+        def own_slots(off: int) -> tuple[int | None, ...]:
+            slots: list[int | None] = [None] * len(FM27_SEASON_STATS.slot_kinds)
+            slots[lg_slot] = off
+            return tuple(slots)
+
+        walk = SeasonStatsWalk(
+            records=(
+                RawSeasonRecord(key=1, own_lines=own_slots(offs[0]), other_teams=()),
+                RawSeasonRecord(key=2, own_lines=own_slots(offs[1]), other_teams=()),
+                RawSeasonRecord(
+                    key=3,
+                    own_lines=own_slots(offs[2]),
+                    other_teams=((10, own_slots(offs[3])),),
+                ),
+                RawSeasonRecord(key=4, own_lines=own_slots(offs[4]), other_teams=()),
+            )
+        )
+
+        clubs = [
+            SimpleNamespace(
+                uid=10,
+                unique_id=10,
+                name="Club A",
+                short_name="Club A",
+                nation_id=1,
+                reputation=5000,
+                gender=SimpleNamespace(raw=0),
+            )
+        ]
+        players = [
+            SimpleNamespace(uid=1, unique_id=101, name="Press NonZero", club_uid=10, team_id=10, team_club_uid=None, team_slot=0),
+            SimpleNamespace(uid=2, unique_id=102, name="Press Zero", club_uid=10, team_id=10, team_club_uid=None, team_slot=0),
+            SimpleNamespace(uid=3, unique_id=103, name="Press Aligned", club_uid=10, team_id=10, team_club_uid=None, team_slot=0),
+            SimpleNamespace(uid=4, unique_id=104, name="Press Mismatch", club_uid=10, team_id=10, team_club_uid=None, team_slot=0),
+        ]
+        player_records = SimpleNamespace(
+            pindexes=[0, 1, 2, 3],
+            position_by_uid={1: 0, 2: 1, 3: 2, 4: 3},
+        )
+
+        def make_stat(player_uid: int, mins: int) -> SimpleNamespace:
+            data: dict[str, object] = {field: 0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            data.update(
+                {
+                    "player_uid": player_uid,
+                    "team_id": 10,
+                    "club_uid": 10,
+                    "kind": "league",
+                    "minutes": mins,
+                    "starts": 10 if mins else 0,
+                    "rated_appearances": 10 if mins else 0,
+                    "average_rating": 7.0 if mins else None,
+                    "pressures_attempted": None,
+                    "pressures_completed": None,
+                }
+            )
+            return SimpleNamespace(**data)
+
+        fake_context = SimpleNamespace(player_records=lambda: player_records)
+        fake_save = SimpleNamespace(
+            _container_index=object(),
+            _context=fake_context,
+            info=SimpleNamespace(game_date=date(2030, 5, 1), build="27.1.1+2511875"),
+            managed_clubs=lambda: [SimpleNamespace(club_uid=10, club_name="Club A", club_short_name="Club A", manager_name="Mgr")],
+            clubs=lambda: clubs,
+            nations=lambda: [SimpleNamespace(nation_id=1, database_id=1)],
+            competitions=lambda: [],
+            league_tables=lambda: [],
+            fixtures=lambda: [],
+            players=lambda: players,
+            player_season_stats=lambda: [
+                make_stat(1, 900),
+                make_stat(2, 900),
+                make_stat(3, 0),
+                make_stat(3, 500),
+                make_stat(4, 450),
+            ],
+        )
+
+        class _Ctx:
+            def __enter__(self) -> SimpleNamespace:
+                return fake_save
+
+            def __exit__(self, *_: object) -> None:
+                return None
+
+        with (
+            mock.patch.object(build_moneyball.fmsave, "open", return_value=_Ctx()),
+            mock.patch.object(build_moneyball, "_club_reputation_map", return_value={10: 5000}),
+            mock.patch("fmsave.readers.season_stats.find_season_stats_layout", return_value=FM27_SEASON_STATS),
+            mock.patch("fmsave.readers.season_stats.read_season_stats_section", return_value=(body, walk)),
+        ):
+            snap = build_moneyball._load_save_snapshot(Path("dummy.fm"), {}, {1: "England"})
+
+        agg = snap["stats_agg"]
+        self.assertEqual(agg[1]["pressures_attempted"], 52.0)
+        self.assertEqual(agg[1]["pressures_completed"], 18.0)
+        self.assertEqual(agg[2]["pressures_attempted"], 0.0)
+        self.assertEqual(agg[2]["pressures_completed"], 0.0)
+        self.assertEqual(agg[3]["pressures_attempted"], 30.0)
+        self.assertEqual(agg[3]["pressures_completed"], 10.0)
+        self.assertIsNone(agg[4]["pressures_attempted"])
+        self.assertIsNone(agg[4]["pressures_completed"])
+
+        supported_layout = replace(FM27_SEASON_STATS, unsupported_fields=())
+        with mock.patch("fmsave.readers.season_stats.find_season_stats_layout", return_value=supported_layout):
+            self.assertEqual(build_moneyball._recover_league_pressures(fake_save, fake_save.info), {})
+
+    def test_materialize_all_metrics_and_score_groups_handle_none_vs_zero(self) -> None:
+        all_unavail_records = [
+            {"goals_p90": 0.0, "pressures_cmp_p90": None},
+            {"goals_p90": 0.0, "pressures_cmp_p90": None},
+        ]
+        all_unavail_catalog = {m["key"] for m in build_moneyball._materialize_all_metrics(all_unavail_records)}
+        self.assertIn("goals_p90", all_unavail_catalog)
+        self.assertNotIn("pressures_cmp_p90", all_unavail_catalog)
+
+        mixed_records = [
+            {"goals_p90": 0.2, "pressures_cmp_p90": None},
+            {"goals_p90": 0.0, "pressures_cmp_p90": 0.0},
+            {"goals_p90": 0.5, "pressures_cmp_p90": 4.5},
+        ]
+        mixed_catalog = {m["key"] for m in build_moneyball._materialize_all_metrics(mixed_records)}
+        self.assertIn("pressures_cmp_p90", mixed_catalog)
+
+        def make_st_row(uid: str, pressures: float | None, other_val: float | None = 1.0) -> dict[str, object]:
+            row: dict[str, object] = {
+                "uid": uid,
+                "name": f"Player {uid}",
+                "minutes": 900,
+                "is_hull": False,
+            }
+            for key, _, _ in build_moneyball.POSITION_METRICS["ST"]:
+                row[key] = other_val
+            row["pressures_cmp_p90"] = pressures
+            return row
+
+        pool = {
+            "ST": [
+                make_st_row("1", None),
+                make_st_row("2", 0.0),
+                make_st_row("3", 4.5),
+                make_st_row("4", None, other_val=None),
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            csv_dir = Path(td) / "csv"
+            data_dir = Path(td) / "data"
+            csv_dir.mkdir()
+            data_dir.mkdir()
+            build_moneyball._score_and_write_groups(pool, [], "2029-30", csv_dir, data_dir)
+            payload = json.loads((data_dir / "ST.json").read_text(encoding="utf-8"))
+            by_uid = {p["uid"]: p for p in payload["players"]}
+
+            self.assertIsNone(by_uid["1"]["pressures_cmp_p90"])
+            self.assertIsNone(by_uid["1"]["pct_pressures_cmp_p90"])
+            self.assertEqual(by_uid["1"]["score_overall"], 50.0)
+            self.assertEqual(by_uid["1"]["score_complete_forward"], 50.0)
+
+            self.assertEqual(by_uid["2"]["pressures_cmp_p90"], 0.0)
+            self.assertEqual(by_uid["2"]["pct_pressures_cmp_p90"], 25)
+            self.assertEqual(by_uid["3"]["pct_pressures_cmp_p90"], 75)
+            self.assertLess(by_uid["2"]["score_complete_forward"], by_uid["3"]["score_complete_forward"])
+
+            self.assertIsNone(by_uid["4"]["score_overall"])
+            self.assertIsNone(payload["players"][-1]["score_overall"])
 
     def test_percentile_score(self) -> None:
         vals = [1.0, 2.0, 2.0, 4.0]
@@ -419,6 +744,73 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         self.assertEqual(team_leagues[401], ("Serie BKT", "33"))
         self.assertNotIn(301, team_leagues)
 
+    def test_build_player_records_preserves_zero_vs_missing_wage_and_value(self) -> None:
+        def make_stats(minutes: float) -> dict[str, float]:
+            raw: dict[str, float] = defaultdict(float)
+            raw["minutes"] = minutes
+            raw["starts"] = 10.0
+            raw["_rating_sum"] = 68.0
+            raw["_rating_apps"] = 10.0
+            return raw
+
+        def make_player(**overrides: object) -> SimpleNamespace:
+            base = {
+                "uid": 1,
+                "unique_id": 1001,
+                "name": "Player",
+                "age": 20,
+                "height_cm": 182,
+                "nation_id": 139,
+                "left_foot": 10,
+                "right_foot": 20,
+                "natural_positions": ("STC",),
+                "accomplished_positions": (),
+                "club_uid": 665,
+                "club_name": "Hull City AFC",
+                "club_short_name": "Hull City",
+                "club_reputation": 6782,
+                "team_club_uid": None,
+                "team_club_name": None,
+                "on_loan": False,
+                "loan_parent_club_name": None,
+                "transfer_value": 500_000,
+                "transfer_value_state": "ok",
+                "contract": None,
+            }
+            base.update(overrides)
+            return SimpleNamespace(**base)
+
+        clubs_by_uid = {
+            665: SimpleNamespace(uid=665, unique_id=665, name="Hull City AFC", short_name="Hull City", nation_id=139, reputation=6782),
+        }
+        players = {
+            1: make_player(uid=1, name="Zero Wage Player", transfer_value=0, contract=SimpleNamespace(wage=0, end=None, squad_status=None)),
+            2: make_player(uid=2, name="Missing Wage Player", transfer_value=None, transfer_value_state="unknown", contract=None),
+            3: make_player(uid=3, name="Paid Wage Player", transfer_value=1_250_000, contract=SimpleNamespace(wage=15_000, end=date(2029, 6, 30), squad_status=None)),
+        }
+        snapshot = {
+            "clubs_by_uid": clubs_by_uid,
+            "club_reps": {665: 6782},
+            "nations_by_id": {139: "England"},
+            "resolved_leagues": {665: ("Premier League", "11")},
+            "players_by_uid": players,
+            "stats_agg": {uid: make_stats(900.0) for uid in players},
+            "managed_uid": "665",
+        }
+
+        pool_records, _, _, _ = build_moneyball._build_player_records(snapshot)
+        by_name = {r["name"]: r for r in pool_records["ST"]}
+
+        self.assertEqual(by_name["Zero Wage Player"]["wage"], 0)
+        self.assertIsNotNone(by_name["Zero Wage Player"]["wage"])
+        self.assertEqual(by_name["Zero Wage Player"]["value"], 0)
+
+        self.assertIsNone(by_name["Missing Wage Player"]["wage"])
+        self.assertIsNone(by_name["Missing Wage Player"]["value"])
+
+        self.assertEqual(by_name["Paid Wage Player"]["wage"], 15_000)
+        self.assertEqual(by_name["Paid Wage Player"]["contract_end"], "2029-06-30")
+
 
 class ServerUnitTests(unittest.TestCase):
     def test_parse_config_records_xml_and_fallback(self) -> None:
@@ -483,7 +875,93 @@ class ServerUnitTests(unittest.TestCase):
 
                 self.assertFalse(server._STATE["building"])
                 self.assertIsNone(server._STATE["last_error"])
+                self.assertIsNone(server._STATE["stage"])
+                self.assertIsNone(server._STATE["target_save"])
                 self.assertEqual(server._STATE["last_built"]["club_name"], "Test FC")
+
+    def test_server_http_refresh_validation_image_etag_and_json_404(self) -> None:
+        import http.client
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            gfx_dir = Path(td) / "gfx"
+            gfx_dir.mkdir()
+            (gfx_dir / "c1.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            (gfx_dir / "config.xml").write_text(
+                '<record><list id="maps"><record from="c1" to="graphics/pictures/club/777/logo"/></list></record>',
+                encoding="utf-8",
+            )
+            gfx_index = server.GraphicsIndex(gfx_dir, refresh_interval=0.0)
+            gfx_index._run_refresh(is_initial=True)
+
+            srv = server.ScoutHTTPServer(("127.0.0.1", 0), server.ScoutHandler, graphics_index=gfx_index)
+            port = srv.server_address[1]
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def req(method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        conn.request(method, path, body=body, headers=headers or {})
+                        resp = conn.getresponse()
+                        hdrs = {k.lower(): v for k, v in resp.getheaders()}
+                        return resp.status, hdrs, resp.read()
+                    finally:
+                        conn.close()
+
+                # /api/status exposes graphics.generation, stage, target_save
+                st, _, body = req("GET", "/api/status")
+                self.assertEqual(st, 200)
+                status_json = json.loads(body.decode("utf-8"))
+                self.assertIn("stage", status_json)
+                self.assertIn("target_save", status_json)
+                self.assertIsInstance(status_json["graphics"]["generation"], int)
+                self.assertGreaterEqual(status_json["graphics"]["generation"], 1)
+
+                # Malformed JSON and non-dict JSON on POST /api/refresh -> 400 (must not trigger build)
+                with (
+                    mock.patch.object(build_moneyball, "build_from_save") as mock_build,
+                    mock.patch.dict(server._STATE, {"building": False, "stage": None, "target_save": None, "last_error": None}),
+                ):
+                    for bad_body in (b"{badjson", b'["array"]', b"\xff\xfe"):
+                        st, _, body = req("POST", "/api/refresh", body=bad_body, headers={"Content-Type": "application/json"})
+                        self.assertEqual(st, 400)
+                        self.assertEqual(json.loads(body.decode("utf-8"))["error"], "Invalid JSON body")
+                        self.assertIsNone(server._STATE["last_error"])
+
+                    st, _, body = req("POST", "/api/refresh", body=b"4\r\n{}\r\n0\r\n\r\n", headers={"Transfer-Encoding": "chunked"})
+                    self.assertEqual(st, 400)
+                    self.assertIn("Chunked", json.loads(body.decode("utf-8"))["error"])
+
+                    # Bad save_path -> 400 without polluting global _STATE["last_error"]
+                    st, _, body = req("POST", "/api/refresh", body=b'{"save_path":"/nonexistent/fake.fm"}', headers={"Content-Type": "application/json"})
+                    self.assertEqual(st, 400)
+                    self.assertFalse(json.loads(body.decode("utf-8"))["started"])
+                    self.assertIsNone(server._STATE["last_error"])
+                    mock_build.assert_not_called()
+
+                # /api/img/* uses Cache-Control: no-cache + ETag + 304 Not Modified (both SVG fallback & file)
+                for img_path in ("/api/img/person/999999?name=Test", "/api/img/club/777?name=Test"):
+                    st, hdrs, data = req("GET", img_path)
+                    self.assertEqual(st, 200)
+                    self.assertEqual(hdrs.get("cache-control"), "no-cache")
+                    etag = hdrs.get("etag")
+                    self.assertTrue(etag)
+                    self.assertGreater(len(data), 0)
+
+                    st304, hdrs304, data304 = req("GET", img_path, headers={"If-None-Match": etag})
+                    self.assertEqual(st304, 304)
+                    self.assertEqual(hdrs304.get("cache-control"), "no-cache")
+                    self.assertEqual(data304, b"")
+
+                # Missing .json returns JSON 404 instead of HTML
+                st, hdrs, body = req("GET", "/seasons/nonexistent/data/ST.json")
+                self.assertEqual(st, 404)
+                self.assertIn("application/json", hdrs.get("content-type", ""))
+                self.assertEqual(json.loads(body.decode("utf-8"))["error"], "Not found")
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

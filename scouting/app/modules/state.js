@@ -10,10 +10,25 @@ import {
   UI_PREFS_KEY,
 } from "./constants.js";
 
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+const UI_PREF_DEFAULTS = { hidePctPills: false, tableExpanded: false };
+
 export function loadJsonStorage(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (parsed === null || parsed === undefined) return fallback;
+    if (Array.isArray(fallback)) {
+      return Array.isArray(parsed) ? parsed : fallback;
+    }
+    if (isPlainObject(fallback)) {
+      return isPlainObject(parsed) ? parsed : fallback;
+    }
+    return parsed;
   } catch {
     return fallback;
   }
@@ -29,14 +44,17 @@ export function saveJsonStorage(key, value) {
 
 function loadShortlistWithMigration() {
   const current = loadJsonStorage(SHORTLIST_KEY, null);
-  if (current && typeof current === "object") return current;
+  if (isPlainObject(current)) return current;
   const legacy = loadJsonStorage(LEGACY_SHORTLIST_KEY, null);
-  if (legacy && typeof legacy === "object") {
+  if (isPlainObject(legacy)) {
     saveJsonStorage(SHORTLIST_KEY, legacy);
     return legacy;
   }
   return {};
 }
+
+const rawLastView = loadJsonStorage(LAST_VIEW_KEY, null);
+const initialLastView = isPlainObject(rawLastView) ? rawLastView : null;
 
 export const state = {
   pos: "ST",
@@ -55,9 +73,11 @@ export const state = {
   shortlist: loadShortlistWithMigration(),
   presets: loadJsonStorage(PRESETS_KEY, {}),
   colPrefs: loadJsonStorage(COLS_KEY, {}),
-  uiPrefs: loadJsonStorage(UI_PREFS_KEY, { hidePctPills: false, tableExpanded: false }),
+  uiPrefs: { ...UI_PREF_DEFAULTS, ...loadJsonStorage(UI_PREFS_KEY, UI_PREF_DEFAULTS) },
   savedViews: loadJsonStorage(SAVED_VIEWS_KEY, []),
-  lastView: loadJsonStorage(LAST_VIEW_KEY, null),
+  lastView: initialLastView,
+  startupLastView: initialLastView ? structuredClone(initialLastView) : null,
+  graphicsGeneration: 0,
   customDrafts: {},
   scoreDialogDirty: false,
   scoreDialogSnapshot: null,
@@ -123,6 +143,7 @@ export const els = {
   maxWageCustom: document.getElementById("f-max-wage-custom"),
   contract: document.getElementById("f-contract"),
   minRep: document.getElementById("f-min-rep"),
+  minRepNote: document.getElementById("f-min-rep-note"),
   role: document.getElementById("f-role"),
   btnCustomizeScore: document.getElementById("btn-customize-score"),
   benchmark: document.getElementById("f-benchmark"),

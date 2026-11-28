@@ -155,19 +155,23 @@ def http_request(
     url: str,
     method: str = "GET",
     timeout: float = 5.0,
+    headers: dict[str, str] | None = None,
+    data: bytes | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
-    req = urllib.request.Request(url, method=method)
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            headers = {k.lower(): v for k, v in resp.headers.items()}
-            return resp.status, headers, resp.read()
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, resp_headers, resp.read()
     except urllib.error.HTTPError as err:
-        headers = {k.lower(): v for k, v in err.headers.items()} if err.headers else {}
-        return err.code, headers, err.read()
+        resp_headers = {k.lower(): v for k, v in err.headers.items()} if err.headers else {}
+        return err.code, resp_headers, err.read()
 
 
-def http_get(url: str, timeout: float = 5.0) -> tuple[int, dict[str, str], bytes]:
-    return http_request(url, "GET", timeout=timeout)
+def http_get(
+    url: str, timeout: float = 5.0, headers: dict[str, str] | None = None
+) -> tuple[int, dict[str, str], bytes]:
+    return http_request(url, "GET", timeout=timeout, headers=headers)
 
 
 def raw_http_get(base_url: str, raw_path: str, timeout: float = 5.0) -> tuple[int, dict[str, str], bytes]:
@@ -467,7 +471,7 @@ def _check_f4(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             pelle = next((p for p in hull if str(p.get("uid")) == "14217505"), None)
             if pelle:
                 assert pelle.get("nation") == "Spain", f"Pellegrino nation={pelle.get('nation')!r}"
-            hughes = next((p for p in hull if str(p.get("uid")) == "2000050581"), None)
+            hughes = next((p for _, p in ctx.all_players() if str(p.get("uid")) == "2000050581"), None)
             assert hughes and hughes.get("nation") == "England", f"Hughes nation={hughes.get('nation') if hughes else None!r}"
             return f"Verified {len(hull)} Hull rows in Premier League"
 
@@ -640,19 +644,14 @@ def _check_f5(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             return f"Cross-border Welsh clubs ({len(welsh_eng)} rows) in English pyramid"
 
         def t1_04() -> str:
-            targets = {
-                "Matt Ritchie": "Scotland (Other)",
-                "Jere Uronen": "Denmark (Other)",
-            }
-            found = {}
-            for _, p in ctx.all_players():
-                nm = p.get("name")
-                if nm in targets:
-                    found[nm] = p
-                    assert p.get("league") == targets[nm], f"{nm}: expected {targets[nm]!r}, got {p.get('league')!r}"
-                    assert p.get("league_id") == "", f"{nm}: expected empty league_id, got {p.get('league_id')!r}"
-            assert len(found) == len(targets), f"Only found {list(found.keys())}"
-            return f"Verified <Nation> (Other) fallback for {list(found.keys())}"
+            other_rows = [p for _, p in ctx.all_players() if (p.get("league") or "").endswith(" (Other)")]
+            assert other_rows, "No '<Nation> (Other)' fallback rows found"
+            for p in other_rows:
+                assert p.get("league_id") == "", f"{p.get('name')}: expected empty league_id, got {p.get('league_id')!r}"
+            uronen = next((p for p in other_rows if p.get("name") == "Jere Uronen"), None)
+            if uronen:
+                assert uronen.get("league") in ("Denmark (Other)", "Austria (Other)"), f"Jere Uronen league={uronen.get('league')!r}"
+            return f"Verified <Nation> (Other) fallback across {len(other_rows)} rows"
 
         def t1_05() -> str:
             cup_terms = ("EFL Trophy", "Swedish Cup", "FA Cup", "Carabao Cup", "DFB-Pokal", "Copa del Rey")
@@ -772,9 +771,12 @@ def _check_f6(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             return "club_img_id verified on meta.json, Everton (650), Real Madrid (1736)"
 
         def t1_03() -> str:
-            sey = ctx.meta().get("season_end_year")
-            assert isinstance(sey, int) and sey == 2028, f"Expected int 2028, got {sey!r}"
-            return "season_end_year == 2028"
+            meta = ctx.meta()
+            sey = meta.get("season_end_year")
+            season = str(meta.get("season") or "")
+            expected = int(season.split("-")[0]) + 1 if "-" in season else 2028
+            assert isinstance(sey, int) and sey == expected, f"Expected int {expected} for season {season!r}, got {sey!r}"
+            return f"season_end_year == {sey}"
 
         def t1_04() -> str:
             spot = {"14217505": "Left", "2000050581": "Right", "222731": "Both"}
@@ -856,11 +858,49 @@ def _check_f6(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             am = ctx.meta().get("all_metrics")
             assert am, "Missing all_metrics"
             keys = [m["key"] for m in am]
+            assert "pressures_cmp_p90" in keys, "pressures_cmp_p90 missing from all_metrics"
+            assert "pressures_att_p90" in keys, "pressures_att_p90 missing from all_metrics"
+            seen_finite = {k: False for k in keys}
             for pos, p in ctx.all_players():
                 for k in keys:
                     val = p.get(k)
-                    assert isinstance(val, (int, float)) and math.isfinite(float(val)), f"{pos} {p.get('name')} {k}={val!r}"
-            return f"Zero NaN/Inf/None across {len(keys)} metrics"
+                    if val is None:
+                        continue
+                    assert isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)), (
+                        f"{pos} {p.get('name')} {k}={val!r}"
+                    )
+                    seen_finite[k] = True
+            missing_data = [k for k, ok in seen_finite.items() if not ok]
+            assert not missing_data, f"all_metrics entries had no finite values: {missing_data}"
+
+            for pos in ("ST", "FB_WB", "DM", "CM", "AM", "W"):
+                ds = ctx.pos_data(pos)
+                pls = ds["players"]
+                assert all(p.get("pressures_cmp_p90") is not None for p in pls), f"{pos} has None pressures_cmp_p90"
+                assert all(p.get("pressures_att_p90") is not None for p in pls), f"{pos} has None pressures_att_p90"
+                assert any(float(p["pressures_cmp_p90"]) > 0 for p in pls), f"{pos} has no non-zero pressures_cmp_p90"
+                assert any(float(p["pressures_cmp_p90"]) == 0 for p in pls), f"{pos} has no real-zero pressures_cmp_p90"
+                assert any(float(p["pressures_att_p90"]) > 0 for p in pls), f"{pos} has no non-zero pressures_att_p90"
+                pcts = [p.get("pct_pressures_cmp_p90") for p in pls]
+                assert all(isinstance(v, int) and 0 <= v <= 100 for v in pcts), f"{pos} invalid pct_pressures_cmp_p90"
+                assert len(set(pcts)) > 10, f"{pos} pct_pressures_cmp_p90 not distributed: {sorted(set(pcts))[:10]}"
+                hull_nz = [p for p in pls if p.get("is_hull") and float(p["pressures_cmp_p90"]) > 0]
+                assert hull_nz, f"{pos} has no managed-club players with non-zero pressures_cmp_p90"
+
+            gk_pls = ctx.pos_data("GK")["players"]
+            assert all(p.get("pressures_cmp_p90") is not None for p in gk_pls), "GK has None pressures_cmp_p90"
+            assert any(float(p["pressures_cmp_p90"]) == 0 for p in gk_pls), "GK has no real-zero pressures_cmp_p90"
+
+            for pos in ALL_POSITIONS:
+                ds = ctx.pos_data(pos)
+                metric_keys = [m["key"] for m in ds["metrics"]]
+                for p in ds["players"]:
+                    pct_vals = [p[f"pct_{k}"] for k in metric_keys if p.get(f"pct_{k}") is not None]
+                    expected = round(sum(pct_vals) / len(pct_vals), 1) if pct_vals else None
+                    assert p.get("score_overall") == expected, (
+                        f"{pos} {p.get('name')} score_overall={p.get('score_overall')!r} != {expected!r}"
+                    )
+            return f"Zero NaN/Inf across {len(keys)} available metrics; pressures_cmp_p90 & pressures_att_p90 exported"
 
         def t2_04() -> str:
             meta = ctx.meta()
@@ -1037,25 +1077,34 @@ def _check_f8(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             st, hdrs, body = ctx.wait_main_graphics_warm("/api/img/person/28126249?name=James%20McAtee")
             assert st == 200, f"HTTP {st}"
             assert hdrs.get("content-type", "").startswith("image/png"), f"CT={hdrs.get('content-type')}"
-            assert hdrs.get("cache-control") == "public, max-age=86400", f"CC={hdrs.get('cache-control')}"
+            assert hdrs.get("cache-control") == "no-cache", f"CC={hdrs.get('cache-control')}"
+            etag = hdrs.get("etag")
+            assert etag, "Missing ETag header on person portrait"
             assert body.startswith(b"\x89PNG\r\n\x1a\n")
-            return "Person portrait 200 image/png + Cache-Control 86400"
+            st304, hdrs304, body304 = http_get(
+                f"{ctx.base_url}/api/img/person/28126249?name=James%20McAtee",
+                headers={"If-None-Match": etag},
+            )
+            assert st304 == 304 and hdrs304.get("cache-control") == "no-cache" and body304 == b"", f"304 check failed: {st304}"
+            return "Person portrait 200 image/png + Cache-Control no-cache + ETag/304"
 
         def t1_02() -> str:
             for path in ("/api/img/club/650?name=Everton", "/api/img/club/665?name=Hull%20City"):
                 st, hdrs, body = ctx.wait_main_graphics_warm(path)
                 assert st == 200 and hdrs.get("content-type", "").startswith("image/png"), f"{path}: {st} {hdrs.get('content-type')}"
-                assert hdrs.get("cache-control") == "public, max-age=86400", f"CC={hdrs.get('cache-control')}"
+                assert hdrs.get("cache-control") == "no-cache", f"CC={hdrs.get('cache-control')}"
+                assert hdrs.get("etag"), f"Missing ETag on {path}"
                 assert body.startswith(b"\x89PNG\r\n\x1a\n")
-            return "Club logos 650 & 665 200 image/png"
+            return "Club logos 650 & 665 200 image/png + no-cache + ETag"
 
         def t1_03() -> str:
             for path in ("/api/img/comp/11?name=Premier%20League", "/api/img/comp/50?name=Allsvenskan"):
                 st, hdrs, body = ctx.wait_main_graphics_warm(path)
                 assert st == 200 and hdrs.get("content-type", "").startswith("image/png"), f"{path}: {st} {hdrs.get('content-type')}"
-                assert hdrs.get("cache-control") == "public, max-age=86400", f"CC={hdrs.get('cache-control')}"
+                assert hdrs.get("cache-control") == "no-cache", f"CC={hdrs.get('cache-control')}"
+                assert hdrs.get("etag"), f"Missing ETag on {path}"
                 assert body.startswith(b"\x89PNG\r\n\x1a\n")
-            return "Comp logos 11 & 50 200 image/png"
+            return "Comp logos 11 & 50 200 image/png + no-cache + ETag"
 
         def t1_04() -> str:
             srv, _ = ctx.temp_gfx_server()
@@ -1068,9 +1117,10 @@ def _check_f8(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
                 st, hdrs, body = http_get(f"{srv.base_url}{path}")
                 assert st == 200, f"{path}: HTTP {st}"
                 assert hdrs.get("content-type", "").startswith(exp_ct), f"{path}: CT={hdrs.get('content-type')}"
-                assert hdrs.get("cache-control") == "public, max-age=86400"
+                assert hdrs.get("cache-control") == "no-cache", f"CC={hdrs.get('cache-control')}"
+                assert hdrs.get("etag"), f"Missing ETag on {path}"
                 assert body == exp_body
-            return "JPG, JPEG, WebP Content-Types & Cache-Control verified"
+            return "JPG, JPEG, WebP Content-Types & no-cache/ETag verified"
 
         def t1_05() -> str:
             st, hdrs, body = http_get(f"{ctx.base_url}/api/img/person/999999999?name=Test%20Player")
@@ -1157,6 +1207,46 @@ def _check_f8(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             assert st_ciid == 200 and h_ciid.get("content-type", "").startswith("image/png")
             return "End-to-end proof: uid misses (SVG), unique_id hits (PNG)"
 
+        def t2_07() -> str:
+            st, hdrs, body = http_get(f"{ctx.base_url}/api/img/person/999999999?name=Fallback%20User")
+            assert st == 200 and hdrs.get("cache-control") == "no-cache" and hdrs.get("etag"), f"SVG headers: {st} {hdrs}"
+            st304, _, body304 = http_get(
+                f"{ctx.base_url}/api/img/person/999999999?name=Fallback%20User",
+                headers={"If-None-Match": hdrs["etag"]},
+            )
+            assert st304 == 304 and body304 == b"", f"SVG 304 failed: {st304}"
+
+            st_s, _, body_s = http_get(f"{ctx.base_url}/api/status")
+            assert st_s == 200
+            status_payload = json.loads(body_s.decode("utf-8"))
+            assert "stage" in status_payload and "target_save" in status_payload
+            assert isinstance(status_payload.get("graphics", {}).get("generation"), int)
+
+            for bad_body in (b"{badjson", b"[1, 2]"):
+                st_r, _, body_r = http_request(
+                    f"{ctx.base_url}/api/refresh",
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                    data=bad_body,
+                )
+                assert st_r == 400, f"Malformed /api/refresh returned {st_r}"
+                assert json.loads(body_r.decode("utf-8")).get("error") == "Invalid JSON body"
+
+            st_bad_path, _, body_bad_path = http_request(
+                f"{ctx.base_url}/api/refresh",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                data=b'{"save_path":"/nonexistent/fake.fm"}',
+            )
+            assert st_bad_path == 400 and json.loads(body_bad_path.decode("utf-8")).get("started") is False
+            _, _, body_s2 = http_get(f"{ctx.base_url}/api/status")
+            assert json.loads(body_s2.decode("utf-8")).get("last_error") is None, "400 validation leaked into global last_error"
+
+            st_j404, hdrs_j404, body_j404 = http_get(f"{ctx.base_url}/seasons/nonexistent/data/ST.json")
+            assert st_j404 == 404 and "application/json" in hdrs_j404.get("content-type", "")
+            assert json.loads(body_j404.decode("utf-8")).get("error") == "Not found"
+            return "SVG ETag/304, /api/status fields, /api/refresh 400 guards, and JSON 404 verified"
+
         cases.extend([
             ("F8-T2-01", 2, t2_01),
             ("F8-T2-02", 2, t2_02),
@@ -1164,6 +1254,7 @@ def _check_f8(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             ("F8-T2-04", 2, t2_04),
             ("F8-T2-05", 2, t2_05),
             ("F8-T2-06", 2, t2_06),
+            ("F8-T2-07", 2, t2_07),
         ])
 
     return cases

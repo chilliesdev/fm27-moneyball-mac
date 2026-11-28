@@ -78,6 +78,8 @@ _SVG_PALETTE: tuple[tuple[str, str], ...] = (
 _LOCK = threading.RLock()
 _STATE: dict[str, Any] = {
     "building": False,
+    "stage": None,
+    "target_save": None,
     "last_error": None,
     "last_built": None,
 }
@@ -197,6 +199,7 @@ class GraphicsIndex:
                 "warm": self._ready,
                 "is_warming": self._is_warming,
                 "refreshing": self._refreshing,
+                "generation": self._generation,
                 "graphics_dir": str(self._root),
                 "config_count": len(self._config_mtimes),
                 "entry_count": self._entry_count,
@@ -612,6 +615,8 @@ def _read_status(graphics_index: GraphicsIndex | None = None) -> dict[str, Any]:
 
     with _LOCK:
         building = _STATE["building"]
+        stage = _STATE.get("stage")
+        target_save = _STATE.get("target_save")
         last_error = _STATE["last_error"]
         last_built = _STATE["last_built"]
 
@@ -621,6 +626,8 @@ def _read_status(graphics_index: GraphicsIndex | None = None) -> dict[str, Any]:
         "seasons": seasons_index.get("seasons", []),
         "newest_save_stale": stale,
         "building": building,
+        "stage": stage,
+        "target_save": target_save,
         "last_error": last_error,
         "last_built": last_built,
     }
@@ -660,6 +667,9 @@ def _validate_save_path(raw_path: str | None) -> Path:
 
 def _run_build_job(target: Path) -> None:
     try:
+        with _LOCK:
+            _STATE["stage"] = "reading_save"
+            _STATE["target_save"] = target.name
         meta = build_moneyball.build_from_save(target)
         built = {
             "season": meta["season"],
@@ -675,6 +685,8 @@ def _run_build_job(target: Path) -> None:
     finally:
         with _LOCK:
             _STATE["building"] = False
+            _STATE["stage"] = None
+            _STATE["target_save"] = None
 
 
 def _trigger_build(
@@ -687,8 +699,6 @@ def _trigger_build(
         target = _validate_save_path(save_path_str)
     except (ValueError, FileNotFoundError) as exc:
         msg = f"{type(exc).__name__}: {exc}"
-        with _LOCK:
-            _STATE["last_error"] = msg
         return HTTPStatus.BAD_REQUEST, {
             "started": False,
             "error": msg,
@@ -703,6 +713,8 @@ def _trigger_build(
                 **_read_status(graphics_index),
             }
         _STATE["building"] = True
+        _STATE["stage"] = "queued"
+        _STATE["target_save"] = target.name
         _STATE["last_error"] = None
 
     worker = threading.Thread(
@@ -718,6 +730,7 @@ def _trigger_build(
 class ScoutHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 128
 
     def __init__(
         self,
@@ -810,11 +823,19 @@ class ScoutHandler(SimpleHTTPRequestHandler):
         self, kind: str, item_id: str, name: str, is_ready: bool, send_body: bool = True
     ) -> None:
         svg_bytes = build_fallback_svg(kind, item_id, name)
-        cache_ctl = "public, max-age=3600" if is_ready else "public, max-age=300"
+        etag = f'"svg-{hashlib.sha256(svg_bytes).hexdigest()[:16]}-{int(is_ready)}"'
+        inm = self.headers.get("If-None-Match", "")
+        if inm and (etag in inm or inm.strip() == "*"):
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
         self.send_header("Content-Length", str(len(svg_bytes)))
-        self.send_header("Cache-Control", cache_ctl)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if send_body:
@@ -896,10 +917,20 @@ class ScoutHandler(SimpleHTTPRequestHandler):
                 ctype = EXT_CONTENT_TYPES.get(
                     rp.suffix.lower(), "application/octet-stream"
                 )
+                etag = f'"img-{st.st_mtime_ns:x}-{st.st_size:x}"'
+                inm = self.headers.get("If-None-Match", "")
+                if inm and (etag in inm or inm.strip() == "*"):
+                    self.send_response(HTTPStatus.NOT_MODIFIED)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+                    self.end_headers()
+                    return
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(st.st_size))
-                self.send_header("Cache-Control", "public, max-age=86400")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("ETag", etag)
                 self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
@@ -942,6 +973,11 @@ class ScoutHandler(SimpleHTTPRequestHandler):
         if parsed.path.startswith("/api/img/"):
             self._handle_image_request(parsed, send_body=send_body)
             return
+        if parsed.path.lower().endswith(".json"):
+            fs_path = Path(self.translate_path(self.path))
+            if not fs_path.is_file():
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND, send_body=send_body)
+                return
         try:
             if send_body:
                 super().do_GET()
@@ -976,14 +1012,25 @@ class ScoutHandler(SimpleHTTPRequestHandler):
                     )
                     return
             else:
+                if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                    self._send_json({"error": "Chunked request body not supported"}, HTTPStatus.BAD_REQUEST)
+                    return
                 length = 0
 
-            body_raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                data = json.loads(body_raw.decode("utf-8") or "{}")
-            except (UnicodeDecodeError, json.JSONDecodeError):
+            if length > 0:
+                body_raw = self.rfile.read(length)
+                try:
+                    data = json.loads(body_raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json({"error": "Invalid JSON body"}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not isinstance(data, dict):
+                    self._send_json({"error": "Invalid JSON body"}, HTTPStatus.BAD_REQUEST)
+                    return
+            else:
                 data = {}
-            save_path = data.get("save_path") if isinstance(data, dict) else None
+
+            save_path = data.get("save_path")
             if save_path is not None and not isinstance(save_path, str):
                 self._send_json({"error": "Invalid save_path"}, HTTPStatus.BAD_REQUEST)
                 return

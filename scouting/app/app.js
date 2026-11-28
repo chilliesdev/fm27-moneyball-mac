@@ -28,6 +28,7 @@ import {
   normalizeSearchText,
   parsePlayerPositions,
   playerName,
+  resolveCsvHeaderLabel,
   showToast,
 } from "./modules/utils.js";
 import {
@@ -84,6 +85,214 @@ import {
 } from "./modules/table.js";
 import { wireScoreDialogEvents } from "./modules/scoreDialog.js";
 
+const appErrorBanner = document.getElementById("app-error-banner");
+const firstRunCta = document.getElementById("first-run-cta");
+const firstRunSaveNote = document.getElementById("first-run-save-note");
+const btnFirstRunBuild = document.getElementById("btn-first-run-build");
+
+let isBootstrapping = true;
+let isApplyingStartupView = false;
+let isApplyingUrlState = false;
+let newestSaveStale = false;
+let lastSuccessfulPoolSummary = "";
+let isGraphicsWarming = false;
+let hasServerSeasonsApi = false;
+let lastPoolMeta = null;
+
+function findTableRow(uid) {
+  if (!state.tabulatorTable || !uid) return null;
+  if (!state.filtered?.some((r) => r.uid === uid)) return null;
+  return state.tabulatorTable.getRows().find((r) => r.getData()?.uid === uid) || null;
+}
+
+function reformatTableRow(uid) {
+  findTableRow(uid)?.reformat?.();
+}
+
+function renderTableEmptyState(message, onRetry = null) {
+  if (!els.scoutingTable) return;
+  if (state.tabulatorTable) {
+    state.tableUpdateSeq += 1;
+    try {
+      state.tabulatorTable.clearData?.();
+      state.tabulatorTable.destroy?.();
+    } catch {
+      // Ignore Tabulator teardown errors
+    }
+    state.tabulatorTable = null;
+    state.tabulatorBuilt = false;
+    state.tabulatorBuiltPromise = null;
+    state.lastTablePos = null;
+    state.lastTableColSig = "";
+  }
+  const sortPill = document.getElementById("table-sort-pill");
+  if (sortPill) {
+    sortPill.hidden = true;
+    sortPill.textContent = "";
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "table-empty-state";
+  wrap.setAttribute("role", "status");
+  const msg = document.createElement("span");
+  msg.textContent = message;
+  wrap.append(msg);
+  if (typeof onRetry === "function") {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn secondary btn-compact";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", () => {
+      clearAppError();
+      onRetry();
+    });
+    wrap.append(retryBtn);
+  }
+  els.scoutingTable.replaceChildren(wrap);
+}
+
+function setFiltersCollapsed(collapsed, persist = true) {
+  if (!els.filterGrid || !els.btnToggleFilters) return;
+  els.filterGrid.hidden = collapsed;
+  els.btnToggleFilters.setAttribute("aria-expanded", String(!collapsed));
+  els.btnToggleFilters.closest(".filters-header")?.classList.toggle("is-collapsed", collapsed);
+  if (persist) {
+    state.uiPrefs.filtersCollapsed = collapsed;
+    saveUiPrefs();
+  }
+}
+
+function setScatterCollapsed(collapsed, persist = true) {
+  if (!els.scatterBody || !els.btnToggleScatter) return;
+  els.scatterBody.hidden = collapsed;
+  els.btnToggleScatter.setAttribute("aria-expanded", String(!collapsed));
+  els.btnToggleScatter.closest(".scatter-header")?.classList.toggle("is-collapsed", collapsed);
+  syncExportButtonStates();
+  if (!collapsed) requestAnimationFrame(() => state.scatterChart?.resize());
+  if (persist) {
+    state.uiPrefs.scatterCollapsed = collapsed;
+    saveUiPrefs();
+  }
+}
+
+function syncPanelCollapseStates() {
+  if (typeof state.uiPrefs?.filtersCollapsed === "boolean") {
+    setFiltersCollapsed(state.uiPrefs.filtersCollapsed, false);
+  }
+  if (typeof state.uiPrefs?.scatterCollapsed === "boolean") {
+    setScatterCollapsed(state.uiPrefs.scatterCollapsed, false);
+  }
+}
+
+function syncUrlFromState(replace = false) {
+  if (isApplyingUrlState) return;
+  try {
+    const url = new URL(window.location.href);
+    const latestSeason = state.seasons?.[0]?.season || state.meta?.season || null;
+    const roleVal = els.role?.value || "overall";
+    if (state.season && state.season !== latestSeason) url.searchParams.set("season", state.season);
+    else url.searchParams.delete("season");
+    if (state.pos && state.pos !== "ST") url.searchParams.set("pos", state.pos);
+    else url.searchParams.delete("pos");
+    if (roleVal && roleVal !== "overall" && roleVal !== "__custom_draft__") url.searchParams.set("role", roleVal);
+    else url.searchParams.delete("role");
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    const curUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl === curUrl) return;
+    if (replace) window.history.replaceState(null, "", nextUrl);
+    else window.history.pushState(null, "", nextUrl);
+  } catch {
+    // Ignore history API restrictions
+  }
+}
+
+function formatSaveMetaText() {
+  if (!state.meta) return;
+  const seasonLabel = state.meta.season ? `Season ${state.meta.season} · ` : "";
+  const gfxNote = isGraphicsWarming ? " · Indexing graphics…" : "";
+  els.saveMeta.textContent = `FM27 · ${seasonLabel}${state.meta.in_game_date || ""} · ${state.meta.save_file || ""} · Stats-Only${gfxNote}`;
+}
+
+function syncGraphicsStatus(status) {
+  const gfx = status?.graphics;
+  if (!gfx) return;
+  isGraphicsWarming = Boolean(gfx.is_warming);
+  if (state.meta) formatSaveMetaText();
+  if (els.clubCrest) {
+    els.clubCrest.title =
+      gfx.ready && !gfx.is_warming && gfx.entry_count === 0
+        ? "No local FM27 graphics pack indexed — using fallback crests/portraits"
+        : "";
+  }
+  const gen = Number(gfx.generation);
+  if (Number.isFinite(gen) && gen > 0 && gen !== state.graphicsGeneration) {
+    const hadPrev = state.graphicsGeneration > 0;
+    state.graphicsGeneration = gen;
+    if (hadPrev && state.meta) {
+      const clubName = state.meta.club_name || "Moneyball Scout";
+      const shortName = state.meta.club_short_name || clubName;
+      const crestId = state.meta.club_img_id || state.meta.club_uid || "";
+      els.clubCrest.src = clubImgUrl(crestId, shortName);
+      state.tabulatorTable?.getRows().forEach((r) => r.reformat());
+      if (els.shortlistDialog?.open) renderShortlist();
+    }
+  }
+}
+
+function showAppError(message, onRetry = null) {
+  if (!appErrorBanner) return;
+  appErrorBanner.innerHTML = "";
+  const text = document.createElement("span");
+  text.textContent = message;
+  appErrorBanner.append(text);
+  if (typeof onRetry === "function") {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn-link";
+    retryBtn.textContent = "Retry";
+    retryBtn.style.marginInlineStart = "0.75rem";
+    retryBtn.addEventListener("click", () => {
+      clearAppError();
+      onRetry();
+    });
+    appErrorBanner.append(retryBtn);
+  }
+  appErrorBanner.hidden = false;
+}
+
+function clearAppError() {
+  if (!appErrorBanner) return;
+  appErrorBanner.hidden = true;
+  appErrorBanner.innerHTML = "";
+}
+
+function captureProfileOpener(player) {
+  if (els.playerDialog?.open) return;
+  const activeEl = document.activeElement;
+  state.lastProfileOpener = {
+    el: activeEl && activeEl !== document.body ? activeEl : null,
+    uid: player?.uid || null,
+    fromTable: Boolean(activeEl?.closest?.("#scouting-table")),
+    fromShortlist: Boolean(activeEl?.closest?.("#shortlist-dialog")),
+  };
+}
+
+function dismissStartupRestoreBanner() {
+  if (isBootstrapping || isApplyingStartupView || !state.startupLastView) return;
+  state.startupLastView = null;
+  if (els.btnRestoreView) els.btnRestoreView.hidden = true;
+}
+
+function syncExportButtonStates() {
+  if (els.btnExportCsv) {
+    els.btnExportCsv.disabled = state.filtered.length === 0;
+  }
+  if (els.btnExportScatter) {
+    const collapsed = Boolean(els.scatterBody?.hidden);
+    const pointCount = state.lastScatterPointCount ?? state.filtered.length;
+    els.btnExportScatter.disabled = collapsed || pointCount === 0;
+  }
+}
+
 async function loadPosition(pos, season = state.season) {
   const key = `${season || "latest"}:${pos}`;
   if (state.cache.has(key)) return state.cache.get(key);
@@ -96,6 +305,7 @@ async function loadPosition(pos, season = state.season) {
 }
 
 function openDialog(player, dataset, season = state.season) {
+  captureProfileOpener(player);
   openPlayerDialog(player, dataset, season, loadPosition);
 }
 
@@ -141,7 +351,18 @@ function ensurePlayerIndex() {
     index.failed = true;
   }).finally(() => {
     if (state.playerIndex !== index) return;
-    if (!els.search.hasAttribute("aria-activedescendant")) renderSearchSuggestions();
+    const activeId = els.search.getAttribute("aria-activedescendant");
+    const activeVal = activeId ? document.getElementById(activeId)?.dataset.value : null;
+    renderSearchSuggestions();
+    if (activeVal && !els.searchSuggestions.hidden) {
+      const match = [...els.searchSuggestions.querySelectorAll('[role="option"]')].find(
+        (opt) => opt.dataset.value === activeVal
+      );
+      if (match) {
+        match.setAttribute("aria-selected", "true");
+        els.search.setAttribute("aria-activedescendant", match.id);
+      }
+    }
     renderSquadProfiles();
   });
   return index;
@@ -178,8 +399,7 @@ async function loadMeta(season = state.season) {
   els.clubCrest.src = clubImgUrl(crestId, shortName);
   els.clubCrest.alt = `${clubName} crest`;
   els.clubTitle.textContent = `${clubName} — Moneyball Scout`;
-  const seasonLabel = state.meta.season ? `Season ${state.meta.season} · ` : "";
-  els.saveMeta.textContent = `FM27 · ${seasonLabel}${state.meta.in_game_date || ""} · ${state.meta.save_file || ""} · Stats-Only`;
+  formatSaveMetaText();
   if (state.meta.save_path && els.saveSelect && [...els.saveSelect.options].some((o) => o.value === state.meta.save_path)) {
     els.saveSelect.value = state.meta.save_path;
   }
@@ -207,8 +427,16 @@ function updateTabCounts() {
 
 function populatePositionControls(dataset) {
   const samePosition = state.scoreConfig?.pos === dataset.position;
-  const savedDraft = !samePosition ? state.customDrafts[dataset.position] : null;
+  const shouldRestoreDraft =
+    !samePosition ||
+    els.role.value === "__custom_draft__" ||
+    state.scoreConfig?.roleSlug === "__custom_draft__";
+  const savedDraft = shouldRestoreDraft
+    ? state.customDrafts[dataset.position] ||
+      (samePosition && state.scoreConfig?.roleSlug === "__custom_draft__" ? state.scoreConfig : null)
+    : null;
   if (savedDraft) {
+    state.customDrafts[dataset.position] = savedDraft;
     state.scoreConfig = savedDraft;
     refreshRoleSelectOptions(dataset, "__custom_draft__");
   } else {
@@ -248,7 +476,8 @@ function populatePositionControls(dataset) {
         )})</option>`
     ),
   ].join("");
-  const hasPrevBenchmark = hadBenchmarkOptions && [...els.benchmark.options].some((o) => o.value === prevBenchmark);
+  const hasPrevBenchmark =
+    samePosition && hadBenchmarkOptions && [...els.benchmark.options].some((o) => o.value === prevBenchmark);
   if (hasPrevBenchmark) {
     els.benchmark.value = prevBenchmark;
   } else if (hullInPos.length > 0) {
@@ -280,16 +509,17 @@ function renderSearchSuggestions() {
     Number(visiblePlayers.has(b.player.uid)) - Number(visiblePlayers.has(a.player.uid)) ||
     collator.compare(playerName(a.player), playerName(b.player)));
   const clubs = new Map();
-  for (const { club } of getClubCatalog(dataset).values()) {
-    const nameKey = normalizeSearchText(club);
-    if (nameKey.includes(query)) clubs.set(club, nameKey);
+  for (const info of getClubCatalog(dataset).values()) {
+    const nameKey = normalizeSearchText(info.club);
+    if (nameKey.includes(query)) clubs.set(info.key, { club: info.club, league: info.league, nameKey });
   }
   const suggestions = [
     ...names.slice(0, 5).map((entry) => ({ value: playerName(entry.player), detail: clubNameOf(entry.player), entry })),
-    ...[...clubs].sort((a, b) => matchRank(a[1]) - matchRank(b[1]) ||
-      Number(visibleClubs.has(b[0])) - Number(visibleClubs.has(a[0])) || a[1].length - b[1].length ||
-      collator.compare(a[0], b[0]))
-      .slice(0, 4).map(([value]) => ({ value, detail: "Club" })),
+    ...[...clubs.entries()]
+      .sort((a, b) => matchRank(a[1].nameKey) - matchRank(b[1].nameKey) ||
+        Number(visibleClubs.has(b[1].club)) - Number(visibleClubs.has(a[1].club)) || a[1].nameKey.length - b[1].nameKey.length ||
+        collator.compare(a[1].club, b[1].club))
+      .slice(0, 4).map(([clubKey, info]) => ({ value: info.club, detail: "Club", clubKey, league: info.league })),
   ];
   state.searchOptions = suggestions;
   const loadingIndex = Boolean(index && !index.entries && !index.failed);
@@ -304,10 +534,8 @@ function renderSearchSuggestions() {
     rowsHtml.push(`<li class="search-loading-note" aria-disabled="true"><small>Loading full player index…</small></li>`);
   }
   els.searchSuggestions.innerHTML = rowsHtml.join("");
-  const gridBottom = els.search.closest(".filter-grid")?.getBoundingClientRect().bottom ?? window.innerHeight;
   const searchBottom = els.search.getBoundingClientRect().bottom;
-  const inGridSpace = gridBottom - searchBottom;
-  const avail = inGridSpace >= 120 ? inGridSpace : Math.max(140, window.innerHeight - searchBottom - 16);
+  const avail = Math.max(140, window.innerHeight - searchBottom - 16);
   els.searchSuggestions.style.maxBlockSize = `min(20rem, ${avail}px)`;
   els.searchSuggestions.hidden = false;
   els.search.setAttribute("aria-expanded", "true");
@@ -316,10 +544,28 @@ function renderSearchSuggestions() {
 function selectSearchSuggestion(option) {
   const selection = state.searchOptions[Number(option.dataset.index)];
   if (!selection) return;
+  if (selection.entry) {
+    closeSearchSuggestions();
+    if (state.filtered.length === 0 && els.search.value) {
+      els.search.value = "";
+      refreshView();
+    }
+    openLookupProfile(selection.entry);
+    return;
+  }
+  if (selection.clubKey) {
+    if (state.filters.leagues.size > 0 && selection.league && !state.filters.leagues.has(selection.league)) {
+      state.filters.leagues.add(selection.league);
+    }
+    state.filters.clubs.add(selection.clubKey);
+    els.search.value = "";
+    refreshView();
+    closeSearchSuggestions();
+    return;
+  }
   els.search.value = selection.value;
   refreshView();
   closeSearchSuggestions();
-  if (selection.entry) openLookupProfile(selection.entry);
 }
 
 async function openLookupProfile({ player, groups, hasStats }) {
@@ -354,8 +600,9 @@ function wireSearchSuggestions() {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (els.searchSuggestions.hidden) renderSearchSuggestions();
       if (els.searchSuggestions.hidden) return;
+      const options = [...els.searchSuggestions.querySelectorAll('[role="option"]')];
+      if (!options.length) return;
       event.preventDefault();
-      const options = [...els.searchSuggestions.children];
       const current = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
       const step = event.key === "ArrowDown" ? 1 : -1;
       const next = current < 0 && step < 0 ? options.length - 1 : (current + step + options.length) % options.length;
@@ -428,26 +675,7 @@ function renderSquadRows() {
   els.btnMoreSquad.hidden = entries.length <= count;
 }
 
-function refreshView() {
-  const dataset = activeDataset();
-  if (!dataset) return;
-
-  const { rows, baseline } = computePoolRows(dataset, readScalarFilters(), matchesPlayer);
-  rows.sort((a, b) => b.active_score - a.active_score);
-  state.filtered = rows;
-  if (state.selectedCompareUids.size > 0) {
-    const visibleUids = new Set(rows.map((r) => r.uid));
-    let changed = false;
-    for (const uid of [...state.selectedCompareUids]) {
-      if (!visibleUids.has(uid)) {
-        state.selectedCompareUids.delete(uid);
-        changed = true;
-      }
-    }
-    if (changed) updateCompareSelectedButton();
-  }
-  state.squadLimit = SQUAD_PAGE_SIZE;
-
+function formatPoolSummaryText(dataset, rows, baseline) {
   const repNote = datasetHasClubReputation(dataset) ? `rep ≥ ${els.minRep.value}` : "rep n/a";
   const pctMode = !baseline.isGlobal
     ? `Dynamic percentiles vs ${baseline.peerCount.toLocaleString()} peers (mins ≥ ${els.minMins.value}, ${repNote})`
@@ -455,7 +683,51 @@ function refreshView() {
   const clubLabel = state.meta?.club_short_name || "Managed Club";
   const hullCount = rows.reduce((acc, r) => acc + (r.is_hull ? 1 : 0), 0);
   const clubBreakdown = hullCount > 0 && els.includeHull.checked ? ` (incl. ${hullCount} ${clubLabel})` : "";
-  els.poolSummary.textContent = `${rows.length.toLocaleString()} targets matched${clubBreakdown} · ${pctMode} · ${clubLabel} highlighted in amber`;
+  const eliteNote = Number.isFinite(state.lastScatterEliteCount)
+    ? ` · ${state.lastScatterEliteCount.toLocaleString()} in Elite Quadrant`
+    : "";
+  const omittedNote =
+    Number.isFinite(state.lastScatterOmittedCount) && state.lastScatterOmittedCount > 0
+      ? ` · ${state.lastScatterOmittedCount.toLocaleString()} omitted from scatter (missing axis data)`
+      : "";
+  return `${rows.length.toLocaleString()} targets matched${clubBreakdown}${eliteNote}${omittedNote} · ${pctMode} · ${clubLabel} highlighted in amber`;
+}
+
+function updatePoolSummaryAfterScatter(dataset) {
+  if (!dataset || !lastPoolMeta || lastPoolMeta.dataset !== dataset) return;
+  els.poolSummary.textContent = formatPoolSummaryText(dataset, lastPoolMeta.rows, lastPoolMeta.baseline);
+  lastSuccessfulPoolSummary = els.poolSummary.textContent;
+}
+
+function refreshView() {
+  const dataset = activeDataset();
+  if (!dataset) return;
+
+  const { rows, baseline } = computePoolRows(dataset, readScalarFilters(), matchesPlayer);
+  rows.sort((a, b) => {
+    const av = a.active_score;
+    const bv = b.active_score;
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return bv - av;
+  });
+  state.filtered = rows;
+  if (state.selectedCompareUids.size > 0) {
+    const datasetUids = new Set(dataset.players.map((p) => p.uid));
+    let changed = false;
+    for (const uid of [...state.selectedCompareUids]) {
+      if (!datasetUids.has(uid)) {
+        state.selectedCompareUids.delete(uid);
+        changed = true;
+      }
+    }
+    if (changed) updateCompareSelectedButton();
+  }
+  state.squadLimit = SQUAD_PAGE_SIZE;
+  lastPoolMeta = { dataset, rows, baseline };
+
+  els.poolSummary.textContent = formatPoolSummaryText(dataset, rows, baseline);
 
   renderAllPopovers(dataset);
   renderActiveFilterChips(dataset, refreshView);
@@ -463,33 +735,78 @@ function refreshView() {
   renderSearchSuggestions();
   renderSquadProfiles();
   renderScatter(dataset, openDialog);
-  const eliteNote = Number.isFinite(state.lastScatterEliteCount)
-    ? ` · ${state.lastScatterEliteCount.toLocaleString()} in Elite Quadrant`
-    : "";
-  els.poolSummary.textContent = `${rows.length.toLocaleString()} targets matched${clubBreakdown}${eliteNote} · ${pctMode} · ${clubLabel} highlighted in amber`;
+  syncExportButtonStates();
+  updatePoolSummaryAfterScatter(dataset);
   return initOrUpdateTable(dataset, rows, openDialog);
 }
 
-async function selectPosition(pos, focusTab = false) {
-  const request = ++state.positionRequest;
-  state.pos = pos;
-  state.selectedCompareUids.clear();
-  updateCompareSelectedButton();
+function applyActiveTabUi(pos, focusTab = false) {
   els.tabs.forEach((t) => {
     const active = t.dataset.pos === pos;
     t.setAttribute("aria-selected", String(active));
     t.tabIndex = active ? 0 : -1;
-    if (active && focusTab) t.focus();
+    if (active) {
+      document.getElementById("position-panel")?.setAttribute("aria-labelledby", t.id);
+      if (focusTab) t.focus();
+    }
   });
+}
+
+async function selectPosition(pos, focusTab = false) {
+  if ((hasServerSeasonsApi && state.seasons.length === 0 && !state.meta) || (firstRunCta && !firstRunCta.hidden)) {
+    state.pos = pos;
+    state.selectedCompareUids.clear();
+    updateCompareSelectedButton();
+    applyActiveTabUi(pos, focusTab);
+    els.poolSummary.textContent = "No scouting dataset built yet.";
+    renderTableEmptyState("No scouting dataset built yet. Build the initial dataset above to begin.");
+    syncExportButtonStates();
+    return false;
+  }
+  const request = ++state.positionRequest;
+  const prevPos = state.pos;
+  const prevCompareUids = new Set(state.selectedCompareUids);
+  state.pos = pos;
+  state.selectedCompareUids.clear();
+  updateCompareSelectedButton();
+  applyActiveTabUi(pos, focusTab);
 
   els.tablist.setAttribute("aria-busy", "true");
   els.role.disabled = true;
   els.btnCustomizeScore.disabled = true;
+  if (!isBootstrapping) {
+    els.poolSummary.textContent = `Loading ${POS_LABELS[pos] || pos} scouting data...`;
+  }
   try {
     const dataset = await loadPosition(pos, state.season);
-    if (request !== state.positionRequest) return;
+    if (request !== state.positionRequest) return false;
+    clearAppError();
     populatePositionControls(dataset);
     await refreshView();
+    if (!isBootstrapping && !isApplyingUrlState) syncUrlFromState();
+    return true;
+  } catch (err) {
+    if (request !== state.positionRequest) return false;
+    if (prevPos !== pos && state.cache.has(`${state.season || "latest"}:${prevPos}`)) {
+      state.pos = prevPos;
+      state.selectedCompareUids = prevCompareUids;
+      updateCompareSelectedButton();
+      applyActiveTabUi(prevPos, focusTab);
+      const prevDs = activeDataset();
+      if (prevDs) {
+        populatePositionControls(prevDs);
+        await refreshView().catch(() => {});
+      }
+    } else {
+      state.filtered = [];
+      lastPoolMeta = null;
+      syncExportButtonStates();
+      els.poolSummary.textContent = `Error loading ${POS_LABELS[pos] || pos}: ${err.message}`;
+      renderTableEmptyState(`Failed to load ${POS_LABELS[pos] || pos} data.`, () => selectPosition(pos, focusTab));
+    }
+    showAppError(`Failed to load ${POS_LABELS[pos] || pos} data: ${err.message}`, () => selectPosition(pos, focusTab));
+    showToast(`Failed to load ${POS_LABELS[pos] || pos} data`);
+    return false;
   } finally {
     if (request === state.positionRequest) {
       els.tablist.removeAttribute("aria-busy");
@@ -560,6 +877,7 @@ function wireEvents() {
       val.startsWith("custom:") ? null : state.scoreConfig?.method || "percentile"
     );
     refreshView();
+    syncUrlFromState();
   });
 
   [els.scatterX, els.scatterY].forEach((el) => {
@@ -569,7 +887,10 @@ function wireEvents() {
         showToast("X and Y axes are set to the same metric");
       }
       const dataset = activeDataset();
-      if (dataset) renderScatter(dataset, openDialog);
+      if (dataset) {
+        renderScatter(dataset, openDialog);
+        updatePoolSummaryAfterScatter(dataset);
+      }
       persistLastViewSnapshot();
     });
   });
@@ -582,7 +903,10 @@ function wireEvents() {
     if ([...els.scatterX.options].some((o) => o.value === preset.x)) els.scatterX.value = preset.x;
     if ([...els.scatterY.options].some((o) => o.value === preset.y)) els.scatterY.value = preset.y;
     const dataset = activeDataset();
-    if (dataset) renderScatter(dataset, openDialog);
+    if (dataset) {
+      renderScatter(dataset, openDialog);
+      updatePoolSummaryAfterScatter(dataset);
+    }
     persistLastViewSnapshot();
   });
 
@@ -593,29 +917,36 @@ function wireEvents() {
     els.scatterY.value = prevX;
     syncScatterPresetSelect(state.pos);
     const dataset = activeDataset();
-    if (dataset) renderScatter(dataset, openDialog);
+    if (dataset) {
+      renderScatter(dataset, openDialog);
+      updatePoolSummaryAfterScatter(dataset);
+    }
     persistLastViewSnapshot();
   });
 
   els.btnToggleFilters?.addEventListener("click", () => {
-    const collapsed = !els.filterGrid.hidden;
-    els.filterGrid.hidden = collapsed;
-    els.btnToggleFilters.setAttribute("aria-expanded", String(!collapsed));
-    els.btnToggleFilters.closest(".filters-header")?.classList.toggle("is-collapsed", collapsed);
+    setFiltersCollapsed(!els.filterGrid.hidden, true);
   });
 
-  els.btnClearDefaults?.addEventListener("click", () => clearDefaultCaps(refreshView));
+  els.btnClearDefaults?.addEventListener("click", () => {
+    clearDefaultCaps(refreshView);
+    if (els.btnClearDefaults.hidden && (document.activeElement === els.btnClearDefaults || document.activeElement === document.body)) {
+      els.btnToggleFilters?.focus?.();
+    }
+  });
 
   els.btnToggleScatter?.addEventListener("click", () => {
-    const collapsed = !els.scatterBody.hidden;
-    els.scatterBody.hidden = collapsed;
-    els.btnToggleScatter.setAttribute("aria-expanded", String(!collapsed));
-    els.btnToggleScatter.closest(".scatter-header")?.classList.toggle("is-collapsed", collapsed);
-    if (!collapsed) requestAnimationFrame(() => state.scatterChart?.resize());
+    setScatterCollapsed(!els.scatterBody.hidden, true);
   });
 
-  els.btnSaveView?.addEventListener("click", () => saveCurrentView(showToast));
-  els.btnUpdateView?.addEventListener("click", () => updateSelectedView(showToast));
+  els.btnSaveView?.addEventListener("click", () => {
+    saveCurrentView(showToast);
+    dismissStartupRestoreBanner();
+  });
+  els.btnUpdateView?.addEventListener("click", () => {
+    updateSelectedView(showToast);
+    dismissStartupRestoreBanner();
+  });
   els.btnRenameView?.addEventListener("click", () => renameSelectedView(showToast));
 
   els.savedViewSelect?.addEventListener("change", async () => {
@@ -632,6 +963,8 @@ function wireEvents() {
     if (view) {
       if (els.viewNameInput) els.viewNameInput.value = view.name;
       await applyViewSnapshot(view, selectPosition, refreshView);
+      dismissStartupRestoreBanner();
+      syncUrlFromState();
       showToast(`Loaded view "${view.name}"`);
     }
   });
@@ -663,15 +996,28 @@ function wireEvents() {
   });
 
   els.btnRestoreView?.addEventListener("click", async () => {
-    if (!state.lastView) return;
+    const snap = state.startupLastView;
+    if (!snap) return;
+    state.startupLastView = null;
     els.btnRestoreView.hidden = true;
-    await applyViewSnapshot(state.lastView, selectPosition, refreshView);
-    showToast("Restored previous view");
+    (els.savedViewSelect || els.btnToggleFilters)?.focus?.();
+    isApplyingStartupView = true;
+    try {
+      await applyViewSnapshot(snap, selectPosition, refreshView);
+      syncUrlFromState();
+      showToast("Restored previous view");
+    } finally {
+      isApplyingStartupView = false;
+    }
   });
 
   els.btnResetZoom?.addEventListener("click", resetScatterZoom);
 
   els.btnExportScatter.addEventListener("click", () => {
+    if (els.scatterBody?.hidden || !(state.lastScatterPointCount ?? state.filtered.length)) {
+      showToast("Scatter plot is empty or collapsed");
+      return;
+    }
     if (!state.scatterChart) return;
     const theme = getThemeColors();
     const dataUrl = state.scatterChart.getDataURL({
@@ -686,7 +1032,10 @@ function wireEvents() {
     showToast("Scatter PNG exported");
   });
 
-  els.btnResetFilters.addEventListener("click", () => resetAllFilters(refreshView));
+  els.btnResetFilters.addEventListener("click", () => {
+    resetAllFilters(refreshView);
+    dismissStartupRestoreBanner();
+  });
   els.squadPlayers.addEventListener("click", (event) => {
     const index = event.target.closest("[data-index]")?.dataset.index;
     const entry = state.squadEntries[Number(index)];
@@ -751,6 +1100,7 @@ function wireEvents() {
       .map((uid) => dataset.players.find((p) => p.uid === uid))
       .filter(Boolean);
     if (picked.length < 2) return;
+    captureProfileOpener(picked[0]);
     openPlayerDialog(picked[0], dataset, state.season, loadPosition, {
       compareUid: picked[1].uid,
       extraComparePlayers: picked.slice(1),
@@ -762,6 +1112,9 @@ function wireEvents() {
     state.selectedCompareUids.clear();
     updateCompareSelectedButton();
     state.tabulatorTable?.getRows().forEach((r) => r.reformat());
+    const nextFocus =
+      els.scoutingTable?.querySelector(".row-compare-cb") || els.btnTogglePcts || els.btnColumnChooser;
+    nextFocus?.focus?.();
   });
 
   document.addEventListener("keydown", (ev) => {
@@ -781,11 +1134,21 @@ function wireEvents() {
     if (document.querySelector("dialog[open]") || inEditable) return;
     if (ev.key === "/") {
       ev.preventDefault();
+      document.querySelectorAll("[popover]:popover-open:not(#toast-region)").forEach((pop) => {
+        try {
+          pop.hidePopover?.();
+        } catch {}
+      });
+      if (els.filterGrid?.hidden) setFiltersCollapsed(false, true);
       els.search.focus();
       els.search.select();
     } else if (ev.key === "?") {
       ev.preventDefault();
-      els.popShortcuts?.togglePopover?.();
+      if (els.popShortcuts?.matches?.(":popover-open")) {
+        els.popShortcuts.hidePopover?.();
+      } else {
+        els.popShortcuts?.showPopover?.();
+      }
     }
   });
 
@@ -827,6 +1190,31 @@ function wireEvents() {
       state.progressionChart.dispose();
       state.progressionChart = null;
     }
+    const opener = state.lastProfileOpener;
+    state.lastProfileOpener = null;
+    requestAnimationFrame(() => {
+      if (els.playerDialog.open) return;
+      if (opener?.fromTable && opener.uid && state.tabulatorTable) {
+        const rowEl = findTableRow(opener.uid)?.getElement?.();
+        const link = rowEl?.querySelector?.(".player-link");
+        if (link) {
+          link.focus();
+          return;
+        }
+      }
+      if (opener?.fromShortlist) {
+        if (els.shortlistDialog?.open) {
+          if (opener.el?.isConnected) opener.el.focus();
+          else (els.shortlistSearch || els.shortlistCloseBtn)?.focus?.();
+          return;
+        }
+        els.btnShortlistView?.focus?.();
+        return;
+      }
+      if (opener?.el?.isConnected) {
+        opener.el.focus();
+      }
+    });
   });
 
   els.dialogCopyName.addEventListener("click", () => {
@@ -857,23 +1245,66 @@ function wireEvents() {
     const { player, dataset, season } = profile;
     const saved = toggleRowShortlist(player, dataset?.position || "", season);
     els.dialogShortlistBtn.textContent = saved ? "Remove from Shortlist" : "Add to Shortlist";
-    state.tabulatorTable?.getRow(player.uid)?.reformat?.();
+    reformatTableRow(player.uid);
     if (els.shortlistDialog.open) renderShortlist();
   });
 
   els.seasonSelect.addEventListener("change", async () => {
+    const prevSeason = state.season;
     const season = els.seasonSelect.value || null;
     state.season = season;
     state.playerIndex = null;
-    await loadMeta(season);
-    if (season === state.season) await selectPosition(state.pos);
+    els.seasonSelect.disabled = true;
+    els.poolSummary.textContent = `Loading season ${season || ""}...`;
+    let selectPosFailed = false;
+    try {
+      await loadMeta(season);
+      if (season !== state.season) return;
+      const ok = await selectPosition(state.pos);
+      if (!ok && season === state.season) {
+        selectPosFailed = true;
+        throw new Error(`Could not load ${POS_LABELS[state.pos] || state.pos} for ${season || "season"}`);
+      }
+      clearAppError();
+      if (!isApplyingUrlState) syncUrlFromState();
+    } catch (err) {
+      if (season !== state.season) return;
+      state.season = prevSeason;
+      state.playerIndex = null;
+      if (prevSeason && [...els.seasonSelect.options].some((o) => o.value === prevSeason)) {
+        els.seasonSelect.value = prevSeason;
+      }
+      if (prevSeason) {
+        await loadMeta(prevSeason).catch(() => {});
+        await selectPosition(state.pos).catch(() => {});
+      }
+      if (!selectPosFailed) {
+        showAppError(`Failed loading season ${season || ""}: ${err.message}`, () => {
+          if (season && [...els.seasonSelect.options].some((o) => o.value === season)) {
+            els.seasonSelect.value = season;
+          }
+          els.seasonSelect.dispatchEvent(new Event("change"));
+        });
+        showToast(`Failed loading season ${season || ""}`);
+      }
+    } finally {
+      els.seasonSelect.disabled = false;
+    }
   });
 
   els.btnRefreshSave.addEventListener("click", () => {
     refreshFromSave(els.saveSelect.value || null);
   });
+  btnFirstRunBuild?.addEventListener("click", () => {
+    refreshFromSave(els.saveSelect?.value || null);
+  });
   els.saveSelect.addEventListener("change", () => {
-    if (els.saveSelect.value) refreshFromSave(els.saveSelect.value);
+    const selected = els.saveSelect.value;
+    const isPendingDiff = Boolean(selected && state.meta?.save_path && selected !== state.meta.save_path);
+    updateStaleSaveIndicator(newestSaveStale, isPendingDiff);
+    if (isPendingDiff) {
+      showToast("Save selected — click Refresh Save to load it");
+    }
   });
 
   els.btnShortlistView.addEventListener("click", () => {
@@ -914,6 +1345,7 @@ function wireEvents() {
     if (!state.shortlistCompareUids.size) return;
     state.shortlistCompareUids.clear();
     renderShortlist();
+    (els.shortlistSearch || els.shortlistCloseBtn)?.focus?.();
   });
   els.btnShortlistCompare?.addEventListener("click", async () => {
     const picked = [...state.shortlistCompareUids]
@@ -937,7 +1369,7 @@ function wireEvents() {
       showToast("Selected players unavailable in current season");
       return;
     }
-    els.shortlistDialog.close();
+    captureProfileOpener(primaryRow);
     openPlayerDialog(primaryRow, dataset, state.season, loadPosition, {
       compareUid: extraRows[0].uid,
       extraComparePlayers: extraRows,
@@ -951,7 +1383,7 @@ function wireEvents() {
     if (!uid || !state.shortlist[uid]) return;
     state.shortlist[uid].note = noteInput.value;
     saveShortlist();
-    state.tabulatorTable?.getRow(uid)?.reformat?.();
+    reformatTableRow(uid);
     const savedBadge = itemEl.querySelector(".shortlist-note-saved");
     if (savedBadge) {
       savedBadge.hidden = false;
@@ -966,14 +1398,28 @@ function wireEvents() {
     if (!button) return;
     const player = state.shortlist[button.closest("[data-uid]")?.dataset.uid];
     if (!player) return;
-    if (button.dataset.action === "profile") openShortlistedPlayer(player, button, loadPosition);
-    else if (button.dataset.action === "copy-name") copyPlayerName(player);
+    if (button.dataset.action === "profile") {
+      captureProfileOpener(player);
+      openShortlistedPlayer(player, button, loadPosition);
+    } else if (button.dataset.action === "copy-name") copyPlayerName(player, button);
     else if (button.dataset.action === "remove") {
+      const prevEntry = { ...player };
       delete state.shortlist[player.uid];
+      state.shortlistCompareUids.delete(player.uid);
       saveShortlist();
       window.dispatchEvent(new Event("moneyball:shortlist-changed"));
       renderShortlist();
-      state.tabulatorTable?.getRow(player.uid)?.reformat?.();
+      reformatTableRow(player.uid);
+      showToast(`Removed ${playerName(prevEntry)} from shortlist`, {
+        actionLabel: "Undo",
+        onAction: () => {
+          state.shortlist[prevEntry.uid] = prevEntry;
+          saveShortlist();
+          window.dispatchEvent(new Event("moneyball:shortlist-changed"));
+          if (els.shortlistDialog.open) renderShortlist();
+          reformatTableRow(prevEntry.uid);
+        },
+      });
     }
   });
   els.btnClearShortlist.addEventListener("click", () => {
@@ -1010,22 +1456,31 @@ function wireEvents() {
     const dataset = activeDataset();
     if (!dataset) return;
     const exportRows = state.tabulatorTable ? state.tabulatorTable.getData("active") : state.filtered;
-    const visibleFields = state.tabulatorTable
-      ? state.tabulatorTable
-          .getColumns()
-          .filter((c) => c.isVisible() && c.getField())
-          .map((c) => c.getField())
+    const visibleCols = state.tabulatorTable
+      ? state.tabulatorTable.getColumns().filter((c) => c.isVisible() && c.getField())
+      : [];
+    const visibleFields = visibleCols.length ? visibleCols.map((c) => c.getField()) : null;
+    const headerLabels = visibleCols.length
+      ? Object.fromEntries(visibleCols.map((c) => [c.getField(), c.getDefinition().title || c.getField()]))
       : null;
-    downloadCsv(exportRows, `moneyball_scout_${state.pos}.csv`, dataset, visibleFields);
+    downloadCsv(exportRows, `moneyball_scout_${state.pos}.csv`, dataset, visibleFields, headerLabels);
   });
 
   els.btnExportShortlist.addEventListener("click", () => {
     const items = filteredShortlist();
-    if (!items.length) return;
+    if (!items.length) {
+      showToast("No shortlisted players to export");
+      return;
+    }
     const cols = ["name", "club", "league", "nation", "foot", "age", "positions", "pos_group", "minutes", "avg_rating", "active_score", "value", "wage", "contract_end", "note"];
+    const escapeCsv = (v) => {
+      const s = String(v ?? "");
+      return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replaceAll('"', '""')}"` : s;
+    };
+    const headerNames = cols.map((c) => resolveCsvHeaderLabel(c));
     const lines = [
-      cols.join(","),
-      ...items.map((r) => cols.map((c) => `"${String(r[c] ?? "").replaceAll('"', '""')}"`).join(",")),
+      headerNames.map(escapeCsv).join(","),
+      ...items.map((r) => cols.map((c) => escapeCsv(r[c])).join(",")),
     ];
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1078,22 +1533,124 @@ function wireEvents() {
     metaScheme.content = ev.newValue === "light" || ev.newValue === "dark" ? ev.newValue : "light dark";
     redrawTheme();
   });
+
+  window.addEventListener("popstate", async () => {
+    if (!state.meta) return;
+    const params = new URLSearchParams(window.location.search);
+    const latestSeason = state.seasons?.[0]?.season || state.meta?.season || null;
+    const reqSeason = params.get("season");
+    const targetSeason =
+      reqSeason && state.seasons.some((s) => s.season === reqSeason) ? reqSeason : latestSeason;
+    const reqPos = params.get("pos");
+    const targetPos = reqPos && POS_LABELS[reqPos] ? reqPos : "ST";
+    const reqRole = params.get("role") || "overall";
+    isApplyingUrlState = true;
+    try {
+      let seasonChanged = false;
+      if (targetSeason && targetSeason !== state.season) {
+        seasonChanged = true;
+        state.season = targetSeason;
+        state.playerIndex = null;
+        if ([...els.seasonSelect.options].some((o) => o.value === targetSeason)) {
+          els.seasonSelect.value = targetSeason;
+        }
+        await loadMeta(targetSeason);
+      }
+      if (seasonChanged || targetPos !== state.pos || !activeDataset()) {
+        await selectPosition(targetPos);
+      }
+      const ds = activeDataset();
+      if (ds && [...els.role.options].some((o) => o.value === reqRole) && els.role.value !== reqRole) {
+        delete state.customDrafts[ds.position];
+        state.scoreConfig = buildScoreConfigFromRole(
+          ds,
+          reqRole,
+          reqRole.startsWith("custom:") ? null : state.scoreConfig?.method || "percentile"
+        );
+        refreshRoleSelectOptions(ds, state.scoreConfig.roleSlug);
+        await refreshView();
+      }
+    } finally {
+      isApplyingUrlState = false;
+    }
+  });
 }
 
-function updateStaleSaveIndicator(isStale) {
+function setRefreshButtonLabel(text, srDetail = "", ariaLabel = "") {
+  if (!els.btnRefreshSave) return;
+  els.btnRefreshSave.textContent = "";
+  els.btnRefreshSave.append(document.createTextNode(text));
+  if (srDetail) {
+    const sr = document.createElement("span");
+    sr.className = "sr-only";
+    sr.textContent = ` ${srDetail}`;
+    els.btnRefreshSave.append(sr);
+  }
+  if (ariaLabel) els.btnRefreshSave.setAttribute("aria-label", ariaLabel);
+  else els.btnRefreshSave.removeAttribute("aria-label");
+}
+
+function updateStaleSaveIndicator(isStale, pendingSelected = false) {
   if (!els.btnRefreshSave) return;
   const stale = Boolean(isStale);
-  els.btnRefreshSave.classList.toggle("is-pending", stale);
-  els.btnRefreshSave.title = stale
-    ? "Newer FM27 save detected on disk — click to refresh"
-    : "Rebuild scouting data from selected FM27 save";
+  newestSaveStale = stale;
+  const pendingDiff = Boolean(
+    pendingSelected ||
+      (els.saveSelect?.value && state.meta?.save_path && els.saveSelect.value !== state.meta.save_path)
+  );
+  els.btnRefreshSave.classList.toggle("is-pending", stale || pendingDiff);
+  if (pendingDiff) {
+    els.btnRefreshSave.title = "Selected save staged — click Refresh Save to rebuild";
+  } else if (stale) {
+    els.btnRefreshSave.title = "Newer FM27 save detected on disk — click to refresh";
+  } else {
+    els.btnRefreshSave.title = "Rebuild scouting data from selected FM27 save";
+  }
   if (!els.btnRefreshSave.disabled) {
-    els.btnRefreshSave.textContent = stale ? "Refresh Save •" : "Refresh Save";
+    if (pendingDiff) {
+      setRefreshButtonLabel("Refresh Save •", "(selected save pending)", "Refresh Save (selected save pending)");
+    } else if (stale) {
+      setRefreshButtonLabel("Refresh Save •", "(newer save available)", "Refresh Save (newer save available)");
+    } else {
+      setRefreshButtonLabel("Refresh Save");
+    }
+  }
+}
+
+function syncSaveSelectOptions(saves, isStale = newestSaveStale) {
+  if (!els.saveSelect) return;
+  const list = Array.isArray(saves) ? saves : [];
+  if (list.length) {
+    const prevSave = els.saveSelect.value;
+    els.saveSelect.innerHTML = list
+      .map((s) => `<option value="${escapeHtml(s.path)}">${escapeHtml(s.name)} (${escapeHtml(s.modified)})</option>`)
+      .join("");
+    const userStagedDifferent = Boolean(
+      prevSave &&
+        state.meta?.save_path &&
+        prevSave !== state.meta.save_path &&
+        list.some((s) => s.path === prevSave)
+    );
+    const preferred = userStagedDifferent
+      ? prevSave
+      : isStale
+        ? list[0].path
+        : state.meta?.save_path && list.some((s) => s.path === state.meta.save_path)
+          ? state.meta.save_path
+          : prevSave;
+    if (preferred && list.some((s) => s.path === preferred)) {
+      els.saveSelect.value = preferred;
+    }
+  } else {
+    els.saveSelect.innerHTML = `<option value="">No .fm saves found</option>`;
+  }
+  if (btnFirstRunBuild && firstRunCta && !firstRunCta.hidden) {
+    btnFirstRunBuild.disabled = !list.length;
   }
 }
 
 function renderServerControls(status) {
-  updateStaleSaveIndicator(status.newest_save_stale);
+  syncGraphicsStatus(status);
   state.seasons = status.seasons || [];
   if (state.seasons.length) {
     els.seasonSelect.innerHTML = state.seasons
@@ -1106,27 +1663,31 @@ function renderServerControls(status) {
       state.season = status.latest_season || state.seasons[0].season;
     }
     els.seasonSelect.value = state.season;
+  } else {
+    els.seasonSelect.innerHTML = `<option value="">No built seasons</option>`;
   }
 
-  const saves = status.saves || [];
-  if (saves.length) {
-    const prevSave = els.saveSelect.value;
-    els.saveSelect.innerHTML = saves
-      .map((s) => `<option value="${escapeHtml(s.path)}">${escapeHtml(s.name)} (${escapeHtml(s.modified)})</option>`)
-      .join("");
-    const preferred = state.meta?.save_path && saves.some((s) => s.path === state.meta.save_path)
-      ? state.meta.save_path
-      : prevSave;
-    if (preferred && saves.some((s) => s.path === preferred)) {
-      els.saveSelect.value = preferred;
-    }
-  } else {
-    els.saveSelect.innerHTML = `<option value="">No .fm saves found</option>`;
-  }
+  syncSaveSelectOptions(status.saves || [], Boolean(status.newest_save_stale));
+  updateStaleSaveIndicator(status.newest_save_stale);
 }
 
-async function pollBuildUntilDone(initialStatus) {
+function formatBuildProgressLabel(status, secs, background = false) {
+  const stageLabels = {
+    queued: "Queued save build",
+    reading_save: "Reading .fm save",
+  };
+  const stageText = stageLabels[status?.stage] || (background ? "Refreshing FM27 save in background" : "Reading FM27 save and updating season archive");
+  const target = status?.target_save ? ` (${status.target_save})` : "";
+  const timeNote = secs > 0 ? ` (${secs}s)` : "";
+  return {
+    btn: secs > 0 ? `Reading .fm save (${secs}s)...` : "Reading .fm save...",
+    banner: `${stageText}${target}${timeNote}…`,
+  };
+}
+
+async function pollBuildUntilDone(initialStatus, onProgress = null) {
   let latest = initialStatus;
+  onProgress?.(latest);
   const deadline = Date.now() + 300_000;
   while (latest.building) {
     if (Date.now() > deadline) {
@@ -1136,6 +1697,7 @@ async function pollBuildUntilDone(initialStatus) {
     const res = await fetch("/api/status");
     if (!res.ok) throw new Error(`Status check failed (HTTP ${res.status})`);
     latest = await res.json();
+    onProgress?.(latest);
   }
   if (latest.last_error) {
     throw new Error(latest.last_error);
@@ -1145,26 +1707,39 @@ async function pollBuildUntilDone(initialStatus) {
 
 async function refreshFromSave(savePath = null, options = {}) {
   const background = Boolean(options?.background);
+  const prevPoolSummary = els.poolSummary.textContent;
+  let latestStatus = null;
   els.btnRefreshSave.disabled = true;
+  if (btnFirstRunBuild) btnFirstRunBuild.disabled = true;
   if (els.saveSelect) els.saveSelect.disabled = true;
   if (els.seasonSelect) els.seasonSelect.disabled = true;
   els.btnRefreshSave.classList.add("is-loading");
   const startedAt = Date.now();
   const updateRefreshLabel = () => {
     const secs = Math.floor((Date.now() - startedAt) / 1000);
-    const msg = secs > 0 ? `Reading .fm save (${secs}s)...` : "Reading .fm save...";
-    els.btnRefreshSave.textContent = msg;
-    if (background && els.refreshBannerText) {
-      els.refreshBannerText.textContent = `Refreshing FM27 save in background (${secs}s)…`;
+    const labels = formatBuildProgressLabel(latestStatus, secs, background);
+    els.btnRefreshSave.textContent = labels.btn;
+    if (els.refreshBannerText) {
+      els.refreshBannerText.textContent = labels.banner;
     }
   };
   updateRefreshLabel();
   const timer = setInterval(updateRefreshLabel, 1000);
-  if (background && els.refreshBanner) {
+  if (els.refreshBanner) {
     els.refreshBanner.hidden = false;
-  } else {
+  }
+  if (!background) {
     els.poolSummary.textContent = "Reading current FM27 save and updating season archive...";
   }
+  const applyBuiltData = async (statusData) => {
+    state.cache.clear();
+    state.season = statusData.latest_season || state.season;
+    renderServerControls(statusData);
+    if (firstRunCta) firstRunCta.hidden = true;
+    await loadMeta(state.season);
+    await selectPosition(state.pos);
+    clearAppError();
+  };
   try {
     const res = await fetch("/api/refresh", {
       method: "POST",
@@ -1172,23 +1747,56 @@ async function refreshFromSave(savePath = null, options = {}) {
       body: JSON.stringify({ save_path: savePath }),
     });
     let data = await res.json();
+    latestStatus = data;
+    updateRefreshLabel();
     if (!res.ok || data.error) {
       throw new Error(data.error || `HTTP ${res.status}`);
     }
-    if (res.status === 202 || data.building) {
-      data = await pollBuildUntilDone(data);
+    if (data.reason === "already_building") {
+      showToast("A save build is already in progress — waiting for it to finish");
+      data = await pollBuildUntilDone(data, (st) => {
+        latestStatus = st;
+        updateRefreshLabel();
+      });
+      latestStatus = data;
+      await applyBuiltData(data);
+      const builtDifferent = Boolean(savePath && state.meta?.save_path && savePath !== state.meta.save_path);
+      showToast(
+        builtDifferent
+          ? "Active build finished — click Refresh Save to load selected save"
+          : "Save refreshed"
+      );
+      return !builtDifferent;
     }
-    state.cache.clear();
-    state.season = data.latest_season || state.season;
-    renderServerControls(data);
-    await loadMeta(state.season);
-    await selectPosition(state.pos);
+    if (res.status === 202 || data.building) {
+      data = await pollBuildUntilDone(data, (st) => {
+        latestStatus = st;
+        updateRefreshLabel();
+      });
+      latestStatus = data;
+    }
+    if (background && activeDataset()) {
+      renderServerControls(data);
+      showToast("Refreshed save data ready", {
+        duration: 15000,
+        actionLabel: "Load Now",
+        onAction: () => {
+          applyBuiltData(data)
+            .then(() => showToast("Loaded refreshed save data"))
+            .catch((e) => showAppError(`Failed loading refreshed save: ${e.message}`));
+        },
+      });
+      return true;
+    }
+    await applyBuiltData(data);
     showToast("Save refreshed");
     return true;
   } catch (err) {
     if (!background) {
-      els.poolSummary.textContent = `Save refresh failed: ${err.message}`;
+      els.poolSummary.textContent =
+        activeDataset() && lastSuccessfulPoolSummary ? lastSuccessfulPoolSummary : prevPoolSummary;
     }
+    showAppError(`Save refresh failed: ${err.message}`);
     showToast(`Save refresh failed: ${err.message}`);
     return false;
   } finally {
@@ -1196,11 +1804,12 @@ async function refreshFromSave(savePath = null, options = {}) {
     if (els.refreshBanner) els.refreshBanner.hidden = true;
     els.btnRefreshSave.classList.remove("is-loading");
     els.btnRefreshSave.disabled = false;
+    if (btnFirstRunBuild) btnFirstRunBuild.disabled = !els.saveSelect?.value;
     if (els.saveSelect) els.saveSelect.disabled = false;
     if (els.seasonSelect) els.seasonSelect.disabled = false;
-    els.btnRefreshSave.textContent = els.btnRefreshSave.classList.contains("is-pending")
-      ? "Refresh Save •"
-      : "Refresh Save";
+    const resolvedStale =
+      typeof latestStatus?.newest_save_stale === "boolean" ? latestStatus.newest_save_stale : newestSaveStale;
+    updateStaleSaveIndicator(resolvedStale);
   }
 }
 
@@ -1215,6 +1824,8 @@ function wireStaleSaveCheck() {
       const res = await fetch("/api/status");
       if (!res.ok) return;
       const status = await res.json();
+      syncGraphicsStatus(status);
+      syncSaveSelectOptions(status.saves || [], Boolean(status.newest_save_stale));
       updateStaleSaveIndicator(status.newest_save_stale);
     } catch {
       // Static fallback
@@ -1229,6 +1840,7 @@ function wireStaleSaveCheck() {
 async function init() {
   saveShortlist();
   renderSavedViewsSelect();
+  syncPanelCollapseStates();
   wireEvents();
 
   let serverStatus = null;
@@ -1240,6 +1852,7 @@ async function init() {
   }
 
   if (serverStatus) {
+    hasServerSeasonsApi = true;
     renderServerControls(serverStatus);
   } else {
     document.querySelectorAll(".server-only").forEach((el) => {
@@ -1249,6 +1862,10 @@ async function init() {
   wireStaleSaveCheck();
 
   const params = new URLSearchParams(window.location.search);
+  const urlSeason = params.get("season");
+  const urlPos = params.get("pos");
+  const urlRole = params.get("role");
+  const hasUrlViewParams = Boolean(urlSeason || urlPos || urlRole);
   const shouldAutoRefresh = params.get("auto_refresh") === "1" && serverStatus?.newest_save_stale;
   if (params.has("auto_refresh")) {
     params.delete("auto_refresh");
@@ -1257,12 +1874,62 @@ async function init() {
     window.history.replaceState(null, "", cleanUrl);
   }
 
-  if (els.btnRestoreView && state.lastView && isNonDefaultView(state.lastView) && !shouldAutoRefresh) {
-    els.btnRestoreView.hidden = false;
+  if (serverStatus && (!serverStatus.seasons || serverStatus.seasons.length === 0)) {
+    isBootstrapping = false;
+    state.startupLastView = null;
+    if (firstRunCta) firstRunCta.hidden = false;
+    const hasSaves = Boolean(serverStatus.saves?.length);
+    if (firstRunSaveNote) {
+      firstRunSaveNote.textContent = hasSaves
+        ? `Ready to build scouting data from ${serverStatus.saves[0].name}.`
+        : "No .fm save files found in Football Manager 27 games folder.";
+    }
+    if (btnFirstRunBuild) btnFirstRunBuild.disabled = !hasSaves;
+    els.poolSummary.textContent = "No scouting dataset built yet.";
+    renderTableEmptyState("No scouting dataset built yet. Build the initial dataset above to begin.");
+    syncExportButtonStates();
+    if (shouldAutoRefresh) {
+      refreshFromSave(serverStatus.saves?.[0]?.path || null, { background: true });
+    }
+    return;
   }
 
-  await loadMeta(state.season);
-  await selectPosition("ST");
+  if (urlSeason && serverStatus?.seasons?.some((s) => s.season === urlSeason)) {
+    state.season = urlSeason;
+    if (els.seasonSelect) els.seasonSelect.value = urlSeason;
+  }
+  const initialPos = urlPos && POS_LABELS[urlPos] ? urlPos : "ST";
+
+  if (
+    els.btnRestoreView &&
+    state.startupLastView &&
+    isNonDefaultView(state.startupLastView) &&
+    !shouldAutoRefresh &&
+    !hasUrlViewParams
+  ) {
+    els.btnRestoreView.hidden = false;
+  } else {
+    state.startupLastView = null;
+  }
+
+  try {
+    await loadMeta(state.season);
+    const ok = await selectPosition(initialPos);
+    const ds = activeDataset();
+    if (ok && ds && urlRole && [...els.role.options].some((o) => o.value === urlRole) && els.role.value !== urlRole) {
+      delete state.customDrafts[ds.position];
+      state.scoreConfig = buildScoreConfigFromRole(
+        ds,
+        urlRole,
+        urlRole.startsWith("custom:") ? null : state.scoreConfig?.method || "percentile"
+      );
+      refreshRoleSelectOptions(ds, state.scoreConfig.roleSlug);
+      await refreshView();
+    }
+    syncUrlFromState(true);
+  } finally {
+    isBootstrapping = false;
+  }
 
   if (shouldAutoRefresh) {
     refreshFromSave(serverStatus.saves?.[0]?.path || null, { background: true });
@@ -1270,5 +1937,8 @@ async function init() {
 }
 
 init().catch((err) => {
+  isBootstrapping = false;
   els.poolSummary.textContent = `Error loading scouting data: ${err.message}`;
+  renderTableEmptyState("Could not load scouting data.", () => window.location.reload());
+  showAppError(`Error loading scouting data: ${err.message}`, () => window.location.reload());
 });

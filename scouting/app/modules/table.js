@@ -18,12 +18,63 @@ import {
 } from "./utils.js";
 
 const COPY_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const SHARED_SORTER_FIELDS = new Set([
+  "name",
+  "club",
+  "age",
+  "positions",
+  "nation",
+  "foot",
+  "league",
+  "minutes",
+  "value",
+  "wage",
+  "contract_end",
+  "active_score",
+]);
+const colGroupByField = new Map();
+
+function getTableViewportMode() {
+  if (typeof window === "undefined") return "wide";
+  if (window.innerWidth < 768) return "mobile";
+  if (window.innerWidth < 960) return "compact";
+  return "wide";
+}
+
+function syncSortableHeaderKeyboard(table) {
+  if (!els.scoutingTable || !table) return;
+  const sorters = new Map(table.getSorters().map((s) => [s.field, s.dir]));
+  els.scoutingTable.querySelectorAll(".tabulator-col").forEach((colEl) => {
+    const field = colEl.getAttribute("tabulator-field");
+    if (!field || !colEl.classList.contains("tabulator-sortable")) {
+      colEl.removeAttribute("tabindex");
+      colEl.removeAttribute("aria-sort");
+      return;
+    }
+    colEl.tabIndex = 0;
+    const dir = sorters.get(field);
+    colEl.setAttribute("aria-sort", dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none");
+  });
+}
 
 export function updateCompareSelectedButton() {
   if (!els.btnCompareSelected || !els.compareSelectedCount) return;
   const count = state.selectedCompareUids.size;
   els.compareSelectedCount.textContent = String(count);
-  els.btnCompareSelected.hidden = count < 2;
+  els.btnCompareSelected.hidden = count < 1;
+  els.btnCompareSelected.disabled = count < 2;
+  els.btnCompareSelected.title =
+    count === 1 ? "Select 1 more player to compare (max 4)" : "Compare selected players";
+  let suffix = els.btnCompareSelected.querySelector(".compare-hint-suffix");
+  if (!suffix && count === 1) {
+    suffix = document.createElement("span");
+    suffix.className = "compare-hint-suffix";
+    els.btnCompareSelected.append(suffix);
+  }
+  if (suffix) {
+    suffix.textContent = count === 1 ? " — pick 1 more" : "";
+    suffix.hidden = count !== 1;
+  }
   if (els.btnClearCompare) {
     els.btnClearCompare.hidden = count < 1;
   }
@@ -53,13 +104,17 @@ export function buildTabulatorColumns(dataset) {
   const isVisible = (field, defaultVis) =>
     Object.prototype.hasOwnProperty.call(savedCols, field) ? Boolean(savedCols[field]) : defaultVis;
 
+  const vpMode = getTableViewportMode();
+  const isMobile = vpMode === "mobile";
+  const isCompact = vpMode === "compact";
+  colGroupByField.clear();
   const cols = [
     {
       title: "Player",
       field: "name",
-      frozen: true,
-      width: 280,
-      minWidth: 215,
+      frozen: !isMobile,
+      width: isMobile ? 175 : isCompact ? 210 : 280,
+      minWidth: isMobile ? 155 : isCompact ? 185 : 215,
       hozAlign: "left",
       headerHozAlign: "left",
       sorter: "string",
@@ -72,6 +127,7 @@ export function buildTabulatorColumns(dataset) {
         const starLabel = isSaved ? `Remove from shortlist${noteTip}` : "Add to shortlist";
         const isCompared = state.selectedCompareUids.has(p.uid);
         const badge = p.is_hull ? `<span class="hull-badge">${escapeHtml(clubTag)}</span>` : "";
+        const copyLabel = p.name ? `Copy ${playerName(p)}` : "Copy player name";
         return `
           <div class="tab-player-cell">
             <input type="checkbox" class="row-compare-cb" data-uid="${escapeHtml(p.uid)}" ${
@@ -82,10 +138,10 @@ export function buildTabulatorColumns(dataset) {
         )}" aria-pressed="${isSaved}" title="${escapeHtml(starLabel)}" aria-label="${escapeHtml(starLabel)}">${
           isSaved ? "★" : "☆"
         }</button>
-            <img class="tab-avatar" src="${personImgUrl(p)}" alt="" width="26" height="26" loading="lazy" decoding="async">
+            <img class="tab-avatar" src="${personImgUrl(p)}" alt="" width="26" height="26" decoding="async">
             <button type="button" class="player-link">${escapeHtml(playerName(p))}</button>
             ${badge}
-            <button type="button" class="row-copy-btn" title="Copy player name" aria-label="Copy player name" ${
+            <button type="button" class="row-copy-btn" title="${escapeHtml(copyLabel)}" aria-label="${escapeHtml(copyLabel)}" ${
               p.name ? "" : "disabled"
             }>${COPY_ICON_SVG}</button>
           </div>
@@ -112,15 +168,37 @@ export function buildTabulatorColumns(dataset) {
         const starBtn = e.target.closest(".row-star-btn");
         if (starBtn) {
           e.stopPropagation();
+          const hadFocus = document.activeElement === starBtn;
           const row = cell.getRow();
+          const uid = row.getData()?.uid;
           toggleRowShortlist(row.getData());
           row.reformat();
+          if (hadFocus && uid != null) {
+            requestAnimationFrame(() => {
+              const nextStar =
+                state.tabulatorTable?.getRow?.(uid)?.getElement?.()?.querySelector?.(".row-star-btn") ||
+                els.scoutingTable?.querySelector?.(`.row-star-btn[data-uid="${CSS.escape(String(uid))}"]`);
+              nextStar?.focus?.();
+            });
+          }
           return;
         }
         const copyBtn = e.target.closest(".row-copy-btn");
         if (copyBtn) {
           e.stopPropagation();
-          copyPlayerName(cell.getRow().getData());
+          const player = cell.getRow().getData();
+          copyPlayerName(player);
+          if (player?.name) {
+            copyBtn.classList.add("is-copied");
+            copyBtn.innerHTML = `<span aria-hidden="true">✓</span>`;
+            clearTimeout(copyBtn._copyTimer);
+            copyBtn._copyTimer = setTimeout(() => {
+              if (copyBtn.isConnected) {
+                copyBtn.classList.remove("is-copied");
+                copyBtn.innerHTML = COPY_ICON_SVG;
+              }
+            }, 1500);
+          }
         }
       },
     },
@@ -140,7 +218,7 @@ export function buildTabulatorColumns(dataset) {
         const loanTag = p.on_loan ? `<span class="loan-badge" title="On loan${p.loan_parent ? ` from ${escapeHtml(p.loan_parent)}` : ""}">Loan</span>` : "";
         return `
           <div class="tab-club-cell">
-            <img class="tab-crest" src="${clubImgUrl(p.club_img_id || p.club_uid, cName)}" alt="" width="20" height="20" loading="lazy" decoding="async">
+            <img class="tab-crest" src="${clubImgUrl(p.club_img_id || p.club_uid, cName)}" alt="" width="20" height="20" decoding="async">
             <div class="tab-club-text">
               <span class="tab-club-name">${escapeHtml(cName)} ${loanTag}</span>
               <span class="tab-club-league">${escapeHtml(p.league || "")}</span>
@@ -212,18 +290,16 @@ export function buildTabulatorColumns(dataset) {
     {
       title: "Wage/wk",
       field: "wage",
-      width: 92,
+      width: 102,
       sorter: "number",
+      sorterParams: { alignEmptyValues: "bottom" },
       visible: isVisible("wage", true),
-      formatter: (cell) => {
-        const v = cell.getValue();
-        return v ? formatMoney(v) : "—";
-      },
+      formatter: (cell) => formatMoney(cell.getValue()),
     },
     {
       title: "Contract",
       field: "contract_end",
-      width: 108,
+      width: 110,
       hozAlign: "left",
       headerHozAlign: "left",
       sorter: "string",
@@ -241,12 +317,17 @@ export function buildTabulatorColumns(dataset) {
     {
       title: "Role Score",
       field: "active_score",
-      width: 104,
+      width: 112,
       sorter: "number",
+      sorterParams: { alignEmptyValues: "bottom" },
       cssClass: "score-cell",
       visible: isVisible("active_score", true),
       formatter: (cell) => {
-        const val = Number(cell.getValue() ?? 0);
+        const raw = cell.getValue();
+        if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw))) {
+          return `<span class="pct-pill pct-mid is-unavailable" title="Unavailable">—</span>`;
+        }
+        const val = Number(raw);
         return `<span class="pct-pill ${pctClass(Math.round(val))}">${val.toFixed(1)}</span>`;
       },
     },
@@ -275,23 +356,28 @@ export function buildTabulatorColumns(dataset) {
   }
 
   for (const { meta, defaultVis, group } of metricColDefs) {
+    colGroupByField.set(meta.key, group);
     cols.push({
       title: meta.label,
       field: meta.key,
-      width: 118,
+      width: 128,
+      minWidth: 100,
       sorter: "number",
       sorterParams: { alignEmptyValues: "bottom" },
       visible: isVisible(meta.key, defaultVis),
-      _colGroup: group,
       formatter: (cell) => {
         const p = cell.getRow().getData();
         const val = p[meta.key];
         const formatted = formatStat(meta.key, val);
         const pct = p.active_pcts?.[meta.key];
-        if (formatted === "—" || pct === null || pct === undefined) {
+        if (formatted === "—") {
           return `<span class="metric-cell-wrap is-unavailable" title="Unavailable">${formatted}</span>`;
         }
-        const pctHtml = !hidePcts ? ` <span class="pct-pill ${pctClass(pct)}">${pct}</span>` : "";
+        const pctHtml = !hidePcts
+          ? pct === null || pct === undefined
+            ? ` <span class="pct-pill pct-mid is-unavailable" title="Percentile unavailable">—</span>`
+            : ` <span class="pct-pill ${pctClass(pct)}">${pct}</span>`
+          : "";
         return `<span class="metric-cell-wrap">${formatted}${pctHtml}</span>`;
       },
     });
@@ -301,17 +387,147 @@ export function buildTabulatorColumns(dataset) {
     .filter((c) => isVisible(c.meta.key, c.defaultVis))
     .map((c) => c.meta.key)
     .join("|");
-  return { cols, colSig: `${visSig}::${hidePcts ? "nopct" : "pct"}` };
+  return { cols, colSig: `${visSig}::${hidePcts ? "nopct" : "pct"}::${vpMode}` };
 }
 
-async function tableSetColumnsAndData(cols, rows, resetSort) {
-  const table = state.tabulatorTable;
-  if (!table) return;
-  table.setColumns(cols);
-  await table.replaceData(rows);
-  if (resetSort) {
+function populateEmptyPlaceholder(wrap) {
+  wrap.innerHTML = "";
+  const msg = document.createElement("p");
+  msg.className = "table-empty-msg";
+  msg.textContent =
+    state.filtered.length === 0 && els.tableCountNote?.textContent
+      ? els.tableCountNote.textContent
+      : "No matching players found.";
+  wrap.append(msg);
+
+  const actions = document.createElement("div");
+  actions.className = "table-empty-actions";
+
+  if (els.btnClearDefaults && !els.btnClearDefaults.hidden) {
+    const relaxBtn = document.createElement("button");
+    relaxBtn.type = "button";
+    relaxBtn.className = "btn secondary btn-compact";
+    relaxBtn.dataset.emptyAction = "relax-defaults";
+    relaxBtn.textContent = "Relax Default Caps";
+    relaxBtn.addEventListener("click", () => {
+      els.btnClearDefaults.click();
+      requestAnimationFrame(() => {
+        if (state.filtered.length > 0) {
+          (!els.filterGrid?.hidden && els.search ? els.search : els.btnToggleFilters)?.focus?.();
+        } else {
+          const resetInPlaceholder = els.scoutingTable?.querySelector('[data-empty-action="reset-filters"]');
+          (resetInPlaceholder || (!els.filterGrid?.hidden && els.search ? els.search : els.btnToggleFilters))?.focus?.();
+        }
+      });
+    });
+    actions.append(relaxBtn);
+  }
+
+  if (els.btnResetFilters) {
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "btn secondary btn-compact";
+    resetBtn.dataset.emptyAction = "reset-filters";
+    resetBtn.textContent = "Reset Filters";
+    resetBtn.addEventListener("click", () => {
+      els.btnResetFilters.click();
+    });
+    actions.append(resetBtn);
+  }
+
+  wrap.append(actions);
+  return wrap;
+}
+
+function buildEmptyPlaceholder() {
+  const wrap = document.createElement("div");
+  wrap.className = "tabulator-placeholder-contents table-empty-placeholder";
+  return populateEmptyPlaceholder(wrap);
+}
+
+function syncEmptyPlaceholder() {
+  const existing = els.scoutingTable?.querySelector(".table-empty-placeholder");
+  if (existing) populateEmptyPlaceholder(existing);
+}
+
+function syncSortStatusPill(table, sorters) {
+  if (!els.tableCountNote?.parentElement) return;
+  let pill = document.getElementById("table-sort-pill");
+  if (!pill) {
+    pill = document.createElement("p");
+    pill.id = "table-sort-pill";
+    pill.className = "subtitle table-sort-pill";
+    pill.hidden = true;
+    els.tableCountNote.insertAdjacentElement("afterend", pill);
+  }
+  const active = Array.isArray(sorters) ? sorters : table?.getSorters?.() || [];
+  const isDefault = active.length === 1 && active[0].field === "active_score" && active[0].dir === "desc";
+  if (!active.length || isDefault) {
+    pill.hidden = true;
+    pill.textContent = "";
+    return;
+  }
+  const desc = active
+    .map((s) => `${s.column?.getDefinition?.().title || s.field} (${s.dir})`)
+    .join(", ");
+  pill.innerHTML = "";
+  const label = document.createElement("span");
+  label.textContent = `Sorted by: ${desc}`;
+  const resetBtn = document.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.id = "btn-reset-sort";
+  resetBtn.className = "btn-link";
+  resetBtn.textContent = "Reset to Role Score";
+  resetBtn.addEventListener("click", () => {
+    const dataset = activeDataset();
+    if (dataset) {
+      const pos = dataset.position;
+      if (state.colPrefs?.[pos]?.active_score === false) {
+        state.colPrefs[pos].active_score = true;
+        saveColPrefs();
+      }
+    }
+    table.showColumn("active_score");
+    updateColumnChooserBadge();
+    table.setSort([{ column: "active_score", dir: "desc" }]);
+    requestAnimationFrame(() => {
+      syncSortableHeaderKeyboard(table);
+      els.scoutingTable?.querySelector('.tabulator-col[tabulator-field="active_score"]')?.focus?.();
+    });
+  });
+  pill.append(label, resetBtn);
+  pill.hidden = false;
+}
+
+function restoreTableSorters(table, prevSorters, posChanged) {
+  const visibleFields = new Set(
+    table.getColumns().filter((c) => c.getField() && c.isVisible()).map((c) => c.getField())
+  );
+  if (prevSorters?.length) {
+    const valid = prevSorters.filter(
+      (s) => visibleFields.has(s.column) && (!posChanged || SHARED_SORTER_FIELDS.has(s.column))
+    );
+    if (valid.length) {
+      table.setSort(valid);
+      return;
+    }
+  }
+  if (visibleFields.has("active_score")) {
     table.setSort([{ column: "active_score", dir: "desc" }]);
   }
+}
+
+async function tableSetColumnsAndData(cols, rows, posChanged) {
+  const table = state.tabulatorTable;
+  if (!table) return;
+  const prevSorters = table
+    .getSorters()
+    .filter((s) => s.field)
+    .map((s) => ({ column: s.field, dir: s.dir }));
+  table.setColumns(cols);
+  await table.replaceData(rows);
+  restoreTableSorters(table, prevSorters, posChanged);
+  requestAnimationFrame(() => syncSortableHeaderKeyboard(table));
 }
 
 export function getTableHeight() {
@@ -335,9 +551,11 @@ export async function initOrUpdateTable(dataset, rows, onRowClick) {
       sortMode: "local",
       columnHeaderSortMulti: true,
       headerSortClickElement: "header",
-      placeholder: "No matching players found.",
+      placeholder: () => buildEmptyPlaceholder(),
       columnDefaults: {
         resizable: true,
+        headerWordWrap: true,
+        headerTooltip: true,
         headerSortStartingDir: "desc",
         hozAlign: "right",
         headerHozAlign: "right",
@@ -371,12 +589,50 @@ export async function initOrUpdateTable(dataset, rows, onRowClick) {
     });
 
     table.on("dataSorted", (sorters) => {
+      syncSortableHeaderKeyboard(table);
+      syncSortStatusPill(table, sorters);
       if (!sorters?.length) return;
-      const desc = sorters.map((s) => `${s.field} ${s.dir}`).join(", ");
+      const desc = sorters
+        .map((s) => `${s.column?.getDefinition?.().title || s.field} ${s.dir}`)
+        .join(", ");
       els.sortStatus.textContent = `Sorted by ${desc}, ${state.filtered.length} rows`;
     });
 
+    if (!state.tableHeaderKeyWired && els.scoutingTable) {
+      state.tableHeaderKeyWired = true;
+      els.scoutingTable.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const colEl = ev.target.closest?.(".tabulator-col.tabulator-sortable");
+        if (!colEl || ev.target.closest(".tabulator-col-resize-handle")) return;
+        if (ev.target !== colEl && !colEl.contains(ev.target)) return;
+        ev.preventDefault();
+        colEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: ev.shiftKey }));
+        requestAnimationFrame(() => {
+          const field = colEl.getAttribute("tabulator-field");
+          if (field) {
+            els.scoutingTable.querySelector(`.tabulator-col[tabulator-field="${CSS.escape(field)}"]`)?.focus();
+          }
+        });
+      });
+    }
+
+    if (!state.tableResizeWired && typeof window !== "undefined") {
+      state.tableResizeWired = true;
+      let lastMode = getTableViewportMode();
+      window.addEventListener("resize", () => {
+        const nowMode = getTableViewportMode();
+        if (nowMode === lastMode) return;
+        lastMode = nowMode;
+        const ds = activeDataset();
+        if (ds && state.tabulatorTable) {
+          initOrUpdateTable(ds, state.filtered, onRowClick);
+        }
+      });
+    }
+
     await state.tabulatorBuiltPromise;
+    syncSortableHeaderKeyboard(table);
+    syncSortStatusPill(table, table.getSorters());
   } else {
     await state.tabulatorBuiltPromise;
     if (seq !== state.tableUpdateSeq) return;
@@ -390,11 +646,15 @@ export async function initOrUpdateTable(dataset, rows, onRowClick) {
     } else {
       await state.tabulatorTable.replaceData(rows);
     }
+    syncSortStatusPill(state.tabulatorTable, state.tabulatorTable.getSorters());
   }
 
   if (seq === state.tableUpdateSeq) {
     els.tableCaption.textContent = `${POS_LABELS[dataset.position]} — Showing all ${rows.length.toLocaleString()} matching players`;
     updateColumnChooserBadge();
+    if (rows.length === 0) {
+      syncEmptyPlaceholder();
+    }
   }
 }
 
@@ -407,6 +667,7 @@ export function renderColumnChooser(onColumnsChanged = null) {
   const savedCols = state.colPrefs?.[pos] || {};
 
   const cols = table.getColumns().filter((c) => c.getField() && c.getField() !== "name");
+  const sortedFields = new Set(table.getSorters().map((s) => s.field).filter(Boolean));
   const seenFields = new Set(cols.map((c) => c.getField()));
   const groups = [
     { title: "Player & Contract", items: [] },
@@ -415,9 +676,16 @@ export function renderColumnChooser(onColumnsChanged = null) {
   ];
   for (const c of cols) {
     const def = c.getDefinition();
-    const grpTitle = def._colGroup || "Player & Contract";
+    const field = c.getField();
+    const grpTitle = colGroupByField.get(field) || "Player & Contract";
     const grp = groups.find((g) => g.title === grpTitle) || groups[0];
-    grp.items.push({ title: def.title || c.getField(), field: c.getField(), visible: c.isVisible(), inTable: true });
+    grp.items.push({
+      title: def.title || field,
+      field,
+      visible: c.isVisible(),
+      inTable: true,
+      isSorted: sortedFields.has(field),
+    });
   }
   for (const m of catalog.list) {
     if (seenFields.has(m.key) || m.key === "minutes") continue;
@@ -427,12 +695,14 @@ export function renderColumnChooser(onColumnsChanged = null) {
       field: m.key,
       visible: Boolean(savedCols[m.key]),
       inTable: false,
+      isSorted: sortedFields.has(m.key),
     });
   }
 
   els.columnChooserPopover.innerHTML = `
     <div class="popover-search-wrap">
       <input type="search" class="popover-search" id="col-chooser-search" placeholder="Search columns..." aria-label="Search table columns">
+      <button type="button" id="col-chooser-search-clear" class="search-clear-btn popover-search-clear" aria-label="Clear search" hidden>×</button>
     </div>
     <div class="popover-actions">
       <span class="popover-hint">Visible Columns (${pos})</span>
@@ -452,9 +722,9 @@ export function renderColumnChooser(onColumnsChanged = null) {
               (item) => `
               <label class="column-chooser-item" data-col-title="${escapeHtml(
                 normalizeSearchText(item.title)
-              )}">
-                <input type="checkbox" data-col-field="${escapeHtml(item.field)}" data-in-table="${item.inTable ? "1" : "0"}" ${item.visible ? "checked" : ""}>
-                <span>${escapeHtml(item.title)}</span>
+              )}" ${item.isSorted ? 'title="Currently sorting table — reset or change sort before hiding"' : ""}>
+                <input type="checkbox" data-col-field="${escapeHtml(item.field)}" data-in-table="${item.inTable ? "1" : "0"}" ${item.visible ? "checked" : ""} ${item.isSorted ? "disabled" : ""}>
+                <span>${escapeHtml(item.title)}${item.isSorted ? ' <small class="col-sorted-tag">(sorted)</small>' : ""}</span>
               </label>
             `
             )
@@ -466,9 +736,11 @@ export function renderColumnChooser(onColumnsChanged = null) {
   `;
 
   const searchInp = document.getElementById("col-chooser-search");
+  const clearSearchBtn = document.getElementById("col-chooser-search-clear");
   const listEl = document.getElementById("column-chooser-list");
   if (searchInp && listEl) {
-    searchInp.addEventListener("input", () => {
+    const applyColFilter = () => {
+      if (clearSearchBtn) clearSearchBtn.hidden = !searchInp.value;
       const q = normalizeSearchText(searchInp.value);
       listEl.querySelectorAll(".column-chooser-item").forEach((lbl) => {
         lbl.hidden = Boolean(q && !lbl.dataset.colTitle?.includes(q));
@@ -485,6 +757,12 @@ export function renderColumnChooser(onColumnsChanged = null) {
         }
         hdr.hidden = !anyVis;
       });
+    };
+    searchInp.addEventListener("input", applyColFilter);
+    clearSearchBtn?.addEventListener("click", () => {
+      searchInp.value = "";
+      applyColFilter();
+      searchInp.focus();
     });
   }
 
@@ -498,6 +776,7 @@ export function renderColumnChooser(onColumnsChanged = null) {
         if (cb.checked) table.showColumn(field);
         else table.hideColumn(field);
         updateColumnChooserBadge();
+        requestAnimationFrame(() => syncSortableHeaderKeyboard(table));
         const needsPctCompute =
           cb.checked &&
           catalog.byKey.has(field) &&
@@ -514,12 +793,26 @@ export function renderColumnChooser(onColumnsChanged = null) {
   const resetBtn = document.getElementById("btn-reset-cols");
   if (resetBtn) {
     resetBtn.addEventListener("click", () => {
+      const prevQuery = document.getElementById("col-chooser-search")?.value || "";
+      const prevScroll = document.getElementById("column-chooser-list")?.scrollTop || 0;
+      const prevSorters = table.getSorters().filter((s) => s.field).map((s) => ({ column: s.field, dir: s.dir }));
       delete state.colPrefs[pos];
       saveColPrefs();
-      const { cols: defaultCols } = buildTabulatorColumns(dataset);
+      const { cols: defaultCols, colSig } = buildTabulatorColumns(dataset);
+      state.lastTableColSig = colSig;
       table.setColumns(defaultCols);
+      restoreTableSorters(table, prevSorters, false);
+      requestAnimationFrame(() => syncSortableHeaderKeyboard(table));
       updateColumnChooserBadge();
       renderColumnChooser(onColumnsChanged);
+      const nextSearch = document.getElementById("col-chooser-search");
+      if (nextSearch && prevQuery) {
+        nextSearch.value = prevQuery;
+        nextSearch.dispatchEvent(new Event("input"));
+      }
+      const nextList = document.getElementById("column-chooser-list");
+      if (nextList) nextList.scrollTop = prevScroll;
+      document.getElementById("btn-reset-cols")?.focus();
       showToast("Table columns reset to default");
     });
   }

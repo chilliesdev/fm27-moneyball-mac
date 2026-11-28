@@ -1,7 +1,9 @@
 import {
   CLUB_PAGE_SIZE,
+  DEFAULT_AXES,
   DEFAULT_FILTERS,
   FOOT_OPTIONS,
+  LAST_VIEW_KEY,
   MIN_FILTERS,
   POSITION_TOKENS,
   STATUS_OPTIONS,
@@ -9,6 +11,7 @@ import {
 } from "./constants.js";
 import { activeDataset, els, FACETS, saveLastView, saveSavedViews, seasonEndYear, state } from "./state.js";
 import { buildScoreConfigFromRole, datasetHasClubReputation, getMetricCatalog, refreshRoleSelectOptions } from "./scoring.js";
+import { syncScatterPresetSelect } from "./charts.js";
 import {
   clubImgUrl,
   clubKeyOf,
@@ -35,9 +38,14 @@ export function playerHasStatus(p, status) {
 function readBoundValue(selectEl, customEl, fallback) {
   if (!selectEl) return fallback;
   if (selectEl.value === "__custom__") {
-    const val = customEl && customEl.value !== "" ? customEl.valueAsNumber : NaN;
-    return Number.isFinite(val) && val >= 0 ? val : fallback;
+    if (customEl && customEl.value !== "" && customEl.validity?.valid) {
+      const val = Number.isFinite(customEl.valueAsNumber) ? customEl.valueAsNumber : Number(customEl.value);
+      if (Number.isFinite(val) && val >= 0) return val;
+    }
+    const prev = Number(selectEl.dataset.lastNonCustom);
+    return Number.isFinite(prev) ? prev : fallback;
   }
+  selectEl.dataset.lastNonCustom = selectEl.value;
   const num = Number(selectEl.value);
   return Number.isFinite(num) ? num : fallback;
 }
@@ -167,14 +175,17 @@ export function getClubCatalog(dataset) {
 }
 
 export function pruneClubsBySelectedLeagues(dataset) {
-  if (state.filters.clubs.size === 0 || state.filters.leagues.size === 0) return;
+  if (state.filters.clubs.size === 0 || state.filters.leagues.size === 0) return 0;
   const clubMap = getClubCatalog(dataset);
+  let pruned = 0;
   for (const cKey of [...state.filters.clubs]) {
     const info = clubMap.get(cKey);
     if (!info || !state.filters.leagues.has(info.league)) {
       state.filters.clubs.delete(cKey);
+      pruned += 1;
     }
   }
+  return pruned;
 }
 
 export function updateTriggerButton(facetName, dataset) {
@@ -327,14 +338,14 @@ export function renderFacetOptions(facetName, dataset) {
   } else {
     cfg.listbox.innerHTML = entries
       .slice(0, renderLimit)
-      .map((e) => {
+      .map((e, idx) => {
         const logo =
           facetName === "clubs"
             ? `<img class="opt-logo" src="${clubImgUrl(e.imgId, e.label)}" alt="" width="20" height="20" loading="lazy" decoding="async">`
             : "";
         const subHtml = e.sub ? `<span class="opt-sub">${escapeHtml(e.sub)}</span>` : "";
         return `
-          <button type="button" class="popover-option" role="option" data-value="${escapeHtml(e.value)}" aria-selected="${e.isSelected}">
+          <button type="button" class="popover-option" role="option" tabindex="${idx === 0 ? "0" : "-1"}" data-value="${escapeHtml(e.value)}" aria-selected="${e.isSelected}">
             <span class="opt-main">
               <span class="opt-check" aria-hidden="true">${e.isSelected ? "✓" : ""}</span>
               ${logo}
@@ -359,17 +370,17 @@ export function renderAllPopovers(dataset) {
 
 export function getFilterRangeConflicts() {
   const conflicts = [];
-  const minAge = els.minAge.value === "" ? NaN : els.minAge.valueAsNumber;
+  const minAge = els.minAge?.value !== "" && els.minAge?.validity?.valid ? els.minAge.valueAsNumber : NaN;
   const maxAge = readBoundValue(els.maxAge, els.maxAgeCustom, 99);
   if (Number.isFinite(minAge) && maxAge < 99 && minAge > maxAge) {
     conflicts.push(`Min Age (${minAge}) > Max Age (${maxAge})`);
   }
-  const minVal = els.minVal.value === "" ? NaN : Number(els.minVal.value);
+  const minVal = els.minVal?.value !== "" && els.minVal?.validity?.valid ? els.minVal.valueAsNumber : NaN;
   const maxVal = readBoundValue(els.maxVal, els.maxValCustom, 999999999);
   if (Number.isFinite(minVal) && maxVal < 999999999 && minVal > maxVal) {
     conflicts.push(`Min Value (${formatMoney(minVal)}) > Max Value (${formatMoney(maxVal)})`);
   }
-  const minWage = els.minWage.value === "" ? NaN : Number(els.minWage.value);
+  const minWage = els.minWage?.value !== "" && els.minWage?.validity?.valid ? els.minWage.valueAsNumber : NaN;
   const maxWage = readBoundValue(els.maxWage, els.maxWageCustom, 999999999);
   if (Number.isFinite(minWage) && maxWage < 999999999 && minWage > maxWage) {
     conflicts.push(`Min Wage (${formatMoney(minWage)}/wk) > Max Wage (${formatMoney(maxWage)}/wk)`);
@@ -377,8 +388,45 @@ export function getFilterRangeConflicts() {
   return conflicts;
 }
 
-export function describeActiveDefaultCaps() {
+function formatValidationIssue(el, label, rangeMsg) {
+  const v = el.validity;
+  if (v?.badInput) return `${label} must be a valid number`;
+  if (v?.stepMismatch) {
+    return el.step === "1" ? `${label} must be a whole number` : `${label} must be a multiple of ${el.step}`;
+  }
+  return rangeMsg;
+}
+
+function getFilterValidationIssues() {
+  const issues = [];
+  const checks = [
+    [els.minAge, "Min Age", "Min Age must be 0–60"],
+    [els.minVal, "Min Transfer Value", "Min Transfer Value must be 0 or higher"],
+    [els.minWage, "Min Weekly Wage", "Min Weekly Wage must be 0 or higher"],
+    [els.maxAge?.value === "__custom__" ? els.maxAgeCustom : null, "Custom Max Age", "Custom Max Age must be 14–60", els.maxAgeCustom],
+    [els.maxVal?.value === "__custom__" ? els.maxValCustom : null, "Custom Max Value", "Custom Max Value must be 0 or higher", els.maxValCustom],
+    [els.maxWage?.value === "__custom__" ? els.maxWageCustom : null, "Custom Max Wage", "Custom Max Wage must be 0 or higher", els.maxWageCustom],
+  ];
+  for (const [activeEl, label, rangeMsg, resetEl] of checks) {
+    const target = resetEl || activeEl;
+    if (!activeEl) {
+      target?.removeAttribute("aria-invalid");
+      continue;
+    }
+    const invalid = (activeEl.value !== "" || Boolean(activeEl.validity?.badInput)) && !activeEl.validity?.valid;
+    if (invalid) {
+      activeEl.setAttribute("aria-invalid", "true");
+      issues.push(formatValidationIssue(activeEl, label, rangeMsg));
+    } else {
+      activeEl.removeAttribute("aria-invalid");
+    }
+  }
+  return issues;
+}
+
+export function describeActiveDefaultCaps(dataset = activeDataset()) {
   const caps = [];
+  const hasRep = datasetHasClubReputation(dataset);
   const maxAge = readBoundValue(els.maxAge, els.maxAgeCustom, 99);
   const maxVal = readBoundValue(els.maxVal, els.maxValCustom, 999999999);
   const maxWage = readBoundValue(els.maxWage, els.maxWageCustom, 999999999);
@@ -386,15 +434,27 @@ export function describeActiveDefaultCaps() {
   if (maxAge < 99) caps.push(`Age ≤ ${maxAge}`);
   if (maxVal < 999999999) caps.push(`Value ≤ ${formatMoney(maxVal)}`);
   if (maxWage < 999999999) caps.push(`Wage ≤ ${formatMoney(maxWage)}/wk`);
-  if (els.minRep.value !== "0") caps.push(`Rep ≥ ${Number(els.minRep.value).toLocaleString()}`);
+  if (hasRep && els.minRep.value !== "0") caps.push(`Rep ≥ ${Number(els.minRep.value).toLocaleString()}`);
   return caps;
 }
 
-export function updateFilterMetaAndWarnings(chipCount = 0) {
+export function updateFilterMetaAndWarnings(chipCount = 0, dataset = activeDataset()) {
+  const hasRep = datasetHasClubReputation(dataset);
+  if (els.minRep) {
+    els.minRep.disabled = !hasRep;
+  }
+  if (els.minRepNote) {
+    els.minRepNote.hidden = hasRep;
+  }
   const conflicts = getFilterRangeConflicts();
+  const validationIssues = getFilterValidationIssues();
   if (els.filterWarning) {
-    if (conflicts.length) {
-      els.filterWarning.textContent = `Filter conflict: ${conflicts.join(" · ")}. Adjust min/max bounds to see players.`;
+    const messages = [
+      ...(conflicts.length ? [`Filter conflict: ${conflicts.join(" · ")}. Adjust min/max bounds to see players.`] : []),
+      ...validationIssues,
+    ];
+    if (messages.length) {
+      els.filterWarning.textContent = messages.join(" · ");
       els.filterWarning.hidden = false;
     } else {
       els.filterWarning.textContent = "";
@@ -402,26 +462,40 @@ export function updateFilterMetaAndWarnings(chipCount = 0) {
     }
   }
   if (els.filterToggleMeta) {
-    const caps = describeActiveDefaultCaps();
-    els.filterToggleMeta.textContent = chipCount > 0
-      ? `${chipCount} custom filter${chipCount > 1 ? "s" : ""} active`
-      : caps.length ? `Defaults: ${caps.join(" · ")}` : "All players";
+    const caps = describeActiveDefaultCaps(dataset);
+    if (chipCount > 0) {
+      const customText = `${chipCount} custom filter${chipCount > 1 ? "s" : ""} active`;
+      els.filterToggleMeta.textContent = caps.length ? `${customText} · Active caps: ${caps.join(" · ")}` : customText;
+    } else {
+      els.filterToggleMeta.textContent = caps.length ? `Defaults: ${caps.join(" · ")}` : "All players";
+    }
   }
   if (els.btnClearDefaults) {
+    const maxAge = readBoundValue(els.maxAge, els.maxAgeCustom, 99);
+    const maxVal = readBoundValue(els.maxVal, els.maxValCustom, 999999999);
+    const minRep = Number(els.minRep?.value);
     const hasRestrictedDefaults =
-      els.maxAge.value === DEFAULT_FILTERS.maxAge ||
-      els.maxVal.value === DEFAULT_FILTERS.maxVal ||
-      els.minRep.value === DEFAULT_FILTERS.minRep;
+      maxAge < 99 ||
+      maxVal < 999999999 ||
+      (hasRep && Number.isFinite(minRep) && minRep > 0);
     els.btnClearDefaults.hidden = !hasRestrictedDefaults;
   }
 }
 
 export function clearDefaultCaps(onRefresh) {
+  const hadFocus = document.activeElement === els.btnClearDefaults;
   els.maxAge.value = "99";
   els.maxVal.value = "999999999";
   els.minRep.value = "0";
+  if (els.maxAgeCustom) els.maxAgeCustom.value = "";
+  if (els.maxValCustom) els.maxValCustom.value = "";
   syncCustomBoundInputs();
   onRefresh();
+  if (hadFocus && els.btnClearDefaults?.hidden) {
+    const fallbackFocus =
+      !els.activeFiltersBar?.hidden && els.btnResetFilters ? els.btnResetFilters : els.btnToggleFilters;
+    fallbackFocus?.focus?.();
+  }
   showToast("Default age, value, and reputation caps cleared");
 }
 
@@ -472,18 +546,43 @@ export function captureViewSnapshot() {
 
 export function isNonDefaultView(snap) {
   if (!snap) return false;
-  if (snap.pos && snap.pos !== "ST") return true;
+  const pos = snap.pos || "ST";
+  if (pos !== "ST") return true;
   if (snap.search) return true;
   if (Object.values(snap.facets || {}).some((arr) => Array.isArray(arr) && arr.length > 0)) return true;
   for (const [k, defVal] of Object.entries(DEFAULT_FILTERS)) {
     if (snap.scalars?.[k] !== undefined && snap.scalars[k] !== defVal) return true;
   }
+  if (snap.role && snap.role !== "overall") return true;
+  if (snap.scoreMethod && snap.scoreMethod !== "percentile") return true;
+  if (snap.customScore?.metrics?.length) return true;
+  const [defX, defY] = DEFAULT_AXES[pos] || [];
+  if ((snap.scatterX && defX && snap.scatterX !== defX) || (snap.scatterY && defY && snap.scatterY !== defY)) {
+    return true;
+  }
+  if (Array.isArray(snap.sort) && snap.sort.length > 0) {
+    if (snap.sort.length > 1 || snap.sort[0].column !== "active_score" || snap.sort[0].dir !== "desc") {
+      return true;
+    }
+  }
   return false;
 }
 
+let isApplyingViewSnapshot = false;
+
 export function persistLastViewSnapshot() {
+  if (isApplyingViewSnapshot) return;
   const snap = captureViewSnapshot();
-  if (isNonDefaultView(snap)) saveLastView(snap);
+  if (isNonDefaultView(snap)) {
+    saveLastView(snap);
+  } else {
+    state.lastView = null;
+    try {
+      localStorage.removeItem(LAST_VIEW_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
 }
 
 export function renderSavedViewsSelect(selectedId = "") {
@@ -506,79 +605,106 @@ export function renderSavedViewsSelect(selectedId = "") {
 
 export async function applyViewSnapshot(snap, selectPositionFn, refreshFn) {
   if (!snap) return;
-  els.search.value = snap.search || "";
-  for (const key of Object.keys(state.filters)) {
-    state.filters[key].clear();
-    for (const val of snap.facets?.[key] || []) {
-      state.filters[key].add(val);
+  isApplyingViewSnapshot = true;
+  try {
+    els.search.value = snap.search || "";
+    for (const key of Object.keys(state.filters)) {
+      state.filters[key].clear();
+      for (const val of snap.facets?.[key] || []) {
+        state.filters[key].add(val);
+      }
     }
-  }
-  for (const [id, defVal] of Object.entries(DEFAULT_FILTERS)) {
-    const el = els[id];
-    if (!el) continue;
-    const val = snap.scalars?.[id] ?? defVal;
-    if (typeof defVal === "boolean") el.checked = Boolean(val);
-    else el.value = String(val);
-  }
-  if (els.maxAgeCustom) els.maxAgeCustom.value = String(snap.scalars?.maxAgeCustom ?? "");
-  if (els.maxValCustom) els.maxValCustom.value = String(snap.scalars?.maxValCustom ?? "");
-  if (els.maxWageCustom) els.maxWageCustom.value = String(snap.scalars?.maxWageCustom ?? "");
-  syncCustomBoundInputs();
-  const targetPos = snap.pos || state.pos;
-  if (targetPos !== state.pos && selectPositionFn) {
-    await selectPositionFn(targetPos);
-  }
-  const dataset = activeDataset();
-  if (dataset && snap.role === "__custom_draft__" && snap.customScore?.metrics?.length) {
-    const catalog = getMetricCatalog(dataset);
-    const savedMap = new Map(snap.customScore.metrics.map((m) => [m.key, m]));
-    state.scoreConfig = {
-      pos: dataset.position,
-      roleSlug: "__custom_draft__",
-      presetId: null,
-      method: snap.customScore.method || snap.scoreMethod || "percentile",
-      metrics: catalog.list.map((cat) => {
-        const saved = savedMap.get(cat.key);
-        return {
-          key: cat.key,
-          weight: saved ? Math.max(0, Math.min(5, Number(saved.weight) || 0)) : 1,
-          higher_is_better: saved ? Boolean(saved.higher_is_better) : cat.higher_is_better,
-          enabled: Boolean(saved),
-        };
-      }),
-    };
-    state.customDrafts[dataset.position] = state.scoreConfig;
-    refreshRoleSelectOptions(dataset, "__custom_draft__");
-  } else if (snap.role && [...els.role.options].some((o) => o.value === snap.role)) {
-    if (dataset) {
+    const droppedFilters = [];
+    for (const [id, defVal] of Object.entries(DEFAULT_FILTERS)) {
+      const el = els[id];
+      if (!el) continue;
+      const val = snap.scalars?.[id] ?? defVal;
+      if (typeof defVal === "boolean") {
+        el.checked = Boolean(val);
+      } else if (el.tagName === "SELECT") {
+        const strVal = String(val);
+        if ([...el.options].some((o) => o.value === strVal)) {
+          el.value = strVal;
+        } else {
+          el.value = String(defVal);
+          droppedFilters.push(id === "contract" ? "Contract" : id);
+        }
+      } else {
+        el.value = String(val);
+      }
+    }
+    if (droppedFilters.length) {
+      showToast(`Saved view used an unavailable ${droppedFilters.join(", ")} option — reset to default`);
+    }
+    if (els.maxAgeCustom) els.maxAgeCustom.value = String(snap.scalars?.maxAgeCustom ?? "");
+    if (els.maxValCustom) els.maxValCustom.value = String(snap.scalars?.maxValCustom ?? "");
+    if (els.maxWageCustom) els.maxWageCustom.value = String(snap.scalars?.maxWageCustom ?? "");
+    syncCustomBoundInputs();
+    const targetPos = snap.pos || state.pos;
+    if (targetPos !== state.pos && selectPositionFn) {
+      await selectPositionFn(targetPos);
+    }
+    const dataset = activeDataset();
+    if (dataset && snap.role === "__custom_draft__" && snap.customScore?.metrics?.length) {
+      const catalog = getMetricCatalog(dataset);
+      const savedMap = new Map(snap.customScore.metrics.map((m) => [m.key, m]));
+      state.scoreConfig = {
+        pos: dataset.position,
+        roleSlug: "__custom_draft__",
+        presetId: null,
+        method: snap.customScore.method || snap.scoreMethod || "percentile",
+        metrics: catalog.list.map((cat) => {
+          const saved = savedMap.get(cat.key);
+          return {
+            key: cat.key,
+            weight: saved ? Math.max(0, Math.min(5, Number(saved.weight) || 0)) : 1,
+            higher_is_better: saved ? Boolean(saved.higher_is_better) : cat.higher_is_better,
+            enabled: Boolean(saved),
+          };
+        }),
+      };
+      state.customDrafts[dataset.position] = state.scoreConfig;
+      refreshRoleSelectOptions(dataset, "__custom_draft__");
+    } else if (snap.role && [...els.role.options].some((o) => o.value === snap.role)) {
+      if (dataset) {
+        delete state.customDrafts[dataset.position];
+        state.scoreConfig = buildScoreConfigFromRole(
+          dataset,
+          snap.role,
+          snap.role.startsWith("custom:") ? null : snap.scoreMethod || "percentile"
+        );
+        refreshRoleSelectOptions(dataset, state.scoreConfig.roleSlug);
+      } else {
+        els.role.value = snap.role;
+      }
+    } else if (snap.role && snap.role.startsWith("custom:") && dataset) {
       delete state.customDrafts[dataset.position];
-      state.scoreConfig = buildScoreConfigFromRole(
-        dataset,
-        snap.role,
-        snap.role.startsWith("custom:") ? null : snap.scoreMethod || "percentile"
-      );
-      refreshRoleSelectOptions(dataset, state.scoreConfig.roleSlug);
-    } else {
-      els.role.value = snap.role;
+      state.scoreConfig = buildScoreConfigFromRole(dataset, "overall", snap.scoreMethod || "percentile");
+      refreshRoleSelectOptions(dataset, "overall");
+      showToast("Saved view's custom preset was deleted — using Overall");
     }
-  }
-  if (snap.benchmark !== undefined && els.benchmark && [...els.benchmark.options].some((o) => o.value === snap.benchmark)) {
-    els.benchmark.value = snap.benchmark;
-  }
-  if (snap.scatterX && [...els.scatterX.options].some((o) => o.value === snap.scatterX)) {
-    els.scatterX.value = snap.scatterX;
-  }
-  if (snap.scatterY && [...els.scatterY.options].some((o) => o.value === snap.scatterY)) {
-    els.scatterY.value = snap.scatterY;
-  }
-  await refreshFn();
-  if (Array.isArray(snap.sort) && snap.sort.length && state.tabulatorTable) {
-    try {
-      state.tabulatorTable.setSort(snap.sort);
-    } catch {
-      // Ignore unknown columns on sort restore
+    if (snap.benchmark !== undefined && els.benchmark && [...els.benchmark.options].some((o) => o.value === snap.benchmark)) {
+      els.benchmark.value = snap.benchmark;
     }
+    if (snap.scatterX && [...els.scatterX.options].some((o) => o.value === snap.scatterX)) {
+      els.scatterX.value = snap.scatterX;
+    }
+    if (snap.scatterY && [...els.scatterY.options].some((o) => o.value === snap.scatterY)) {
+      els.scatterY.value = snap.scatterY;
+    }
+    syncScatterPresetSelect(state.pos);
+    await refreshFn();
+    if (Array.isArray(snap.sort) && snap.sort.length && state.tabulatorTable) {
+      try {
+        state.tabulatorTable.setSort(snap.sort);
+      } catch {
+        // Ignore unknown columns on sort restore
+      }
+    }
+  } finally {
+    isApplyingViewSnapshot = false;
   }
+  persistLastViewSnapshot();
 }
 
 export function renderActiveFilterChips(dataset, onRefresh) {
@@ -610,43 +736,61 @@ export function renderActiveFilterChips(dataset, onRefresh) {
     chips.push({ type: "facet", facet: "statuses", value: val, label: `Status: ${val}` });
   }
 
-  if (els.minMins.value !== DEFAULT_FILTERS.minMins) {
+  if (els.minMins.value && els.minMins.value !== DEFAULT_FILTERS.minMins) {
     chips.push({ type: "scalar", id: "minMins", label: `Min Mins: ${els.minMins.value}+` });
   }
   for (const { id, label, prefix, suffix, value } of scalar.minimums) {
     chips.push({ type: "scalar", id, label: `${label}: ≥ ${prefix}${value.toLocaleString()}${suffix}` });
   }
-  if (els.maxAge.value !== DEFAULT_FILTERS.maxAge) {
-    const maxAge = readBoundValue(els.maxAge, els.maxAgeCustom, 99);
-    const isOff = els.maxAge.value === "99" || (els.maxAge.value === "__custom__" && maxAge >= 99);
-    chips.push({
-      type: "scalar",
+  const boundSpecs = [
+    {
       id: "maxAge",
-      relaxed: isOff,
-      label: isOff ? "Age Cap: Off (≤25 default)" : `Max Age: ≤ ${maxAge}`,
-    });
-  }
-  if (els.maxVal.value !== DEFAULT_FILTERS.maxVal) {
-    const maxVal = readBoundValue(els.maxVal, els.maxValCustom, 999999999);
-    const isOff = els.maxVal.value === "999999999" || (els.maxVal.value === "__custom__" && maxVal >= 999999999);
+      selectEl: els.maxAge,
+      customEl: els.maxAgeCustom,
+      offVal: 99,
+      offLabel: "Age Cap: Off (≤25 default)",
+      fmtLabel: (v) => `Max Age: ≤ ${v}`,
+    },
+    {
+      id: "maxVal",
+      selectEl: els.maxVal,
+      customEl: els.maxValCustom,
+      offVal: 999999999,
+      offLabel: "Value Cap: Off (≤£15M default)",
+      fmtLabel: (v) => `Max Value: ≤ ${formatMoney(v)}`,
+    },
+    {
+      id: "maxWage",
+      selectEl: els.maxWage,
+      customEl: els.maxWageCustom,
+      offVal: 999999999,
+      offLabel: null,
+      fmtLabel: (v) => `Max Wage: ≤ ${formatMoney(v)}/wk`,
+    },
+  ];
+  for (const { id, selectEl, customEl, offVal, offLabel, fmtLabel } of boundSpecs) {
+    if (!selectEl || selectEl.value === DEFAULT_FILTERS[id]) continue;
+    const isCustom = selectEl.value === "__custom__";
+    const isBlankOrInvalidCustom =
+      isCustom && (!customEl || customEl.value === "" || !customEl.validity?.valid);
+    const val = readBoundValue(selectEl, customEl, offVal);
+    if (isCustom && val === Number(DEFAULT_FILTERS[id])) continue;
+    const isOff = selectEl.value === String(offVal) || val >= offVal;
+    const baseLabel = isOff ? offLabel : fmtLabel(val);
+    if (!baseLabel) continue;
     chips.push({
       type: "scalar",
-      id: "maxVal",
+      id,
       relaxed: isOff,
-      label: isOff ? "Value Cap: Off (≤£15M default)" : `Max Value: ≤ ${formatMoney(maxVal)}`,
+      label: isBlankOrInvalidCustom ? `${baseLabel} (fallback)` : baseLabel,
     });
   }
-  if (els.maxWage.value !== DEFAULT_FILTERS.maxWage) {
-    const maxWage = readBoundValue(els.maxWage, els.maxWageCustom, 999999999);
-    if (maxWage < 999999999) {
-      chips.push({ type: "scalar", id: "maxWage", label: `Max Wage: ≤ ${formatMoney(maxWage)}/wk` });
-    }
-  }
-  if (els.contract.value !== DEFAULT_FILTERS.contract) {
+  if (els.contract.value && els.contract.value !== DEFAULT_FILTERS.contract) {
     const txt = els.contract.selectedOptions[0]?.textContent || els.contract.value;
     chips.push({ type: "scalar", id: "contract", label: `Contract: ${txt}` });
   }
-  if (els.minRep.value !== DEFAULT_FILTERS.minRep) {
+  const hasRep = datasetHasClubReputation(dataset);
+  if (hasRep && els.minRep.value && els.minRep.value !== DEFAULT_FILTERS.minRep) {
     chips.push({
       type: "scalar",
       id: "minRep",
@@ -661,7 +805,7 @@ export function renderActiveFilterChips(dataset, onRefresh) {
     chips.push({ type: "scalar", id: "includeHull", label: "Exclude managed club" });
   }
 
-  updateFilterMetaAndWarnings(chips.length);
+  updateFilterMetaAndWarnings(chips.length, dataset);
 
   if (!chips.length) {
     els.activeFiltersBar.hidden = true;
@@ -681,14 +825,17 @@ export function renderActiveFilterChips(dataset, onRefresh) {
     .join("");
 
   els.activeFiltersChips.querySelectorAll(".chip-btn").forEach((btn) => {
-    const chip = chips[Number(btn.dataset.chipIdx)];
+    const chipIdx = Number(btn.dataset.chipIdx);
+    const chip = chips[chipIdx];
     if (!chip) return;
     btn.addEventListener("click", () => {
+      const wasFocused = document.activeElement === btn;
+      let prunedClubs = 0;
       if (chip.type === "search") {
         els.search.value = "";
       } else if (chip.type === "facet") {
         state.filters[chip.facet].delete(chip.value);
-        if (chip.facet === "leagues") pruneClubsBySelectedLeagues(dataset);
+        if (chip.facet === "leagues") prunedClubs = pruneClubsBySelectedLeagues(dataset);
       } else if (chip.type === "scalar") {
         if (chip.id === "dynamicPct") els.dynamicPct.checked = DEFAULT_FILTERS.dynamicPct;
         else if (chip.id === "includeHull") els.includeHull.checked = DEFAULT_FILTERS.includeHull;
@@ -699,6 +846,16 @@ export function renderActiveFilterChips(dataset, onRefresh) {
         syncCustomBoundInputs();
       }
       onRefresh();
+      if (prunedClubs > 0) {
+        showToast(`Removed ${prunedClubs} club filter${prunedClubs > 1 ? "s" : ""} outside selected leagues`);
+      }
+      if (wasFocused) {
+        const remaining = [...els.activeFiltersChips.querySelectorAll(".chip-btn")];
+        const nextFocus =
+          remaining[Math.min(chipIdx, remaining.length - 1)] ||
+          (!els.activeFiltersBar?.hidden && els.btnResetFilters ? els.btnResetFilters : els.btnToggleFilters);
+        nextFocus?.focus?.();
+      }
     });
   });
 }
@@ -750,6 +907,9 @@ export function renameSelectedView(showToastFn = showToast) {
 }
 
 export function resetAllFilters(onRefresh) {
+  const focusInBar =
+    document.activeElement === els.btnResetFilters ||
+    Boolean(document.activeElement?.closest?.(".table-empty-placeholder"));
   els.search.value = "";
   for (const key of Object.keys(state.filters)) {
     state.filters[key].clear();
@@ -767,6 +927,9 @@ export function resetAllFilters(onRefresh) {
   if (els.maxWageCustom) els.maxWageCustom.value = "";
   syncCustomBoundInputs();
   onRefresh();
+  if (focusInBar) {
+    (!els.filterGrid?.hidden && els.search ? els.search : els.btnToggleFilters)?.focus?.();
+  }
   showToast("All filters reset");
 }
 
@@ -810,8 +973,11 @@ export function wirePopoverBehaviors({ onRefresh, onOpenColumnChooser }) {
     popover.addEventListener("toggle", (ev) => {
       const isOpen = ev.newState === "open";
       trigger.setAttribute("aria-expanded", String(isOpen));
-      if (!isOpen && facet) {
-        state.popoverOrderSnapshots.delete(popover.dataset.facet);
+      if (!isOpen) {
+        if (facet) state.popoverOrderSnapshots.delete(popover.dataset.facet);
+        if (popover.contains(document.activeElement)) {
+          trigger?.focus?.();
+        }
         return;
       }
       if (isOpen) {
@@ -832,8 +998,10 @@ export function wirePopoverBehaviors({ onRefresh, onOpenColumnChooser }) {
         }
         requestAnimationFrame(() => {
           positionPopoverFallback(popover, trigger);
-          const searchEl = popover.querySelector(".popover-search, .view-name-input");
-          if (searchEl) searchEl.focus();
+          const focusTarget = popover.querySelector(
+            '.popover-search, .view-name-input, [role="option"][tabindex="0"], [role="option"], button'
+          );
+          if (focusTarget) focusTarget.focus();
         });
       }
     });
@@ -896,31 +1064,54 @@ export function wirePopoverBehaviors({ onRefresh, onOpenColumnChooser }) {
         } else {
           state.filters[name].add(val);
         }
+        let prunedClubs = 0;
         if (name === "leagues") {
           const ds = activeDataset();
-          if (ds) pruneClubsBySelectedLeagues(ds);
+          if (ds) prunedClubs = pruneClubsBySelectedLeagues(ds);
         }
         onRefresh();
+        if (prunedClubs > 0) {
+          showToast(`Removed ${prunedClubs} club filter${prunedClubs > 1 ? "s" : ""} outside selected leagues`);
+        }
         const refreshed = facet.listbox.querySelector(`[role="option"][data-value="${CSS.escape(val)}"]`);
-        refreshed?.focus();
+        if (refreshed) {
+          facet.listbox.querySelectorAll('[role="option"]').forEach((o) => {
+            o.tabIndex = o === refreshed ? 0 : -1;
+          });
+          refreshed.focus();
+        }
+      });
+
+      facet.listbox.addEventListener("focusin", (ev) => {
+        const opt = ev.target.closest?.('[role="option"]');
+        if (!opt) return;
+        facet.listbox.querySelectorAll('[role="option"]').forEach((o) => {
+          o.tabIndex = o === opt ? 0 : -1;
+        });
       });
 
       facet.listbox.addEventListener("keydown", (ev) => {
         const opts = [...facet.listbox.querySelectorAll('[role="option"]')];
         if (!opts.length) return;
         const idx = opts.indexOf(document.activeElement);
+        const focusOpt = (nextIdx) => {
+          opts.forEach((o, i) => {
+            o.tabIndex = i === nextIdx ? 0 : -1;
+          });
+          opts[nextIdx].focus();
+        };
         if (ev.key === "ArrowDown") {
           ev.preventDefault();
-          opts[Math.min(opts.length - 1, idx + 1)].focus();
+          focusOpt(Math.min(opts.length - 1, idx + 1));
         } else if (ev.key === "ArrowUp") {
           ev.preventDefault();
-          opts[Math.max(0, idx <= 0 ? 0 : idx - 1)].focus();
+          focusOpt(Math.max(0, idx <= 0 ? 0 : idx - 1));
         } else if (ev.key === "Home") {
           ev.preventDefault();
-          opts[0].focus();
+          focusOpt(0);
         } else if (ev.key === "End") {
           ev.preventDefault();
-          opts[opts.length - 1].focus();
+          focusOpt(opts.length - 1);
         } else if (ev.key === " " || ev.key === "Enter") {
           if (idx >= 0) {
             ev.preventDefault();

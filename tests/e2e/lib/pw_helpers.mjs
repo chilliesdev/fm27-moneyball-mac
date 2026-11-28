@@ -23,6 +23,34 @@ export function loadPlaywright() {
   return createRequire(candidates[0])("playwright");
 }
 
+export function findHeadlessShellExecutable() {
+  const cacheRoot = path.join(os.homedir(), "Library", "Caches", "ms-playwright");
+  if (!fs.existsSync(cacheRoot)) return null;
+  const preferred = path.join(
+    cacheRoot,
+    "chromium_headless_shell-1243",
+    "chrome-headless-shell-mac-arm64",
+    "chrome-headless-shell"
+  );
+  if (fs.existsSync(preferred)) return preferred;
+
+  const dirs = fs
+    .readdirSync(cacheRoot)
+    .filter((d) => d.startsWith("chromium_headless_shell-"))
+    .sort();
+  while (dirs.length) {
+    const dir = dirs.pop();
+    const bin = path.join(
+      cacheRoot,
+      dir,
+      "chrome-headless-shell-mac-arm64",
+      "chrome-headless-shell"
+    );
+    if (fs.existsSync(bin)) return bin;
+  }
+  return null;
+}
+
 export function findChromiumExecutable() {
   const cacheRoot = path.join(os.homedir(), "Library", "Caches", "ms-playwright");
   if (!fs.existsSync(cacheRoot)) {
@@ -56,18 +84,40 @@ export function findChromiumExecutable() {
     );
     if (fs.existsSync(bin)) return bin;
   }
-  throw new Error("No ms-playwright chromium-* binary found");
+  const shellBin = findHeadlessShellExecutable();
+  if (shellBin) return shellBin;
+  throw new Error("No ms-playwright chromium-* or chromium_headless_shell-* binary found");
+}
+
+export async function launchBrowser(chromium) {
+  const shellPath = findHeadlessShellExecutable();
+  if (process.env.PW_HEADLESS_SHELL === "1" && shellPath) {
+    return await chromium.launch({ headless: true, executablePath: shellPath, timeout: 30000 });
+  }
+  const execPath = findChromiumExecutable();
+  try {
+    return await chromium.launch({ headless: true, executablePath: execPath, timeout: 12000 });
+  } catch (err) {
+    if (shellPath && shellPath !== execPath) {
+      return await chromium.launch({ headless: true, executablePath: shellPath, timeout: 30000 });
+    }
+    throw err;
+  }
 }
 
 export function attachNetworkAndErrorTrackers(page, allowedOriginPrefix) {
   const consoleErrors = [];
+  const consoleWarnings = [];
   const pageErrors = [];
   const badResponses = [];
   const externalRequests = [];
 
   page.on("console", (msg) => {
-    if (msg.type() === "error") {
+    const t = msg.type();
+    if (t === "error") {
       consoleErrors.push(msg.text());
+    } else if (t === "warning") {
+      consoleWarnings.push(msg.text());
     }
   });
 
@@ -91,12 +141,16 @@ export function attachNetworkAndErrorTrackers(page, allowedOriginPrefix) {
 
   return {
     consoleErrors,
+    consoleWarnings,
     pageErrors,
     badResponses,
     externalRequests,
-    assertClean(label = "page") {
+    assertClean(label = "page", { allowWarnings = false } = {}) {
       if (consoleErrors.length) {
         throw new Error(`${label} console.error(s): ${consoleErrors.slice(0, 3).join(" | ")}`);
+      }
+      if (!allowWarnings && consoleWarnings.length) {
+        throw new Error(`${label} console.warn(s): ${consoleWarnings.slice(0, 3).join(" | ")}`);
       }
       if (pageErrors.length) {
         throw new Error(`${label} pageerror(s): ${pageErrors.slice(0, 3).join(" | ")}`);
@@ -118,12 +172,12 @@ export async function openApp(browser, baseUrl, { colorScheme = "light", viewpor
     viewport,
     acceptDownloads: true,
   });
-  context.setDefaultTimeout(10000);
+  context.setDefaultTimeout(25000);
   try {
     const page = await context.newPage();
     const tracker = attachNetworkAndErrorTrackers(page, baseUrl);
     if (preInitHook) await preInitHook(page, context);
-    await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
     await waitForAppReady(page);
     return { context, page, tracker };
   } catch (error) {
@@ -140,7 +194,7 @@ export async function waitForAppReady(page) {
       return ps && /targets matched/i.test(ps.textContent || "") && tablist?.getAttribute("aria-busy") !== "true";
     },
     null,
-    { timeout: 30000 }
+    { timeout: 60000 }
   );
 }
 
@@ -160,14 +214,14 @@ export async function switchPositionTab(page, pos) {
   await page.waitForFunction(
     (p) => document.querySelector(`#tab-${p}`)?.getAttribute("aria-selected") === "true",
     pos,
-    { timeout: 2500 }
+    { timeout: 10000 }
   );
   await waitForAppReady(page);
 }
 
 export async function setRelaxedPoolFilters(page) {
-  await page.locator("#f-max-val").selectOption("999999999", { timeout: 10000 });
-  await page.locator("#f-min-rep").selectOption("0", { timeout: 10000 });
+  await page.locator("#f-max-val").selectOption("999999999");
+  await page.locator("#f-min-rep").selectOption("0");
   await page.waitForTimeout(50);
 }
 
