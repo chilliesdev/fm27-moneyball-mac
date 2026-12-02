@@ -204,6 +204,377 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         self.assertIsNone(agg[4]["pressures_completed"])
         self.assertEqual(agg[4]["goals"], 5.0)
 
+    def test_midseason_transfer_history_merge_dedup_and_filtering(self) -> None:
+        clubs = [
+            SimpleNamespace(uid=665, unique_id=665, name="Hull City", short_name="Hull City", nation_id=1, reputation=6500, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+            SimpleNamespace(uid=666, unique_id=666, name="Hull B", short_name="Hull B", nation_id=1, reputation=2000, gender=SimpleNamespace(raw=0), parent_club_uid=665),
+            SimpleNamespace(uid=1129, unique_id=1129, name="Fiorentina", short_name="Fiorentina", nation_id=2, reputation=7500, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+            SimpleNamespace(uid=1130, unique_id=1130, name="Fiorentina Women", short_name="Fiorentina W", nation_id=2, reputation=5000, gender=SimpleNamespace(raw=1), parent_club_uid=None),
+            SimpleNamespace(uid=322, unique_id=322, name="Flamengo", short_name="Flamengo", nation_id=3, reputation=7800, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+            SimpleNamespace(uid=323, unique_id=323, name="Fluminense", short_name="Fluminense", nation_id=3, reputation=7200, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+        ]
+
+        def make_player(uid: int, name: str, club_uid: int | None, pos: tuple[str, ...] = ("GK",)) -> SimpleNamespace:
+            return SimpleNamespace(
+                uid=uid,
+                unique_id=uid,
+                name=name,
+                age=22,
+                height_cm=190,
+                nation_id=2,
+                left_foot=10,
+                right_foot=20,
+                natural_positions=pos,
+                accomplished_positions=(),
+                club_uid=club_uid,
+                club_name="Hull City" if club_uid == 665 else "",
+                club_short_name="Hull City" if club_uid == 665 else "",
+                club_reputation=6500 if club_uid == 665 else 0,
+                team_id=489 if club_uid == 665 else 100 + uid,
+                team_slot=0,
+                team_club_uid=None,
+                team_club_name=None,
+                on_loan=False,
+                loan_parent_club_name=None,
+                transfer_value=5_000_000,
+                transfer_value_state="ok",
+                contract=None,
+            )
+
+        players = [
+            make_player(2000184142, "Tommaso Martinelli", 665, ("GK",)),
+            make_player(2001, "Duplicate Stats Player", 665, ("MC",)),
+            make_player(2002, "Brazil Transfer To Hull", 665, ("MC",)),
+            make_player(2003, "Brazil Stay 1", 322, ("MC",)),
+            make_player(2004, "Brazil Stay 2", 323, ("MC",)),
+            make_player(2005, "Free Agent Released", None, ("MC",)),
+        ]
+
+        def make_row(
+            player_uid: int,
+            club_uid: int,
+            *,
+            team_id: int,
+            minutes: int,
+            starts: int = 1,
+            subs: int = 0,
+            rated: int = 1,
+            avg: float = 7.0,
+            season_year: int | None = None,
+            kind: str = "league",
+            team_slot: int = 0,
+            **overrides: object,
+        ) -> SimpleNamespace:
+            data: dict[str, object] = {field: 0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            data.update(
+                {
+                    "player_uid": player_uid,
+                    "club_uid": club_uid,
+                    "team_id": team_id,
+                    "team_slot": team_slot,
+                    "kind": kind,
+                    "minutes": minutes,
+                    "starts": starts,
+                    "substitute_appearances": subs,
+                    "rated_appearances": rated,
+                    "average_rating": avg,
+                }
+            )
+            if season_year is not None:
+                data["season_year"] = season_year
+            data.update(overrides)
+            return SimpleNamespace(**data)
+
+        fake_save = SimpleNamespace(
+            info=SimpleNamespace(game_date=date(2030, 2, 16)),
+            managed_clubs=lambda: [SimpleNamespace(club_uid=665, club_name="Hull City", club_short_name="Hull City", manager_name="Mgr")],
+            clubs=lambda: clubs,
+            nations=lambda: [
+                SimpleNamespace(nation_id=1, database_id=1),
+                SimpleNamespace(nation_id=2, database_id=2),
+                SimpleNamespace(nation_id=3, database_id=3),
+            ],
+            competitions=lambda: [],
+            league_tables=lambda: [],
+            fixtures=lambda: [],
+            players=lambda: players,
+            player_season_stats=lambda: [
+                # Martinelli: 90 mins at Hull (below 450 alone)
+                make_row(
+                    2000184142, 665, team_id=489, minutes=90, starts=1, rated=1, avg=7.6,
+                    expected_goals_prevented=0.48, saves_held=2, saves_parried=1, saves_tipped=1,
+                    shots_on_target_faced=5, goals_allowed=1, clean_sheets=0,
+                    passes_attempted=30, passes_completed=24, pressures_attempted=4, pressures_completed=2,
+                ),
+                # Duplicate Stats Player: already has club 1129 in player_season_stats
+                make_row(2001, 1129, team_id=869, minutes=900, starts=10, rated=10, avg=7.0, goals=3),
+                # Brazil Transfer To Hull: 180 mins at Hull
+                make_row(2002, 665, team_id=489, minutes=180, starts=2, rated=2, avg=7.0, goals=1),
+                # Brazil Stay 1: new 2030 season stats (540 mins)
+                make_row(2003, 322, team_id=227, minutes=540, starts=6, rated=6, avg=7.1, goals=2),
+            ],
+            player_season_history=lambda: [
+                # Martinelli prior club Fiorentina (2029-30 ongoing Italy): MUST MERGE
+                make_row(
+                    2000184142, 1129, team_id=869, season_year=2029, minutes=1859, starts=21, rated=21, avg=7.1,
+                    expected_goals_prevented=3.5, saves_held=27, saves_parried=37, saves_tipped=18,
+                    shots_on_target_faced=102, goals_allowed=20, clean_sheets=7,
+                    passes_attempted=525, passes_completed=420, pressures_attempted=None, pressures_completed=None,
+                ),
+                # Ignored rows for Martinelli: prior season, cup, women's club, reserve slot, child affiliate, current club
+                make_row(2000184142, 1129, team_id=869, season_year=2028, minutes=1800, starts=20, rated=20, avg=6.8),
+                make_row(2000184142, 1129, team_id=869, season_year=2029, kind="cup", minutes=270, starts=3, rated=3, avg=7.2),
+                make_row(2000184142, 1130, team_id=870, season_year=2029, minutes=900, starts=10, rated=10, avg=7.5),
+                make_row(2000184142, 1129, team_id=871, season_year=2029, team_slot=1, minutes=450, starts=5, rated=5, avg=7.0),
+                make_row(2000184142, 666, team_id=490, season_year=2029, minutes=450, starts=5, rated=5, avg=7.0),
+                make_row(2000184142, 665, team_id=489, season_year=2029, minutes=90, starts=1, rated=1, avg=7.6),
+                # Duplicate Stats Player: same club_uid=1129 already in player_season_stats -> MUST NOT DOUBLE-COUNT
+                make_row(2001, 1129, team_id=869, season_year=2029, minutes=900, starts=10, rated=10, avg=7.0, goals=3),
+                # Completed 2029 calendar-year nation (Brazil, nation_id=3): 2/3 rows are same-club -> EXCLUDE ALL BRAZIL
+                make_row(2002, 322, team_id=227, season_year=2029, minutes=2700, starts=30, rated=30, avg=7.4, goals=8),
+                make_row(2003, 322, team_id=227, season_year=2029, minutes=3000, starts=33, rated=33, avg=7.2, goals=9),
+                make_row(2004, 323, team_id=228, season_year=2029, minutes=2500, starts=28, rated=28, avg=7.0, goals=4),
+                # Free Agent Released from ongoing Italy 2029-30 -> MUST MERGE
+                make_row(2005, 1129, team_id=869, season_year=2029, minutes=900, starts=10, rated=10, avg=6.9, goals=2),
+            ],
+        )
+
+        class _Ctx:
+            def __enter__(self) -> SimpleNamespace:
+                return fake_save
+
+            def __exit__(self, *_: object) -> None:
+                return None
+
+        with (
+            mock.patch.object(build_moneyball.fmsave, "open", return_value=_Ctx()),
+            mock.patch.object(build_moneyball, "_club_reputation_map", return_value={665: 6500, 1129: 7500}),
+        ):
+            snap = build_moneyball._load_save_snapshot(Path("dummy.fm"), {}, {1: "England", 2: "Italy", 3: "Brazil"})
+
+        agg = snap["stats_agg"]
+        # Martinelli merged cleanly: 1859 + 90 = 1949 mins, 22 starts, weighted rating = (21*7.1 + 7.6)/22 = 7.12
+        m_agg = agg[2000184142]
+        self.assertEqual(m_agg["minutes"], 1949.0)
+        self.assertEqual(m_agg["starts"], 22.0)
+        self.assertAlmostEqual(m_agg["expected_goals_prevented"], 3.98, places=4)
+        # AGENTS.md: None in history poisons mixed stint so unavailable pressures never become partial counts or 0
+        self.assertIsNone(m_agg["pressures_attempted"])
+        self.assertIsNone(m_agg["pressures_completed"])
+
+        # Build player records: Martinelli crosses MIN_MINUTES_DATASET (450) and enters GK pool + hull_squad
+        pool_records, squad_records, _, _ = build_moneyball._build_player_records(snap)
+        gk_by_uid = {r["uid"]: r for r in pool_records["GK"]}
+        self.assertIn("2000184142", gk_by_uid)
+        mart = gk_by_uid["2000184142"]
+        self.assertEqual(mart["minutes"], 1949)
+        self.assertEqual(mart["starts"], 22)
+        self.assertEqual(mart["apps"], 22)
+        self.assertEqual(mart["avg_rating"], 7.12)
+        self.assertEqual(mart["xg_prevented_p90"], round(3.98 / (1949.0 / 90.0), 3))
+        self.assertIsNone(mart["pressures_att_p90"])
+        self.assertIsNone(mart["pressures_cmp_p90"])
+        self.assertIn("2000184142", {r["uid"] for r in squad_records})
+
+        # Duplicate stats player was NOT double-counted
+        self.assertEqual(agg[2001]["minutes"], 900.0)
+        self.assertEqual(agg[2001]["goals"], 3.0)
+
+        # Completed calendar-year Brazil 2029 rows were NOT merged
+        self.assertEqual(agg[2002]["minutes"], 180.0)
+        self.assertEqual(agg[2003]["minutes"], 540.0)
+        self.assertNotIn(2004, agg)
+
+        # Free agent released mid-season from ongoing league retains 2029-30 stats
+        self.assertEqual(agg[2005]["minutes"], 900.0)
+        self.assertEqual(agg[2005]["goals"], 2.0)
+
+    def test_midseason_history_merge_metric_qa_none_zero_nonzero_scoring(self) -> None:
+        clubs_by_uid = {
+            665: SimpleNamespace(uid=665, nation_id=1, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+            1129: SimpleNamespace(uid=1129, nation_id=2, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+        }
+        players_by_uid = {
+            uid: SimpleNamespace(uid=uid, club_uid=665, team_club_uid=None, team_slot=0)
+            for uid in (1, 2, 3)
+        }
+
+        def make_row(player_uid: int, club_uid: int, pressures_completed: float | None, *, season_year: int | None = None) -> SimpleNamespace:
+            data: dict[str, object] = {field: 0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            data.update(
+                {
+                    "player_uid": player_uid,
+                    "club_uid": club_uid,
+                    "team_id": club_uid,
+                    "team_slot": 0,
+                    "kind": "league",
+                    "minutes": 450,
+                    "starts": 5,
+                    "rated_appearances": 5,
+                    "average_rating": 7.0,
+                    "goals": 2,
+                    "pressures_attempted": None if pressures_completed is None else pressures_completed * 2,
+                    "pressures_completed": pressures_completed,
+                }
+            )
+            if season_year is not None:
+                data["season_year"] = season_year
+            return SimpleNamespace(**data)
+
+        # Player 1: unavailable (None) in history + non-zero in stats -> must remain None
+        # Player 2: real zero (0) in history + real zero (0) in stats -> must remain 0.0
+        # Player 3: known non-zero (15) in history + known non-zero (30) in stats -> 45.0 (4.5 / 90)
+        stats_agg = build_moneyball._aggregate_league_stats(
+            season_stats=[
+                make_row(1, 665, 10),
+                make_row(2, 665, 0),
+                make_row(3, 665, 30),
+            ],
+            season_history=[
+                make_row(1, 1129, None, season_year=2029),
+                make_row(2, 1129, 0, season_year=2029),
+                make_row(3, 1129, 15, season_year=2029),
+            ],
+            players_by_uid=players_by_uid,
+            clubs_by_uid=clubs_by_uid,
+            season_start_year=2029,
+        )
+
+        pool_st: list[dict[str, object]] = []
+        for uid in (1, 2, 3):
+            metrics = build_moneyball._compute_metrics(stats_agg[uid])
+            row: dict[str, object] = {"uid": str(uid), "name": f"P{uid}", "is_hull": True}
+            row.update(metrics)
+            pool_st.append(row)
+
+        with tempfile.TemporaryDirectory() as td:
+            csv_dir = Path(td) / "csv"
+            data_dir = Path(td) / "data"
+            csv_dir.mkdir()
+            data_dir.mkdir()
+            build_moneyball._score_and_write_groups({"ST": pool_st}, [], "2029-30", csv_dir, data_dir)
+            payload = json.loads((data_dir / "ST.json").read_text(encoding="utf-8"))
+            by_uid = {p["uid"]: p for p in payload["players"]}
+
+            # Unavailable stays None with no percentile/role-score contribution
+            self.assertIsNone(by_uid["1"]["pressures_cmp_p90"])
+            self.assertIsNone(by_uid["1"]["pct_pressures_cmp_p90"])
+            self.assertEqual(by_uid["1"]["score_complete_forward"], 50.0)
+
+            # Real zero stays 0.0 and gets bottom percentile (25) among [0.0, 4.5]
+            self.assertEqual(by_uid["2"]["pressures_cmp_p90"], 0.0)
+            self.assertEqual(by_uid["2"]["pct_pressures_cmp_p90"], 25)
+
+            # Known non-zero keeps expected per-90 (45 / 10 = 4.5) and top percentile (75)
+            self.assertEqual(by_uid["3"]["pressures_cmp_p90"], 4.5)
+            self.assertEqual(by_uid["3"]["pct_pressures_cmp_p90"], 75)
+            self.assertLess(by_uid["2"]["score_complete_forward"], by_uid["3"]["score_complete_forward"])
+
+    def test_filtered_reserve_row_does_not_block_first_team_history_at_same_club(self) -> None:
+        clubs_by_uid = {
+            665: SimpleNamespace(uid=665, nation_id=1, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+            1129: SimpleNamespace(uid=1129, nation_id=2, gender=SimpleNamespace(raw=0), parent_club_uid=None),
+        }
+        players_by_uid = {
+            10: SimpleNamespace(uid=10, club_uid=665, team_club_uid=None, team_slot=0),
+        }
+
+        def make_row(
+            club_uid: int,
+            team_id: int,
+            team_slot: int,
+            minutes: int,
+            goals: int,
+            *,
+            season_year: int | None = None,
+        ) -> SimpleNamespace:
+            data: dict[str, object] = {field: 0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            data.update(
+                {
+                    "player_uid": 10,
+                    "club_uid": club_uid,
+                    "team_id": team_id,
+                    "team_slot": team_slot,
+                    "kind": "league",
+                    "minutes": minutes,
+                    "starts": minutes // 90,
+                    "rated_appearances": minutes // 90,
+                    "average_rating": 7.0,
+                    "goals": goals,
+                }
+            )
+            if season_year is not None:
+                data["season_year"] = season_year
+            return SimpleNamespace(**data)
+
+        # Filtered reserve row at prior club 1129 (team_slot=1) in season_stats must be skipped
+        # without poisoning seen_clubs_by_uid / seen_teams_by_uid for the legitimate first-team
+        # history row at club 1129 (team_slot=0).
+        stats_agg = build_moneyball._aggregate_league_stats(
+            season_stats=[
+                make_row(665, 489, team_slot=0, minutes=180, goals=1),
+                make_row(1129, 869, team_slot=1, minutes=90, goals=9),
+            ],
+            season_history=[
+                make_row(1129, 869, team_slot=0, minutes=900, goals=4, season_year=2029),
+            ],
+            players_by_uid=players_by_uid,
+            clubs_by_uid=clubs_by_uid,
+            season_start_year=2029,
+        )
+
+        self.assertEqual(stats_agg[10]["minutes"], 1080.0)
+        self.assertEqual(stats_agg[10]["goals"], 5.0)
+
+    def test_load_save_snapshot_handles_player_season_history_exception(self) -> None:
+        def make_stat(player_uid: int, minutes: int) -> SimpleNamespace:
+            data: dict[str, object] = {field: 0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            data.update(
+                {
+                    "player_uid": player_uid,
+                    "club_uid": 10,
+                    "team_id": 10,
+                    "team_slot": 0,
+                    "kind": "league",
+                    "minutes": minutes,
+                    "starts": 5,
+                    "rated_appearances": 5,
+                    "average_rating": 7.1,
+                }
+            )
+            return SimpleNamespace(**data)
+
+        def raise_history_error() -> list[SimpleNamespace]:
+            raise RuntimeError("missing season history archive")
+
+        fake_save = SimpleNamespace(
+            info=SimpleNamespace(game_date=date(2030, 3, 1), build="27.1.1+2511875"),
+            managed_clubs=lambda: [SimpleNamespace(club_uid=10, club_name="Club A", club_short_name="Club A", manager_name="Mgr")],
+            clubs=lambda: [SimpleNamespace(uid=10, unique_id=10, name="Club A", short_name="Club A", nation_id=1, reputation=5000, gender=SimpleNamespace(raw=0), parent_club_uid=None)],
+            nations=lambda: [SimpleNamespace(nation_id=1, database_id=1)],
+            competitions=lambda: [],
+            league_tables=lambda: [],
+            fixtures=lambda: [],
+            players=lambda: [SimpleNamespace(uid=1, unique_id=101, name="Player One", club_uid=10, team_id=10, team_club_uid=None, team_slot=0)],
+            player_season_stats=lambda: [make_stat(1, 540)],
+            player_season_history=raise_history_error,
+        )
+
+        class _Ctx:
+            def __enter__(self) -> SimpleNamespace:
+                return fake_save
+
+            def __exit__(self, *_: object) -> None:
+                return None
+
+        with (
+            mock.patch.object(build_moneyball.fmsave, "open", return_value=_Ctx()),
+            mock.patch.object(build_moneyball, "_club_reputation_map", return_value={10: 5000}),
+        ):
+            snap = build_moneyball._load_save_snapshot(Path("dummy.fm"), {}, {1: "England"})
+
+        self.assertEqual(snap["stats_agg"][1]["minutes"], 540.0)
+
     def test_recover_league_pressures_and_snapshot_alignment(self) -> None:
         from fmsave._layouts.fm27_27_0_0 import SEASON_STATS as FM27_SEASON_STATS
         from fmsave.readers.season_stats import RawSeasonRecord, SeasonStatsWalk

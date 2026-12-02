@@ -1115,6 +1115,156 @@ def _recover_league_pressures(
         return {}
 
 
+def _player_effective_club_uid(pl: Any) -> int | None:
+    team_club_uid = getattr(pl, "team_club_uid", None)
+    return team_club_uid if team_club_uid is not None else getattr(pl, "club_uid", None)
+
+
+def _is_filtered_reserve_row(pl: Any, row: Any, row_club: Any) -> bool:
+    if pl is None:
+        return False
+    pl_is_first_team = (
+        getattr(pl, "team_club_uid", None) is None
+        and getattr(pl, "team_slot", None) in (None, 0)
+    )
+    if not pl_is_first_team:
+        return False
+    row_slot = getattr(row, "team_slot", None)
+    is_reserve_slot = row_slot is not None and row_slot > 0
+    is_child_affiliate = (
+        pl.club_uid is not None
+        and row_club is not None
+        and getattr(row_club, "parent_club_uid", None) == pl.club_uid
+    )
+    return is_reserve_slot or is_child_affiliate
+
+
+def _accumulate_stat_row(
+    bucket: dict[str, float | None],
+    row: Any,
+    recovered_pair: tuple[float, float] | None = None,
+) -> None:
+    for field in SUM_COUNT_FIELDS:
+        val = getattr(row, field, None)
+        if val is None and recovered_pair is not None:
+            if field == "pressures_attempted":
+                val = recovered_pair[0]
+            elif field == "pressures_completed":
+                val = recovered_pair[1]
+        if val is None:
+            bucket[field] = None
+        elif field not in bucket:
+            bucket[field] = float(val)
+        elif bucket[field] is not None:
+            bucket[field] += float(val)
+    rated = float(getattr(row, "rated_appearances", None) or 0)
+    avg = float(getattr(row, "average_rating", None) or 0)
+    if rated > 0 and avg > 0:
+        bucket["_rating_sum"] = (bucket["_rating_sum"] or 0.0) + avg * rated
+        bucket["_rating_apps"] = (bucket["_rating_apps"] or 0.0) + rated
+
+
+# Nations whose calendar-year season has already completed archive same-club rows
+# for non-transferred players (~40%-100% same-club ratio vs <2% for ongoing leagues).
+_COMPLETED_NATION_MIN_SAME_CLUB_ROWS = 2
+_COMPLETED_NATION_MIN_SAME_CLUB_RATIO = 0.20
+
+
+def _aggregate_league_stats(
+    season_stats: Iterable[Any],
+    season_history: Iterable[Any],
+    players_by_uid: Mapping[int, Any],
+    clubs_by_uid: Mapping[int, Any],
+    season_start_year: int,
+    recovered_pressures: Mapping[tuple[int, int | None], list[tuple[int, float, float]]] | None = None,
+) -> dict[int, dict[str, float | None]]:
+    recovered_map = recovered_pressures or {}
+    pressure_cursor: Counter[tuple[int, int | None]] = Counter()
+    stats_agg: dict[int, dict[str, float | None]] = {}
+    seen_clubs_by_uid: dict[int, set[int]] = defaultdict(set)
+    seen_teams_by_uid: dict[int, set[int]] = defaultdict(set)
+
+    for st in season_stats:
+        kind_str = str(getattr(st.kind, "value", st.kind))
+        if kind_str != "league":
+            continue
+        rec_key = (st.player_uid, getattr(st, "team_id", None))
+        rec_entries = recovered_map.get(rec_key)
+        rec_idx = pressure_cursor[rec_key]
+        recovered_pair: tuple[float, float] | None = None
+        if rec_entries and rec_idx < len(rec_entries):
+            pressure_cursor[rec_key] = rec_idx + 1
+            rec_mins, rec_pa, rec_pc = rec_entries[rec_idx]
+            if rec_mins == int(st.minutes or 0):
+                recovered_pair = (rec_pa, rec_pc)
+        st_club = clubs_by_uid.get(st.club_uid)
+        if _is_women_club(st_club):
+            continue
+        mins = float(st.minutes or 0)
+        if mins <= 0:
+            continue
+        pl = players_by_uid.get(st.player_uid)
+        if _is_filtered_reserve_row(pl, st, st_club):
+            continue
+        if st.club_uid is not None:
+            seen_clubs_by_uid[st.player_uid].add(st.club_uid)
+        st_team_id = getattr(st, "team_id", None)
+        if st_team_id is not None:
+            seen_teams_by_uid[st.player_uid].add(st_team_id)
+        bucket = stats_agg.setdefault(st.player_uid, {"_rating_sum": 0.0, "_rating_apps": 0.0})
+        _accumulate_stat_row(bucket, st, recovered_pair)
+
+    history_candidates: list[Any] = []
+    same_by_nation: Counter[int] = Counter()
+    total_by_nation: Counter[int] = Counter()
+    for hist in season_history:
+        if getattr(hist, "season_year", None) != season_start_year:
+            continue
+        kind_str = str(getattr(hist.kind, "value", hist.kind))
+        if kind_str != "league":
+            continue
+        if float(getattr(hist, "minutes", None) or 0) <= 0:
+            continue
+        hist_club = clubs_by_uid.get(hist.club_uid)
+        if _is_women_club(hist_club):
+            continue
+        history_candidates.append(hist)
+        if hist_club is not None and hist_club.nation_id is not None:
+            total_by_nation[hist_club.nation_id] += 1
+            pl = players_by_uid.get(hist.player_uid)
+            if pl is not None and hist.club_uid is not None and hist.club_uid == _player_effective_club_uid(pl):
+                same_by_nation[hist_club.nation_id] += 1
+
+    completed_nations = {
+        nat_id
+        for nat_id, total in total_by_nation.items()
+        if same_by_nation[nat_id] >= _COMPLETED_NATION_MIN_SAME_CLUB_ROWS
+        and (same_by_nation[nat_id] / total) >= _COMPLETED_NATION_MIN_SAME_CLUB_RATIO
+    }
+
+    for hist in history_candidates:
+        hist_club = clubs_by_uid.get(hist.club_uid)
+        if hist_club is not None and hist_club.nation_id in completed_nations:
+            continue
+        pl = players_by_uid.get(hist.player_uid)
+        if pl is None:
+            continue
+        eff_club_uid = _player_effective_club_uid(pl)
+        if hist.club_uid is not None and hist.club_uid == eff_club_uid:
+            continue
+        if hist.club_uid is not None and hist.club_uid in seen_clubs_by_uid.get(hist.player_uid, ()):
+            continue
+        hist_team_id = getattr(hist, "team_id", None)
+        if hist_team_id is not None and hist_team_id in seen_teams_by_uid.get(hist.player_uid, ()):
+            continue
+        if _is_filtered_reserve_row(pl, hist, hist_club):
+            continue
+        bucket = stats_agg.setdefault(hist.player_uid, {"_rating_sum": 0.0, "_rating_apps": 0.0})
+        _accumulate_stat_row(bucket, hist)
+
+    return stats_agg
+
+
 _SEARCH_FIELDS: tuple[str, ...] = (
     "uid", "name", "img_id", "club_uid", "club_img_id", "club", "league", "age", "height_cm", "nation",
     "foot", "positions", "value", "wage", "contract_end", "on_loan", "loan_parent", "minutes",
@@ -1179,62 +1329,23 @@ def _load_save_snapshot(
             players_by_uid[pl.uid] = pl
 
         season_stats = list(career_save.player_season_stats())
+        history_fn = getattr(career_save, "player_season_history", None)
+        if callable(history_fn):
+            try:
+                season_history = list(history_fn())
+            except Exception:
+                season_history = []
+        else:
+            season_history = []
         recovered_pressures = _recover_league_pressures(career_save, info)
-        pressure_cursor: Counter[tuple[int, int | None]] = Counter()
-        stats_agg: dict[int, dict[str, float | None]] = {}
-        for st in season_stats:
-            kind_str = str(getattr(st.kind, "value", st.kind))
-            if kind_str != "league":
-                continue
-            rec_key = (st.player_uid, getattr(st, "team_id", None))
-            rec_entries = recovered_pressures.get(rec_key)
-            rec_idx = pressure_cursor[rec_key]
-            recovered_pair: tuple[float, float] | None = None
-            if rec_entries and rec_idx < len(rec_entries):
-                pressure_cursor[rec_key] = rec_idx + 1
-                rec_mins, rec_pa, rec_pc = rec_entries[rec_idx]
-                if rec_mins == int(st.minutes or 0):
-                    recovered_pair = (rec_pa, rec_pc)
-            st_club = clubs_by_uid.get(st.club_uid)
-            if _is_women_club(st_club):
-                continue
-            mins = float(st.minutes or 0)
-            if mins <= 0:
-                continue
-            pl = players_by_uid.get(st.player_uid)
-            if pl is not None:
-                pl_is_first_team = (
-                    getattr(pl, "team_club_uid", None) is None
-                    and getattr(pl, "team_slot", None) in (None, 0)
-                )
-                if pl_is_first_team:
-                    st_slot = getattr(st, "team_slot", None)
-                    is_reserve_slot = st_slot is not None and st_slot > 0
-                    is_child_affiliate = (
-                        st_club is not None
-                        and getattr(st_club, "parent_club_uid", None) == pl.club_uid
-                    )
-                    if is_reserve_slot or is_child_affiliate:
-                        continue
-            bucket = stats_agg.setdefault(st.player_uid, {"_rating_sum": 0.0, "_rating_apps": 0.0})
-            for field in SUM_COUNT_FIELDS:
-                val = getattr(st, field, None)
-                if val is None and recovered_pair is not None:
-                    if field == "pressures_attempted":
-                        val = recovered_pair[0]
-                    elif field == "pressures_completed":
-                        val = recovered_pair[1]
-                if val is None:
-                    bucket[field] = None
-                elif field not in bucket:
-                    bucket[field] = float(val)
-                elif bucket[field] is not None:
-                    bucket[field] += float(val)
-            rated = float(st.rated_appearances or 0)
-            avg = float(st.average_rating or 0)
-            if rated > 0 and avg > 0:
-                bucket["_rating_sum"] = (bucket["_rating_sum"] or 0.0) + avg * rated
-                bucket["_rating_apps"] = (bucket["_rating_apps"] or 0.0) + rated
+        stats_agg = _aggregate_league_stats(
+            season_stats,
+            season_history,
+            players_by_uid,
+            clubs_by_uid,
+            season_end_year - 1,
+            recovered_pressures,
+        )
 
     return {
         "game_date_str": game_date_str,
