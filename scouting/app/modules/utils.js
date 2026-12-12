@@ -68,6 +68,44 @@ export function formatPlayerValue(player) {
   return player?.value_state === "placeholder" ? "Undisclosed" : "—";
 }
 
+const INTEGER_STAT_KEYS = new Set([
+  "goals",
+  "assists",
+  "apps",
+  "starts",
+  "minutes",
+  "career_seasons",
+  "injuries_total",
+  "injuries_major",
+  "injuries_12m",
+  "injuries_match",
+  "injuries_training",
+  "cont_minutes",
+  "intl_minutes",
+  "league_avg_rep",
+  "age_peer_score",
+]);
+
+const SIGNED_DELTA_KEYS = new Set([
+  "npg_minus_npxg_p90",
+  "a_minus_xa_p90",
+  "net_poss_p90",
+  "net_fouls_p90",
+  "yoy_rating_delta",
+  "yoy_npxg_xa_delta",
+  "home_away_diff",
+  "value_efficiency",
+  "wage_efficiency",
+]);
+
+const ONE_DECIMAL_KEYS = new Set([
+  "mins_per_app",
+  "strength_adj_score",
+  "value_efficiency",
+  "wage_efficiency",
+  "club_tenure_yrs",
+]);
+
 export function formatStat(key, val) {
   if (val === null || val === undefined || val === "") return "—";
   const num = Number(val);
@@ -75,10 +113,14 @@ export function formatStat(key, val) {
   if (key.endsWith("_pct") || key === "save_pct" || key === "clean_sheet_pct") {
     return `${num.toFixed(1)}%`;
   }
-  if (key === "goals" || key === "assists" || key === "apps" || key === "starts" || key === "minutes") {
+  if (INTEGER_STAT_KEYS.has(key)) {
     return String(Math.round(num));
   }
-  return num.toFixed(2);
+  const decimals = ONE_DECIMAL_KEYS.has(key) ? 1 : 2;
+  if (SIGNED_DELTA_KEYS.has(key) && num > 0) {
+    return `+${num.toFixed(decimals)}`;
+  }
+  return num.toFixed(decimals);
 }
 
 export function pctClass(pct) {
@@ -251,6 +293,12 @@ const CSV_FIELD_LABELS = {
   value: "Value",
   wage: "Wage/wk",
   contract_end: "Contract",
+  release_clause: "Release Clause",
+  clause_active_trigger: "Clause Trigger",
+  injury_risk: "Injury Risk",
+  traits: "Traits",
+  hg_nations: "Home-Grown",
+  second_nations: "Second Nations",
   avg_rating: "Avg Rating",
   active_score: "Role Score",
   note: "Note",

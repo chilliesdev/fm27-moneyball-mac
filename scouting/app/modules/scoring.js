@@ -74,7 +74,16 @@ export function datasetHasClubReputation(dataset) {
   return hasRep;
 }
 
-export function getBaselinePool(dataset, minMins, minRep, dynamicPct) {
+const SHRINK_PRIOR_MINUTES = 450;
+const MIN_AGE_PEER_POOL = 10;
+
+export function isShrinkablePer90(key) {
+  return Boolean(key) && key.endsWith("_p90") && !key.startsWith("adj_") && key !== "club_gd_p90";
+}
+
+export function getBaselinePool(dataset, minMins, minRep, dynamicPct, options = null) {
+  const agePeerPct = Boolean(options?.agePeerPct);
+  const shrinkRates = Boolean(options?.shrinkRates);
   const effMinRep = datasetHasClubReputation(dataset) ? minRep : 0;
   const peerPool = dataset.players.filter(
     (p) => p.minutes >= minMins && (p.club_rep >= effMinRep || p.is_hull)
@@ -85,6 +94,8 @@ export function getBaselinePool(dataset, minMins, minRep, dynamicPct) {
       peerCount: peerPool.length,
       isGlobal: false,
       tag: `${minMins}:${effMinRep}`,
+      agePeerPct,
+      shrinkRates,
     };
   }
   const minBase = dataset.baseline_minutes || 900;
@@ -95,37 +106,16 @@ export function getBaselinePool(dataset, minMins, minRep, dynamicPct) {
     peerCount: peerPool.length,
     isGlobal: true,
     tag: `global:${minBase}`,
+    agePeerPct,
+    shrinkRates,
   };
 }
 
-export function getMetricDist(dataset, baseline, key) {
-  let pools = state.distCache.get(dataset);
-  if (!pools) {
-    pools = new Map();
-    state.distCache.set(dataset, pools);
-  }
-  let metricMap = pools.get(baseline.tag);
-  if (!metricMap) {
-    metricMap = new Map();
-    pools.set(baseline.tag, metricMap);
-  }
-  if (metricMap.has(key)) return metricMap.get(key);
-
-  const pool = baseline.pool;
-  const rawVals = [];
-  for (let i = 0; i < pool.length; i++) {
-    const raw = pool[i][key];
-    if (raw === null || raw === undefined || raw === "") continue;
-    const num = Number(raw);
-    if (Number.isFinite(num)) rawVals.push(num);
-  }
+function buildDistFromValues(rawVals) {
   const n = rawVals.length;
   if (n === 0) {
-    const empty = { n: 0, mean: 0, std: 0, min: 0, max: 0, sorted: new Float64Array(0) };
-    metricMap.set(key, empty);
-    return empty;
+    return { n: 0, mean: 0, std: 0, min: 0, max: 0, sorted: new Float64Array(0) };
   }
-
   const sorted = Float64Array.from(rawVals);
   let sum = 0;
   let min = sorted[0];
@@ -144,9 +134,105 @@ export function getMetricDist(dataset, baseline, key) {
   }
   const std = Math.sqrt(sq / n);
   sorted.sort();
-  const dist = { n, mean, std, min, max, sorted };
+  return { n, mean, std, min, max, sorted };
+}
+
+function getPoolMetricCache(dataset, cacheTag) {
+  let pools = state.distCache.get(dataset);
+  if (!pools) {
+    pools = new Map();
+    state.distCache.set(dataset, pools);
+  }
+  let metricMap = pools.get(cacheTag);
+  if (!metricMap) {
+    metricMap = new Map();
+    pools.set(cacheTag, metricMap);
+  }
+  return metricMap;
+}
+
+export function getMetricDist(dataset, baseline, key) {
+  const metricMap = getPoolMetricCache(dataset, baseline.tag);
+  if (metricMap.has(key)) return metricMap.get(key);
+
+  const pool = baseline.pool;
+  const rawVals = [];
+  for (let i = 0; i < pool.length; i++) {
+    const raw = pool[i][key];
+    if (raw === null || raw === undefined || raw === "") continue;
+    const num = Number(raw);
+    if (Number.isFinite(num)) rawVals.push(num);
+  }
+  const dist = buildDistFromValues(rawVals);
   metricMap.set(key, dist);
   return dist;
+}
+
+function shrinkValue(val, mins, priorMean) {
+  if (val === null || val === undefined || val === "") return null;
+  const x = Number(val);
+  const m = Number(mins);
+  if (!Number.isFinite(x) || !Number.isFinite(m) || m <= 0) return null;
+  return (x * m + priorMean * SHRINK_PRIOR_MINUTES) / (m + SHRINK_PRIOR_MINUTES);
+}
+
+function getAgePeerSubpool(baseline, ageInt) {
+  if (!baseline._agePools) baseline._agePools = new Map();
+  const bucket = ageInt <= 21 ? 21 : ageInt;
+  if (baseline._agePools.has(bucket)) return { bucket, pool: baseline._agePools.get(bucket) };
+  const agePool = baseline.pool.filter((peer) => {
+    const pa = Number(peer.age);
+    if (!Number.isFinite(pa)) return false;
+    const pInt = Math.round(pa);
+    return ageInt <= 21 ? pInt <= 21 : Math.abs(pInt - ageInt) <= 1;
+  });
+  const resolved = agePool.length >= MIN_AGE_PEER_POOL ? agePool : null;
+  baseline._agePools.set(bucket, resolved);
+  return { bucket, pool: resolved };
+}
+
+function getEffectiveMetricInput(dataset, baseline, player, key, rawDist) {
+  if (!baseline || (!baseline.shrinkRates && !baseline.agePeerPct)) {
+    return { val: player?.[key], dist: rawDist };
+  }
+  const applyShrink = Boolean(baseline.shrinkRates && isShrinkablePer90(key) && rawDist && rawDist.n > 0);
+  const shrinkMean = applyShrink ? rawDist.mean : null;
+  const effVal = applyShrink ? shrinkValue(player?.[key], player?.minutes, shrinkMean) : player?.[key];
+
+  let targetPool = baseline.pool;
+  let subTag = baseline.tag;
+  if (baseline.agePeerPct && player?.age !== null && player?.age !== undefined && player?.age !== "") {
+    const ageNum = Number(player.age);
+    if (Number.isFinite(ageNum)) {
+      const { bucket, pool: agePool } = getAgePeerSubpool(baseline, Math.round(ageNum));
+      if (agePool) {
+        targetPool = agePool;
+        subTag = `${subTag}:age${bucket}`;
+      }
+    }
+  }
+  if (applyShrink) {
+    subTag = `${subTag}:shrink`;
+  }
+  if (subTag === baseline.tag) {
+    return { val: effVal, dist: rawDist };
+  }
+
+  const metricMap = getPoolMetricCache(dataset, subTag);
+  let dist = metricMap.get(key);
+  if (!dist) {
+    const vals = [];
+    for (let i = 0; i < targetPool.length; i++) {
+      const item = targetPool[i];
+      const v = applyShrink ? shrinkValue(item[key], item.minutes, shrinkMean) : item[key];
+      if (v === null || v === undefined || v === "") continue;
+      const num = Number(v);
+      if (Number.isFinite(num)) vals.push(num);
+    }
+    dist = buildDistFromValues(vals);
+    metricMap.set(key, dist);
+  }
+  return { val: effVal, dist };
 }
 
 export function scoreMetric(val, method, higher, dist, fallbackPct, defaultHigher) {
@@ -225,8 +311,9 @@ export function resolvePlayerActiveScore(player, dataset, baseline) {
   for (const item of enabledItems) {
     const catMeta = catalog.byKey.get(item.key);
     const defaultHigher = catMeta?.higher_is_better ?? true;
-    const dist = getMetricDist(dataset, baseline, item.key);
-    const rawVal = scoreMetric(player[item.key], method, item.higher_is_better, dist, player[`pct_${item.key}`], defaultHigher);
+    const rawDist = getMetricDist(dataset, baseline, item.key);
+    const { val, dist } = getEffectiveMetricInput(dataset, baseline, player, item.key, rawDist);
+    const rawVal = scoreMetric(val, method, item.higher_is_better, dist, player[`pct_${item.key}`], defaultHigher);
     if (rawVal === undefined || rawVal === null) continue;
     weightedSum += rawVal * item.weight;
     usedWeight += item.weight;
@@ -245,8 +332,9 @@ export function getPlayerMetricPct(player, key, dataset, baseline) {
   const cfgItem = config?.metrics.find((m) => m.key === key);
   const higher = cfgItem ? cfgItem.higher_is_better : (meta?.higher_is_better ?? true);
   const method = config?.method || "percentile";
-  const dist = getMetricDist(dataset, baseline, key);
-  const raw = scoreMetric(player?.[key], method, higher, dist, player?.[`pct_${key}`], meta?.higher_is_better ?? true);
+  const rawDist = getMetricDist(dataset, baseline, key);
+  const { val, dist } = getEffectiveMetricInput(dataset, baseline, player, key, rawDist);
+  const raw = scoreMetric(val, method, higher, dist, player?.[`pct_${key}`], meta?.higher_is_better ?? true);
   return raw === null ? null : Math.round(raw);
 }
 
@@ -329,7 +417,10 @@ export function refreshRoleSelectOptions(dataset, desiredValue) {
 }
 
 export function computePoolRows(dataset, scalar, matchesFn) {
-  const baseline = getBaselinePool(dataset, scalar.minMins, scalar.minRep, scalar.dynamicPct);
+  const baseline = getBaselinePool(dataset, scalar.minMins, scalar.minRep, scalar.dynamicPct, {
+    agePeerPct: scalar.agePeerPct,
+    shrinkRates: scalar.shrinkRates,
+  });
   const catalog = getMetricCatalog(dataset);
 
   const cfg = state.scoreConfig || buildScoreConfigFromRole(dataset, "overall");
@@ -364,7 +455,8 @@ export function computePoolRows(dataset, scalar, matchesFn) {
       const catMeta = catalog.byKey.get(k);
       const defaultHigher = catMeta?.higher_is_better ?? true;
       const higher = cfgByKey.get(k)?.higher_is_better ?? defaultHigher;
-      const raw = scoreMetric(p[k], method, higher, dists.get(k), p[`pct_${k}`], defaultHigher);
+      const { val, dist } = getEffectiveMetricInput(dataset, baseline, p, k, dists.get(k));
+      const raw = scoreMetric(val, method, higher, dist, p[`pct_${k}`], defaultHigher);
       if (raw !== null) {
         rawScores.set(k, raw);
         activePcts[k] = Math.round(raw);

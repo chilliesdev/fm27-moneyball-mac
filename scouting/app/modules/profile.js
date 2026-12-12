@@ -108,7 +108,12 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   if (dialogBody && !options?.preserveScroll) dialogBody.scrollTop = 0;
 
   const scalar = readScalarFilters();
-  const baseline = dataset ? getBaselinePool(dataset, scalar.minMins, scalar.minRep, scalar.dynamicPct) : null;
+  const baseline = dataset
+    ? getBaselinePool(dataset, scalar.minMins, scalar.minRep, scalar.dynamicPct, {
+        agePeerPct: scalar.agePeerPct,
+        shrinkRates: scalar.shrinkRates,
+      })
+    : null;
 
   els.dialogPlayerImg.src = personImgUrl(player);
   els.dialogPlayerImg.alt = playerName(player);
@@ -157,9 +162,60 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     : ["Contract Ends", contractRaw || "—"];
 
   const accomplishedList = parsePlayerPositions(player.accomplished);
+  const secondNations = String(player.second_nations || "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hgNations = String(player.hg_nations || "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hgParts = [];
+  if (player.hg_managed_club) hgParts.push("Club");
+  if (hgNations.length) hgParts.push(hgNations.join(", "));
+  const traitsList = String(player.traits || "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let clauseFact = null;
+  if (player.release_clause != null && Number(player.release_clause) > 0) {
+    const clauseParts = [formatMoney(player.release_clause)];
+    if (player.release_clause_type) clauseParts.push(player.release_clause_type);
+    if (player.clause_active_trigger) clauseParts.push(`Active: ${player.clause_active_trigger}`);
+    else if (player.bargain_clause && player.clause_discount_pct != null) {
+      clauseParts.push(`-${Number(player.clause_discount_pct).toFixed(0)}% vs Value`);
+    }
+    const clsHtml =
+      player.clause_active_trigger || player.bargain_clause
+        ? `<span class="contract-expiring">${escapeHtml(clauseParts.join(" · "))}</span>`
+        : escapeHtml(clauseParts.join(" · "));
+    clauseFact = { label: "Release Clause", html: clsHtml };
+  }
+
+  const clubCtxParts = [];
+  if (player.club_league_pos != null && player.club_league_size != null) {
+    clubCtxParts.push(`Pos ${player.club_league_pos}/${player.club_league_size}`);
+  }
+  if (player.club_ppg != null) clubCtxParts.push(`${Number(player.club_ppg).toFixed(2)} PPG`);
+  if (player.club_est_poss_pct != null) clubCtxParts.push(`Est ${Number(player.club_est_poss_pct).toFixed(0)}% Poss`);
+
+  let injuryFact = null;
+  if (player.injuries_total != null) {
+    const risk = player.injury_risk || "Low";
+    const causePart =
+      player.injuries_match != null && player.injuries_training != null
+        ? `, ${player.injuries_match} match / ${player.injuries_training} train`
+        : "";
+    const summary = `${risk} (${player.injuries_total} total, ${player.injuries_major ?? 0} major, ${player.injuries_12m ?? 0} in 12m${causePart})`;
+    injuryFact = ["Injury Risk", summary];
+  }
+
   renderProfileFacts(els.dialogProfileFacts, [
     ["Age", player.age],
     ["Nationality", player.nation || "—"],
+    ...(secondNations.length ? [["Second Nations", secondNations.join(", ")]] : []),
+    ...(hgParts.length ? [["Home-Grown", hgParts.join(" · ")]] : []),
     ["Height", player.height_cm > 0 ? `${player.height_cm} cm` : "—"],
     ["Preferred Foot", player.foot || "—"],
     ["Natural Positions", parsePlayerPositions(player.positions).join(", ") || "—"],
@@ -167,7 +223,24 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     ["Transfer Value", formatPlayerValue(player)],
     ["Weekly Wage", formatMoney(player.wage)],
     contractFact,
+    ...(clauseFact ? [clauseFact] : []),
+    ...(player.club_option_ext ? [["Club Option", "Optional Extension"]] : []),
     ...(player.on_loan ? [["On Loan From", player.loan_parent || "—"]] : []),
+    ...(player.club_join_date
+      ? [
+          [
+            "Joined Club",
+            player.club_tenure_yrs != null
+              ? `${player.club_join_date} (${Number(player.club_tenure_yrs).toFixed(1)} yrs)`
+              : player.club_join_date,
+          ],
+        ]
+      : []),
+    ...(clubCtxParts.length ? [["Club Context", clubCtxParts.join(" · ")]] : []),
+    ...(injuryFact ? [injuryFact] : []),
+    ...(player.last_injury ? [["Last Injury", player.last_injury]] : []),
+    ...(player.suspended ? [["Discipline", "Currently Suspended"]] : []),
+    ...(traitsList.length ? [["Player Traits", traitsList.join(", ")]] : []),
   ]);
 
   if (els.dialogRolesSection && els.dialogRoleScores) {
@@ -207,6 +280,21 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     ["assists", "Assists"],
     ["avg_rating", "Average Rating"],
   ];
+  if (player.avail_mins_pct != null) {
+    seasonStats.push(["avail_mins_pct", "Available Mins %"]);
+  }
+  if (player.cont_minutes != null && Number(player.cont_minutes) > 0) {
+    seasonStats.push(["cont_minutes", "Continental Mins"], ["cont_avg_rating", "Continental Rating"]);
+  }
+  if (player.intl_minutes != null && Number(player.intl_minutes) > 0) {
+    seasonStats.push(["intl_minutes", "Intl Mins"], ["intl_avg_rating", "Intl Rating"]);
+  }
+  if (player.big_game_rating != null) {
+    seasonStats.push(["big_game_rating", "Big-Game Rating"]);
+  }
+  if (player.home_rating != null && player.away_rating != null) {
+    seasonStats.push(["home_rating", "Home Rating"], ["away_rating", "Away Rating"]);
+  }
   if (dataset?.position === "GK") {
     seasonStats.push(["save_pct", "Save %"], ["clean_sheet_pct", "Clean Sheet %"]);
   }

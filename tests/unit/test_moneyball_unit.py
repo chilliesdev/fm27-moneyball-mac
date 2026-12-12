@@ -694,10 +694,14 @@ class BuildMoneyballUnitTests(unittest.TestCase):
             def __exit__(self, *_: object) -> None:
                 return None
 
+        unsupported_layout = replace(
+            FM27_SEASON_STATS,
+            unsupported_fields=("goals_outside_box", "pressures_attempted", "pressures_completed"),
+        )
         with (
             mock.patch.object(build_moneyball.fmsave, "open", return_value=_Ctx()),
             mock.patch.object(build_moneyball, "_club_reputation_map", return_value={10: 5000}),
-            mock.patch("fmsave.readers.season_stats.find_season_stats_layout", return_value=FM27_SEASON_STATS),
+            mock.patch("fmsave.readers.season_stats.find_season_stats_layout", return_value=unsupported_layout),
             mock.patch("fmsave.readers.season_stats.read_season_stats_section", return_value=(body, walk)),
         ):
             snap = build_moneyball._load_save_snapshot(Path("dummy.fm"), {}, {1: "England"})
@@ -1181,6 +1185,470 @@ class BuildMoneyballUnitTests(unittest.TestCase):
 
         self.assertEqual(by_name["Paid Wage Player"]["wage"], 15_000)
         self.assertEqual(by_name["Paid Wage Player"]["contract_end"], "2029-06-30")
+
+    def test_tier1_derived_metrics_none_vs_real_zero_vs_nonzero(self) -> None:
+        base_zero: dict[str, float | None] = {field: 0.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+        base_zero.update({"minutes": 900.0, "starts": 10.0, "substitute_appearances": 0.0, "_rating_sum": 70.0, "_rating_apps": 10.0})
+
+        m_zero = build_moneyball._compute_metrics(dict(base_zero))
+        for key in (
+            "npxg_xa_p90",
+            "npg_minus_npxg_p90",
+            "a_minus_xa_p90",
+            "npxg_per_shot",
+            "box_shot_pct",
+            "xa_per_key_pass",
+            "op_key_pass_pct",
+            "op_cross_share_pct",
+            "prog_pass_pct",
+            "net_poss_p90",
+            "poss_win_pct",
+            "def_actions_p90",
+            "pressure_pct",
+            "clean_tackle_pct",
+            "net_fouls_p90",
+            "gk_catch_pct",
+            "xg_prev_per_sot",
+        ):
+            self.assertEqual(m_zero[key], 0.0, f"Expected real 0.0 for {key}")
+            self.assertIsNotNone(m_zero[key])
+        self.assertEqual(m_zero["start_pct"], 100.0)
+        self.assertEqual(m_zero["mins_per_app"], 90.0)
+
+        missing = dict(base_zero)
+        missing.update(
+            {
+                "non_penalty_expected_goals": None,
+                "expected_assists": None,
+                "shots_outside_box": None,
+                "key_passes": None,
+                "open_play_crosses_attempted": None,
+                "progressive_passes": None,
+                "possession_won": None,
+                "blocks": None,
+                "pressures_completed": None,
+                "fouls_made": None,
+                "saves_held": None,
+                "expected_goals_prevented": None,
+                "substitute_appearances": None,
+            }
+        )
+        m_none = build_moneyball._compute_metrics(missing)
+        for key in (
+            "npxg_xa_p90",
+            "npg_minus_npxg_p90",
+            "a_minus_xa_p90",
+            "npxg_per_shot",
+            "box_shot_pct",
+            "xa_per_key_pass",
+            "op_key_pass_pct",
+            "op_cross_share_pct",
+            "prog_pass_pct",
+            "net_poss_p90",
+            "poss_win_pct",
+            "def_actions_p90",
+            "pressure_pct",
+            "clean_tackle_pct",
+            "net_fouls_p90",
+            "gk_catch_pct",
+            "xg_prev_per_sot",
+            "start_pct",
+            "mins_per_app",
+        ):
+            self.assertIsNone(m_none[key], f"Expected None for {key} when source unavailable")
+
+        nz = dict(base_zero)
+        nz.update(
+            {
+                "minutes": 900.0,
+                "starts": 8.0,
+                "substitute_appearances": 2.0,
+                "goals": 8.0,
+                "penalties_taken": 2.0,
+                "penalties_scored": 2.0,
+                "assists": 2.0,
+                "expected_goals": 6.5,
+                "non_penalty_expected_goals": 4.5,
+                "expected_assists": 3.5,
+                "shots": 22.0,
+                "shots_outside_box": 4.0,
+                "key_passes": 20.0,
+                "open_play_key_passes": 15.0,
+                "crosses_attempted": 10.0,
+                "open_play_crosses_attempted": 6.0,
+                "passes_completed": 200.0,
+                "progressive_passes": 40.0,
+                "possession_won": 30.0,
+                "possession_lost": 20.0,
+                "tackles_completed": 15.0,
+                "interceptions": 10.0,
+                "blocks": 5.0,
+                "pressures_attempted": 50.0,
+                "pressures_completed": 20.0,
+                "fouls_made": 5.0,
+                "fouls_against": 15.0,
+                "saves_held": 6.0,
+                "saves_parried": 2.0,
+                "saves_tipped": 2.0,
+                "shots_on_target_faced": 20.0,
+                "expected_goals_prevented": 2.0,
+            }
+        )
+        m_nz = build_moneyball._compute_metrics(nz)
+        self.assertEqual(m_nz["npxg_xa_p90"], 0.8)
+        self.assertEqual(m_nz["npg_minus_npxg_p90"], 0.15)
+        self.assertEqual(m_nz["a_minus_xa_p90"], -0.15)
+        self.assertEqual(m_nz["npxg_per_shot"], 0.225)
+        self.assertEqual(m_nz["box_shot_pct"], 81.82)
+        self.assertEqual(m_nz["xa_per_key_pass"], 0.175)
+        self.assertEqual(m_nz["op_key_pass_pct"], 75.0)
+        self.assertEqual(m_nz["op_cross_share_pct"], 60.0)
+        self.assertEqual(m_nz["prog_pass_pct"], 20.0)
+        self.assertEqual(m_nz["net_poss_p90"], 1.0)
+        self.assertEqual(m_nz["poss_win_pct"], 60.0)
+        self.assertEqual(m_nz["def_actions_p90"], 3.0)
+        self.assertEqual(m_nz["pressure_pct"], 40.0)
+        self.assertEqual(m_nz["clean_tackle_pct"], 75.0)
+        self.assertEqual(m_nz["net_fouls_p90"], 1.0)
+        self.assertEqual(m_nz["gk_catch_pct"], 60.0)
+        self.assertEqual(m_nz["xg_prev_per_sot"], 0.1)
+        self.assertEqual(m_nz["start_pct"], 80.0)
+        self.assertEqual(m_nz["mins_per_app"], 90.0)
+
+    def test_clauses_triggers_injuries_splits_traits_consistency_and_padj(self) -> None:
+        # 1. Clauses + league table triggers
+        def make_clause(name: str, val: int | None) -> SimpleNamespace:
+            return SimpleNamespace(kind=SimpleNamespace(label=SimpleNamespace(name=name)), value=val)
+
+        c_rel = SimpleNamespace(
+            clauses=(
+                make_clause("MINIMUM_FEE_RELEASE", 12_000_000),
+                make_clause("RELEGATION_RELEASE", 4_000_000),
+                make_clause("OPTIONAL_EXTENSION_BY_CLUB", None),
+            )
+        )
+        rel_info = build_moneyball._extract_contract_clauses(
+            c_rel,
+            {"pos": 19, "size": 20, "rel_places": 3, "prom_places": 0, "playoff_places": 0},
+            transfer_value=8_000_000,
+        )
+        self.assertEqual(rel_info["release_clause"], 4_000_000)
+        self.assertEqual(rel_info["release_clause_type"], "Relegation")
+        self.assertEqual(rel_info["clause_active_trigger"], "Relegation Zone")
+        self.assertTrue(rel_info["bargain_clause"])
+        self.assertEqual(rel_info["clause_discount_pct"], 50.0)
+        self.assertTrue(rel_info["club_option_ext"])
+
+        no_clause = build_moneyball._extract_contract_clauses(None, None, transfer_value=5_000_000)
+        self.assertIsNone(no_clause["release_clause"])
+        self.assertIsNone(no_clause["clause_discount_pct"])
+        self.assertFalse(no_clause["bargain_clause"])
+
+        # 2. Injuries aggregation (unavailable vs zero vs non-zero)
+        inj_rows = [
+            SimpleNamespace(
+                player_uid=1,
+                date=date(2030, 1, 10),
+                severity=SimpleNamespace(label=SimpleNamespace(name="MAJOR")),
+                cause=SimpleNamespace(label=SimpleNamespace(name="IN_MATCH")),
+                type_name="Torn Hamstring",
+            ),
+            SimpleNamespace(
+                player_uid=1,
+                date=date(2029, 8, 5),
+                severity=SimpleNamespace(label=SimpleNamespace(name="MODERATE")),
+                cause=SimpleNamespace(label=SimpleNamespace(name="IN_TRAINING")),
+                type_name=None,
+            ),
+            SimpleNamespace(
+                player_uid=1,
+                date=date(2029, 10, 1),
+                severity=SimpleNamespace(label=SimpleNamespace(name="MODERATE")),
+                cause=SimpleNamespace(label=SimpleNamespace(name="IN_TRAINING")),
+                type_name=None,
+            ),
+        ]
+        inj_map = build_moneyball._aggregate_injuries(inj_rows, date(2030, 3, 1))
+        self.assertEqual(inj_map[1]["total"], 3)
+        self.assertEqual(inj_map[1]["major"], 3)
+        self.assertEqual(inj_map[1]["last_12m"], 3)
+        self.assertEqual(inj_map[1]["risk"], "High")
+        self.assertIn("Torn Hamstring", inj_map[1]["last_injury"])
+
+        # 3. Traits (skip UNKNOWN)
+        pl_traits = SimpleNamespace(
+            traits=(
+                SimpleNamespace(label=SimpleNamespace(name="UNKNOWN")),
+                SimpleNamespace(label=SimpleNamespace(name="DICTATES_TEMPO")),
+                SimpleNamespace(label=SimpleNamespace(name="MOVES_INTO_CHANNELS")),
+            )
+        )
+        self.assertEqual(
+            build_moneyball._extract_player_traits(pl_traits),
+            "Dictates Tempo;Moves Into Channels",
+        )
+
+        # 4. Multi-comp splits & career history
+        clubs = {10: SimpleNamespace(uid=10, unique_id=10, name="Club A", short_name="Club A", nation_id=1, reputation=7000, gender=SimpleNamespace(raw=0))}
+        cont_rows = [
+            SimpleNamespace(
+                player_uid=1,
+                club_uid=10,
+                kind="continental",
+                minutes=450,
+                starts=5,
+                substitute_appearances=0,
+                goals=2,
+                assists=1,
+                non_penalty_expected_goals=1.5,
+                expected_assists=1.0,
+                rated_appearances=5,
+                average_rating=7.4,
+            )
+        ]
+        cont = build_moneyball._aggregate_split_stats(cont_rows, clubs, "continental")
+        self.assertEqual(cont[1]["minutes"], 450)
+        self.assertEqual(cont[1]["avg_rating"], 7.4)
+        self.assertEqual(cont[1]["npxg_xa_p90"], 0.5)
+        self.assertNotIn(2, cont)
+
+        # 5. Match consistency (<5 matches -> None, >=5 -> std, >=3 big games -> avg)
+        match_rows = [
+            SimpleNamespace(player_uid=1, rating=7.0, minutes=90, opponent_club_uid=20),
+            SimpleNamespace(player_uid=1, rating=7.0, minutes=90, opponent_club_uid=20),
+            SimpleNamespace(player_uid=1, rating=8.0, minutes=90, opponent_club_uid=20),
+            SimpleNamespace(player_uid=1, rating=8.0, minutes=90, opponent_club_uid=21),
+            SimpleNamespace(player_uid=1, rating=7.5, minutes=90, opponent_club_uid=21),
+            SimpleNamespace(player_uid=2, rating=7.2, minutes=90, opponent_club_uid=20),
+        ]
+        mc = build_moneyball._aggregate_match_consistency(
+            match_rows,
+            {1: SimpleNamespace(uid=1, club_uid=10, team_club_uid=None), 2: SimpleNamespace(uid=2, club_uid=10, team_club_uid=None)},
+            {10: 6000, 20: 7500, 21: 4000},
+            {},
+        )
+        self.assertIn(1, mc)
+        self.assertIsNotNone(mc[1]["rating_std"])
+        self.assertGreater(mc[1]["rating_std"], 0.0)
+        self.assertEqual(mc[1]["big_game_rating"], 7.33)
+        self.assertNotIn(2, mc)
+
+    def test_padj_bayesian_shrinkage_age_peer_and_value_efficiency(self) -> None:
+        # Build 4 clubs in one league with distinct pass volumes -> verify PAdj scaling + group scores
+        clubs_by_uid = {}
+        club_reps = {}
+        resolved_leagues = {}
+        players_by_uid = {}
+        stats_agg = {}
+        pass_per_player = {101: 600.0, 102: 450.0, 103: 400.0, 104: 250.0}
+        uid = 1
+        for cid, p_cmp in pass_per_player.items():
+            clubs_by_uid[cid] = SimpleNamespace(
+                uid=cid, unique_id=cid, name=f"Club {cid}", short_name=f"Club {cid}", nation_id=1, reputation=6000 + (cid - 100) * 100
+            )
+            club_reps[cid] = 6000 + (cid - 100) * 100
+            resolved_leagues[cid] = ("Premier League", "11")
+            for idx in range(5):
+                players_by_uid[uid] = SimpleNamespace(
+                    uid=uid,
+                    unique_id=uid,
+                    name=f"Player {uid}",
+                    age=22,
+                    height_cm=180,
+                    nation_id=1,
+                    left_foot=10,
+                    right_foot=20,
+                    natural_positions=("MC",),
+                    accomplished_positions=(),
+                    club_uid=cid,
+                    club_name=f"Club {cid}",
+                    club_short_name=f"Club {cid}",
+                    club_reputation=club_reps[cid],
+                    team_id=cid,
+                    team_slot=0,
+                    team_club_uid=None,
+                    team_club_name=None,
+                    on_loan=False,
+                    loan_parent_club_name=None,
+                    transfer_value=1_000_000 * (idx + 1) if uid != 20 else None,
+                    transfer_value_state="ok" if uid != 20 else "unknown",
+                    contract=SimpleNamespace(wage=10_000, end=date(2030, 6, 30), squad_status=None, clauses=()),
+                )
+                raw = {field: 0.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+                raw.update(
+                    {
+                        "minutes": 900.0 if idx > 0 else 450.0,
+                        "starts": 10.0 if idx > 0 else 5.0,
+                        "substitute_appearances": 0.0,
+                        "_rating_sum": 70.0,
+                        "_rating_apps": 10.0,
+                        "passes_attempted": p_cmp * 1.2,
+                        "passes_completed": p_cmp,
+                        "progressive_passes": 40.0 + idx * 5.0,
+                        "tackles_attempted": 25.0,
+                        "tackles_completed": 20.0,
+                        "interceptions": 15.0,
+                        "blocks": 5.0,
+                        "non_penalty_expected_goals": 2.0 + idx * 0.5,
+                        "expected_assists": 2.0 + idx * 0.5,
+                    }
+                )
+                stats_agg[uid] = raw
+                uid += 1
+
+        snapshot = {
+            "game_date": date(2030, 4, 1),
+            "clubs_by_uid": clubs_by_uid,
+            "club_reps": club_reps,
+            "nations_by_id": {1: "England"},
+            "resolved_leagues": resolved_leagues,
+            "players_by_uid": players_by_uid,
+            "stats_agg": stats_agg,
+            "managed_uid": "101",
+            "has_injuries_data": False,
+        }
+        pool_records, squad_records, _, _ = build_moneyball._build_player_records(snapshot)
+        build_moneyball._score_groups(pool_records, squad_records)
+
+        by_uid = {r["uid"]: r for r in pool_records["CM"]}
+        # Club 101 has highest pass volume -> higher est possession -> higher PAdj tackles than Club 104
+        self.assertGreater(by_uid["2"]["club_est_poss_pct"], by_uid["17"]["club_est_poss_pct"])
+        self.assertGreater(by_uid["2"]["padj_tackles_p90"], by_uid["17"]["padj_tackles_p90"])
+        # Injuries table unavailable -> None, NOT 0
+        self.assertIsNone(by_uid["2"]["injuries_total"])
+        # Age-peer score and value efficiency populated for known values, None for missing value
+        self.assertIsNotNone(by_uid["2"]["age_peer_score"])
+        self.assertIsNotNone(by_uid["2"]["value_efficiency"])
+        self.assertIsNone(by_uid["20"]["value_efficiency"])
+        # Bayesian shrinkage pulls 450m outlier closer to baseline mean than raw rate
+        self.assertNotEqual(by_uid["1"]["adj_npxg_xa_p90"], by_uid["1"]["npxg_xa_p90"])
+        # Managed club squad mirrored group-level derived metrics
+        self.assertIsNotNone(squad_records[0]["adj_npxg_xa_p90"])
+        self.assertIsNotNone(squad_records[0]["age_peer_score"])
+        self.assertIsNotNone(squad_records[0]["strength_adj_score"])
+        self.assertIsNotNone(by_uid["2"]["score_progressive_engine"])
+
+    def test_phase2_home_away_strength_wage_efficiency_and_injury_causes(self) -> None:
+        # 1. Home vs Away match split joined with fixtures (neutral venue excluded)
+        fixtures = [
+            SimpleNamespace(date=date(2030, 1, 1), competition_id=8, home_team_id=10, away_team_id=20, home_club_uid=10, away_club_uid=20, is_neutral_venue=False),
+            SimpleNamespace(date=date(2030, 1, 8), competition_id=8, home_team_id=10, away_team_id=21, home_club_uid=10, away_club_uid=21, is_neutral_venue=False),
+            SimpleNamespace(date=date(2030, 1, 15), competition_id=8, home_team_id=10, away_team_id=22, home_club_uid=10, away_club_uid=22, is_neutral_venue=False),
+            SimpleNamespace(date=date(2030, 1, 22), competition_id=8, home_team_id=20, away_team_id=10, home_club_uid=20, away_club_uid=10, is_neutral_venue=False),
+            SimpleNamespace(date=date(2030, 1, 29), competition_id=8, home_team_id=21, away_team_id=10, home_club_uid=21, away_club_uid=10, is_neutral_venue=False),
+            SimpleNamespace(date=date(2030, 2, 5), competition_id=8, home_team_id=22, away_team_id=10, home_club_uid=22, away_club_uid=10, is_neutral_venue=False),
+            SimpleNamespace(date=date(2030, 2, 12), competition_id=8, home_team_id=10, away_team_id=23, home_club_uid=10, away_club_uid=23, is_neutral_venue=True),
+        ]
+        match_rows = [
+            # Player 1: 3 home (7.0 avg), 3 away (7.6 avg), 1 neutral (9.9 ignored for H/A)
+            SimpleNamespace(player_uid=1, date=date(2030, 1, 1), competition_id=8, opponent_team_id=20, opponent_club_uid=20, rating=7.0, minutes=90),
+            SimpleNamespace(player_uid=1, date=date(2030, 1, 8), competition_id=8, opponent_team_id=21, opponent_club_uid=21, rating=7.0, minutes=90),
+            SimpleNamespace(player_uid=1, date=date(2030, 1, 15), competition_id=8, opponent_team_id=22, opponent_club_uid=22, rating=7.0, minutes=90),
+            SimpleNamespace(player_uid=1, date=date(2030, 1, 22), competition_id=8, opponent_team_id=20, opponent_club_uid=20, rating=7.6, minutes=90),
+            SimpleNamespace(player_uid=1, date=date(2030, 1, 29), competition_id=8, opponent_team_id=21, opponent_club_uid=21, rating=7.6, minutes=90),
+            SimpleNamespace(player_uid=1, date=date(2030, 2, 5), competition_id=8, opponent_team_id=22, opponent_club_uid=22, rating=7.6, minutes=90),
+            SimpleNamespace(player_uid=1, date=date(2030, 2, 12), competition_id=8, opponent_team_id=23, opponent_club_uid=23, rating=9.9, minutes=90),
+            # Player 2: only 2 home matches -> None for home/away
+            SimpleNamespace(player_uid=2, date=date(2030, 1, 1), competition_id=8, opponent_team_id=20, opponent_club_uid=20, rating=7.5, minutes=90),
+            SimpleNamespace(player_uid=2, date=date(2030, 1, 8), competition_id=8, opponent_team_id=21, opponent_club_uid=21, rating=7.5, minutes=90),
+        ]
+        mc = build_moneyball._aggregate_match_consistency(match_rows, {}, {10: 6500, 20: 7000}, {}, fixtures)
+        self.assertEqual(mc[1]["home_rating"], 7.0)
+        self.assertEqual(mc[1]["away_rating"], 7.6)
+        self.assertEqual(mc[1]["home_away_diff"], 0.6)
+        self.assertNotIn(2, mc)
+
+        # 2. Multi-factor value/wage efficiency, strength_adj_score, injury causes (None vs 0 vs non-zero)
+        clubs_by_uid = {
+            10: SimpleNamespace(uid=10, unique_id=10, name="Strong Club", short_name="Strong", nation_id=1, reputation=8000),
+            11: SimpleNamespace(uid=11, unique_id=11, name="Weak Club", short_name="Weak", nation_id=1, reputation=4500),
+        }
+        players = {}
+        stats_agg = {}
+        for idx in range(12):
+            uid = idx + 1
+            cid = 10 if idx < 6 else 11
+            wage_val = None if uid == 12 else (0 if uid == 11 else 5_000 * (idx + 1))
+            val_amt = None if uid == 12 else 500_000 * (idx + 1)
+            players[uid] = SimpleNamespace(
+                uid=uid,
+                unique_id=uid,
+                name=f"Striker {uid}",
+                age=20 + (idx % 6),
+                height_cm=182,
+                nation_id=1,
+                left_foot=10,
+                right_foot=20,
+                natural_positions=("STC",),
+                accomplished_positions=(),
+                club_uid=cid,
+                club_name=clubs_by_uid[cid].name,
+                club_short_name=clubs_by_uid[cid].short_name,
+                club_reputation=clubs_by_uid[cid].reputation,
+                team_id=cid,
+                team_slot=0,
+                team_club_uid=None,
+                team_club_name=None,
+                on_loan=False,
+                loan_parent_club_name=None,
+                transfer_value=val_amt,
+                transfer_value_state="ok" if val_amt is not None else "unknown",
+                contract=SimpleNamespace(wage=wage_val, end=date(2030, 6, 30), squad_status=None, clauses=()),
+            )
+            raw = {field: 0.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            raw.update(
+                {
+                    "minutes": 1000.0,
+                    "starts": 11.0,
+                    "substitute_appearances": 0.0,
+                    "_rating_sum": 77.0,
+                    "_rating_apps": 11.0,
+                    "goals": 5.0 + (idx % 4),
+                    "non_penalty_expected_goals": 4.0 + (idx % 3),
+                    "expected_goals": 4.0 + (idx % 3),
+                    "expected_assists": 2.0,
+                    "shots": 25.0,
+                    "shots_on_target": 12.0,
+                }
+            )
+            stats_agg[uid] = raw
+
+        snapshot = {
+            "game_date": date(2030, 4, 1),
+            "clubs_by_uid": clubs_by_uid,
+            "club_reps": {10: 8000, 11: 4500},
+            "nations_by_id": {1: "England"},
+            "resolved_leagues": {10: ("Premier League", "11"), 11: ("League Two", "14")},
+            "club_table_ctx": {
+                10: {"pos": 1, "size": 20, "played": 30, "ppg": 2.5, "gd_p90": 1.5, "gf": 60, "ga": 15, "comp_id": 11, "rel_places": 3, "prom_places": 0, "playoff_places": 0},
+                11: {"pos": 19, "size": 20, "played": 30, "ppg": 0.8, "gd_p90": -0.9, "gf": 25, "ga": 52, "comp_id": 14, "rel_places": 2, "prom_places": 3, "playoff_places": 4},
+            },
+            "players_by_uid": players,
+            "stats_agg": stats_agg,
+            "managed_uid": "10",
+            "has_injuries_data": True,
+            "injuries_by_uid": {
+                1: {"total": 3, "major": 1, "last_12m": 1, "in_match": 2, "in_training": 1, "last_injury": "2030-01-01 · Major", "risk": "Moderate"}
+            },
+        }
+        pool_records, squad_records, _, _ = build_moneyball._build_player_records(snapshot)
+        build_moneyball._score_groups(pool_records, squad_records)
+        by_uid = {r["uid"]: r for r in pool_records["ST"]}
+
+        # Injury cause counts: non-zero vs real 0 when injuries loaded
+        self.assertEqual(by_uid["1"]["injuries_match"], 2)
+        self.assertEqual(by_uid["1"]["injuries_training"], 1)
+        self.assertEqual(by_uid["2"]["injuries_match"], 0)
+        self.assertEqual(by_uid["2"]["injuries_training"], 0)
+        # Strength-adjusted score & wage efficiency
+        self.assertIsNotNone(by_uid["1"]["strength_adj_score"])
+        self.assertIsNotNone(by_uid["1"]["wage_efficiency"])
+        self.assertIsNone(by_uid["11"]["wage_efficiency"])  # real 0 wage -> not in log-wage regression
+        self.assertIsNone(by_uid["12"]["wage_efficiency"])  # missing wage -> None
+        self.assertIsNone(by_uid["12"]["value_efficiency"])
+        # New built-in ST Clinical Striker role score computed while score_overall stays intact
+        self.assertIsNotNone(by_uid["1"]["score_clinical_striker"])
+        self.assertIsNotNone(squad_records[0]["wage_efficiency"])
 
 
 class ServerUnitTests(unittest.TestCase):

@@ -3925,6 +3925,88 @@ function makeTests(baseUrl) {
     }
   });
 
+  add("UX-QA-17", "Advanced Analytics UI", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      viewport: { width: 1440, height: 900 },
+    });
+    try {
+      await findTabulator(page);
+      await page.locator("#f-min-rep").selectOption("0");
+      await page.locator("#f-max-age").selectOption("99");
+      await page.locator("#f-max-val").selectOption("999999999");
+      await page.waitForTimeout(250);
+
+      // 1. New built-in role profile (Clinical Striker)
+      const roleOpts = await page.locator("#f-role option").evaluateAll((els) => els.map((e) => e.value));
+      assert(roleOpts.includes("clinical_striker"), `Missing clinical_striker role option: ${roleOpts.join(",")}`);
+      await page.locator("#f-role").selectOption("clinical_striker");
+      await page.waitForTimeout(200);
+      const firstScore = (await page.locator('.tabulator .tabulator-row [tabulator-field="active_score"] .pct-pill').first().textContent())?.trim();
+      assert(firstScore && Number.isFinite(Number(firstScore)), `Clinical Striker role score invalid: ${firstScore}`);
+
+      // 2. Dynamic scoring toggles (Age-peer scoring & Shrink low-min rates)
+      await page.locator("#f-age-peer-pct").check();
+      await page.locator("#f-shrink-rates").check();
+      await page.waitForTimeout(200);
+      const chipsText = await page.locator("#active-filters-chips").textContent();
+      assert(chipsText.includes("Age-peer scoring"), `Missing Age-peer scoring chip: ${chipsText}`);
+      assert(chipsText.includes("Shrunk per-90 rates"), `Missing Shrunk per-90 rates chip: ${chipsText}`);
+      await page.locator("#f-age-peer-pct").uncheck();
+      await page.locator("#f-shrink-rates").uncheck();
+
+      // 3. Traits multi-select popover
+      await page.locator("#btn-f-traits").click();
+      await page.waitForSelector("#list-traits .popover-option");
+      const traitCount = await page.locator("#list-traits .popover-option").count();
+      assert(traitCount >= 5, `Expected >=5 trait options, got ${traitCount}`);
+      await page.locator("#list-traits .popover-option").first().click();
+      await page.locator('#pop-traits button[popovertargetaction="hide"]').click();
+      await page.waitForTimeout(200);
+      assert((await page.locator("#active-filters-chips").textContent()).includes("Trait:"), "Missing Trait filter chip");
+      await page.locator("#btn-f-traits").click();
+      await page.locator('#pop-traits [data-action="clear-facet"]').click();
+      await page.locator('#pop-traits button[popovertargetaction="hide"]').click();
+
+      // 4. Max Release Clause & Max Injuries (12m) numeric filters + new Status options
+      await page.locator("#f-max-clause").selectOption("15000000");
+      await page.locator("#f-max-injuries").selectOption("2");
+      await page.waitForTimeout(200);
+      const numChips = await page.locator("#active-filters-chips").textContent();
+      assert(numChips.includes("Clause:"), `Missing Clause chip: ${numChips}`);
+      assert(numChips.includes("Injuries (12m):"), `Missing Injuries chip: ${numChips}`);
+      await page.locator("#f-max-clause").selectOption("");
+      await page.locator("#f-max-injuries").selectOption("");
+
+      await page.locator("#btn-f-statuses").click();
+      await page.waitForSelector("#list-statuses .popover-option");
+      const statusLabels = await page.locator("#list-statuses .opt-label").allTextContents();
+      for (const req of ["Bargain Clause", "Release Clause", "HG Nation", "Low Injury Risk", "Continental Exp"]) {
+        assert(statusLabels.includes(req), `Missing status option ${req}`);
+      }
+      await page.locator('#pop-statuses button[popovertargetaction="hide"]').click();
+
+      // 5. Player profile facts & Day-1 progression chart
+      await page.locator(".tabulator .tabulator-row .player-link").first().click();
+      await page.waitForSelector("#player-dialog[open]");
+      const factsText = await page.locator("#dialog-profile-facts").textContent();
+      assert(factsText.includes("Injury Risk"), `Profile facts missing Injury Risk: ${factsText}`);
+      await page.waitForFunction(
+        () => {
+          const chart = document.getElementById("progression-chart");
+          const empty = document.getElementById("dialog-progression-empty");
+          return (chart && !chart.hidden) || (empty && !empty.hidden && !empty.textContent.includes("Loading"));
+        },
+        { timeout: 10000 }
+      );
+      await page.locator("#dialog-close-btn").click();
+
+      tracker.assertClean("UX-QA-17");
+      return `Advanced Analytics UI verified (role profiles, age-peer/shrink toggles, ${traitCount} traits, clause/injury filters, profile & progression)`;
+    } finally {
+      await context.close();
+    }
+  });
+
   return cases;
 }
 

@@ -737,6 +737,41 @@ export function renderRadar(player, compareInput, dataset, baseline, clubLabelOr
   );
 }
 
+function unpackCareerRows(careerData, uid) {
+  if (!careerData || !uid) return [];
+  if (Array.isArray(careerData.fields) && careerData.by_uid) {
+    const rawRows = careerData.by_uid[uid];
+    if (!Array.isArray(rawRows)) return [];
+    return rawRows.map((arr) => {
+      const obj = {};
+      careerData.fields.forEach((f, idx) => {
+        if (arr[idx] !== null && arr[idx] !== undefined) obj[f] = arr[idx];
+      });
+      return obj;
+    });
+  }
+  return Array.isArray(careerData[uid]) ? careerData[uid] : [];
+}
+
+async function loadCareerHistory(season) {
+  const key = season || "latest";
+  if (state.careerHistoryCache.has(key)) return state.careerHistoryCache.get(key);
+  const url = season ? `/seasons/${encodeURIComponent(season)}/data/career_history.json` : "data/career_history.json";
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      state.careerHistoryCache.set(key, null);
+      return null;
+    }
+    const data = await resp.json();
+    state.careerHistoryCache.set(key, data || null);
+    return data || null;
+  } catch {
+    state.careerHistoryCache.set(key, null);
+    return null;
+  }
+}
+
 export async function renderPlayerProgression(player, position, season, openToken, loadPositionFn, comparePlayers = []) {
   const setProgressionNote = (text = "") => {
     const wrap = els.progressionChart?.parentElement;
@@ -756,7 +791,8 @@ export async function renderPlayerProgression(player, position, season, openToke
     noteEl.hidden = false;
   };
 
-  if (state.seasons.length < 2) {
+  const hasSaveHistory = Boolean(state.meta?.has_career_history);
+  if (state.seasons.length < 2 && !hasSaveHistory) {
     setProgressionNote("");
     els.progressionChart.hidden = true;
     els.dialogProgressionEmpty.hidden = false;
@@ -775,25 +811,47 @@ export async function renderPlayerProgression(player, position, season, openToke
   }
 
   const history = [];
+  const seenSeasons = new Set();
   const compareArr = Array.isArray(comparePlayers) ? comparePlayers.filter(Boolean) : comparePlayers ? [comparePlayers] : [];
   const primaryCmp = compareArr[0] || null;
   const cmpHistory = new Map();
   const loadedDatasets = [];
-  const settled = await Promise.allSettled(
-    state.seasons.map(async (entry) => ({
-      season: entry.season,
-      ds: await loadPositionFn(position, entry.season),
-    }))
-  );
+  const seasonsToLoad = state.seasons.length ? state.seasons : [{ season }];
+  const [settled, saveCareer] = await Promise.all([
+    Promise.allSettled(
+      seasonsToLoad.map(async (entry) => ({
+        season: entry.season,
+        ds: await loadPositionFn(position, entry.season),
+      }))
+    ),
+    hasSaveHistory ? loadCareerHistory(season || state.season) : Promise.resolve(null),
+  ]);
   for (const res of settled) {
     if (res.status !== "fulfilled" || !res.value?.ds) continue;
     const { season: entrySeason, ds } = res.value;
     loadedDatasets.push(ds);
     const match = ds.players.find((p) => p.uid === player.uid);
-    if (match) history.push({ season: entrySeason, row: match, ds });
+    if (match) {
+      const sKey = entrySeason || ds.season || "current";
+      seenSeasons.add(sKey);
+      history.push({ season: sKey, row: match, ds });
+    }
     if (primaryCmp) {
       const cmpMatch = ds.players.find((p) => p.uid === primaryCmp.uid);
-      if (cmpMatch) cmpHistory.set(entrySeason, cmpMatch);
+      if (cmpMatch) cmpHistory.set(entrySeason || ds.season || "current", cmpMatch);
+    }
+  }
+  if (saveCareer) {
+    for (const entry of unpackCareerRows(saveCareer, player.uid)) {
+      if (!entry?.season || seenSeasons.has(entry.season)) continue;
+      seenSeasons.add(entry.season);
+      history.push({ season: entry.season, row: entry, ds: null });
+    }
+    if (primaryCmp) {
+      for (const entry of unpackCareerRows(saveCareer, primaryCmp.uid)) {
+        if (!entry?.season || cmpHistory.has(entry.season)) continue;
+        cmpHistory.set(entry.season, entry);
+      }
     }
   }
 
@@ -883,7 +941,9 @@ export async function renderPlayerProgression(player, position, season, openToke
     activeCfg && (activeCfg.roleSlug === "__custom_draft__" || activeCfg.roleSlug?.startsWith("custom:"))
   );
   const isNonPercentile = Boolean(activeCfg && activeCfg.method && activeCfg.method !== "percentile");
-  const useDynamicScore = Boolean(dsForPos && (isCustomScore || isNonPercentile || scalar.dynamicPct));
+  const useDynamicScore = Boolean(
+    dsForPos && (isCustomScore || isNonPercentile || scalar.dynamicPct || scalar.agePeerPct || scalar.shrinkRates)
+  );
 
   const activeSlug = activeCfg?.roleSlug || "overall";
   const roleInfo = activeSlug && activeSlug !== "overall" ? dsForPos?.roles?.[activeSlug] : null;
@@ -903,7 +963,10 @@ export async function renderPlayerProgression(player, position, season, openToke
 
   const seasonScores = history.map((h) => {
     if (useDynamicScore && h.ds) {
-      const seasonBaseline = getBaselinePool(h.ds, scalar.minMins, scalar.minRep, scalar.dynamicPct);
+      const seasonBaseline = getBaselinePool(h.ds, scalar.minMins, scalar.minRep, scalar.dynamicPct, {
+        agePeerPct: scalar.agePeerPct,
+        shrinkRates: scalar.shrinkRates,
+      });
       return numOrNull(resolvePlayerActiveScore(h.row, h.ds, seasonBaseline).score);
     }
     return numOrNull(roleInfo ? h.row[scoreField] : h.row.score_overall);

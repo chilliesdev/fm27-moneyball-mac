@@ -793,6 +793,8 @@ input:focus-visible {
 #pop-feet { position-anchor: --anchor-feet; }
 #btn-f-statuses { anchor-name: --anchor-statuses; }
 #pop-statuses { position-anchor: --anchor-statuses; }
+#btn-f-traits { anchor-name: --anchor-traits; }
+#pop-traits { position-anchor: --anchor-traits; }
 #btn-column-chooser { anchor-name: --anchor-columns; }
 #column-chooser-popover { position-anchor: --anchor-columns; }
 #btn-views-menu { anchor-name: --anchor-views; }

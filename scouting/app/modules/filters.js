@@ -32,6 +32,14 @@ export function playerHasStatus(p, status) {
   if (status === "On Loan") return Boolean(p.on_loan);
   if (status === "Not On Loan") return !p.on_loan;
   if (status === "Free Agent") return p.league === "Free Agent" || !p.club_uid || p.club === "Free Agent";
+  if (status === "Bargain Clause") return Boolean(p.bargain_clause);
+  if (status === "Release Clause") return p.release_clause !== null && p.release_clause !== undefined && Number(p.release_clause) > 0;
+  if (status === "Active Clause Trigger") return Boolean(p.clause_active_trigger);
+  if (status === "HG Nation") return Boolean(p.hg_managed_nation);
+  if (status === "HG Club") return Boolean(p.hg_managed_club);
+  if (status === "Low Injury Risk") return p.injury_risk === "Low";
+  if (status === "High Injury Risk") return p.injury_risk === "High";
+  if (status === "Continental Exp") return p.cont_minutes !== null && p.cont_minutes !== undefined && Number(p.cont_minutes) > 0;
   return false;
 }
 
@@ -79,15 +87,21 @@ export function readScalarFilters() {
     maxVal: readBoundValue(els.maxVal, els.maxValCustom, 999999999),
     maxWage: readBoundValue(els.maxWage, els.maxWageCustom, 999999999),
     contractFilter: els.contract.value || "all",
+    maxClause: els.maxClause?.value ? Number(els.maxClause.value) : null,
+    maxInjuries: els.maxInjuries?.value !== "" && els.maxInjuries?.value !== undefined ? Number(els.maxInjuries.value) : null,
     search: normalizeSearchText(els.search.value),
     dynamicPct: els.dynamicPct.checked,
+    agePeerPct: Boolean(els.agePeerPct?.checked),
+    shrinkRates: Boolean(els.shrinkRates?.checked),
     includeHull: els.includeHull.checked,
   };
 }
 
 export function matchesSearch(player, query) {
   if (!query) return true;
-  return normalizeSearchText(`${player.name ?? ""} ${player.club ?? ""} ${player.positions ?? ""} ${player.league ?? ""} ${player.nation ?? ""}`).includes(query);
+  return normalizeSearchText(
+    `${player.name ?? ""} ${player.club ?? ""} ${player.positions ?? ""} ${player.league ?? ""} ${player.nation ?? ""} ${player.second_nations ?? ""} ${player.hg_nations ?? ""} ${player.traits ?? ""}`
+  ).includes(query);
 }
 
 export function matchesLocation(player, omitFacet = null) {
@@ -129,6 +143,18 @@ export function matchesPlayer(p, scalar, omitFacet = null) {
       if (!yr || yr !== exact) return false;
     }
   }
+  if (!p.is_hull && scalar.maxClause !== null && Number.isFinite(scalar.maxClause)) {
+    const cl = p.release_clause;
+    if (cl === null || cl === undefined || !Number.isFinite(Number(cl)) || Number(cl) <= 0 || Number(cl) > scalar.maxClause) {
+      return false;
+    }
+  }
+  if (!p.is_hull && scalar.maxInjuries !== null && Number.isFinite(scalar.maxInjuries)) {
+    const inj = p.injuries_12m;
+    if (inj === null || inj === undefined || !Number.isFinite(Number(inj)) || Number(inj) > scalar.maxInjuries) {
+      return false;
+    }
+  }
   if (!matchesSearch(p, scalar.search) || !matchesLocation(p, omitFacet)) return false;
 
   if (omitFacet !== "positions" && state.filters.positions.size > 0) {
@@ -150,6 +176,13 @@ export function matchesPlayer(p, scalar, omitFacet = null) {
       }
     }
     if (!anyStatus) return false;
+  }
+  if (omitFacet !== "traits" && state.filters.traits.size > 0) {
+    const pTraits = String(p.traits ?? "")
+      .split(";")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (!pTraits.some((t) => state.filters.traits.has(t))) return false;
   }
   return true;
 }
@@ -280,6 +313,19 @@ export function renderFacetOptions(facetName, dataset) {
       for (const s of STATUS_OPTIONS) {
         if (playerHasStatus(p, s)) counts.set(s, (counts.get(s) || 0) + 1);
       }
+    }
+  } else if (facetName === "traits") {
+    for (const p of pool) {
+      const pTraits = String(p.traits ?? "")
+        .split(";")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      for (const t of pTraits) {
+        counts.set(t, (counts.get(t) || 0) + 1);
+      }
+    }
+    for (const val of selected) {
+      if (!counts.has(val)) counts.set(val, 0);
     }
   }
 
@@ -735,6 +781,9 @@ export function renderActiveFilterChips(dataset, onRefresh) {
   for (const val of state.filters.statuses) {
     chips.push({ type: "facet", facet: "statuses", value: val, label: `Status: ${val}` });
   }
+  for (const val of state.filters.traits) {
+    chips.push({ type: "facet", facet: "traits", value: val, label: `Trait: ${val}` });
+  }
 
   if (els.minMins.value && els.minMins.value !== DEFAULT_FILTERS.minMins) {
     chips.push({ type: "scalar", id: "minMins", label: `Min Mins: ${els.minMins.value}+` });
@@ -789,6 +838,12 @@ export function renderActiveFilterChips(dataset, onRefresh) {
     const txt = els.contract.selectedOptions[0]?.textContent || els.contract.value;
     chips.push({ type: "scalar", id: "contract", label: `Contract: ${txt}` });
   }
+  if (els.maxClause?.value) {
+    chips.push({ type: "scalar", id: "maxClause", label: `Clause: ≤ ${formatMoney(Number(els.maxClause.value))}` });
+  }
+  if (els.maxInjuries?.value !== "" && els.maxInjuries?.value !== undefined) {
+    chips.push({ type: "scalar", id: "maxInjuries", label: `Injuries (12m): ≤ ${els.maxInjuries.value}` });
+  }
   const hasRep = datasetHasClubReputation(dataset);
   if (hasRep && els.minRep.value && els.minRep.value !== DEFAULT_FILTERS.minRep) {
     chips.push({
@@ -800,6 +855,12 @@ export function renderActiveFilterChips(dataset, onRefresh) {
   }
   if (els.dynamicPct.checked !== DEFAULT_FILTERS.dynamicPct) {
     chips.push({ type: "scalar", id: "dynamicPct", label: "Global percentiles" });
+  }
+  if (els.agePeerPct && els.agePeerPct.checked !== DEFAULT_FILTERS.agePeerPct) {
+    chips.push({ type: "scalar", id: "agePeerPct", label: "Age-peer scoring" });
+  }
+  if (els.shrinkRates && els.shrinkRates.checked !== DEFAULT_FILTERS.shrinkRates) {
+    chips.push({ type: "scalar", id: "shrinkRates", label: "Shrunk per-90 rates" });
   }
   if (els.includeHull.checked !== DEFAULT_FILTERS.includeHull) {
     chips.push({ type: "scalar", id: "includeHull", label: "Exclude managed club" });
@@ -838,6 +899,8 @@ export function renderActiveFilterChips(dataset, onRefresh) {
         if (chip.facet === "leagues") prunedClubs = pruneClubsBySelectedLeagues(dataset);
       } else if (chip.type === "scalar") {
         if (chip.id === "dynamicPct") els.dynamicPct.checked = DEFAULT_FILTERS.dynamicPct;
+        else if (chip.id === "agePeerPct" && els.agePeerPct) els.agePeerPct.checked = DEFAULT_FILTERS.agePeerPct;
+        else if (chip.id === "shrinkRates" && els.shrinkRates) els.shrinkRates.checked = DEFAULT_FILTERS.shrinkRates;
         else if (chip.id === "includeHull") els.includeHull.checked = DEFAULT_FILTERS.includeHull;
         else els[chip.id].value = DEFAULT_FILTERS[chip.id];
         if (chip.id === "maxAge" && els.maxAgeCustom) els.maxAgeCustom.value = "";

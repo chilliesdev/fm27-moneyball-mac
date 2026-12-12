@@ -841,11 +841,15 @@ function wireEvents() {
   [
     els.minMins,
     els.contract,
+    els.maxClause,
+    els.maxInjuries,
     els.minRep,
     els.benchmark,
     els.dynamicPct,
+    els.agePeerPct,
+    els.shrinkRates,
     els.includeHull,
-  ].forEach((el) => el.addEventListener("change", refreshView));
+  ].forEach((el) => el?.addEventListener("change", refreshView));
 
   [els.maxAge, els.maxVal, els.maxWage].forEach((el) => {
     el?.addEventListener("change", () => {
@@ -1733,6 +1737,7 @@ async function refreshFromSave(savePath = null, options = {}) {
   }
   const applyBuiltData = async (statusData) => {
     state.cache.clear();
+    state.careerHistoryCache.clear();
     state.season = statusData.latest_season || state.season;
     renderServerControls(statusData);
     if (firstRunCta) firstRunCta.hidden = true;

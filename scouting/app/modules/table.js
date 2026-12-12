@@ -30,6 +30,8 @@ const SHARED_SORTER_FIELDS = new Set([
   "value",
   "wage",
   "contract_end",
+  "release_clause",
+  "injury_risk",
   "active_score",
 ]);
 const colGroupByField = new Map();
@@ -312,6 +314,56 @@ export function buildTabulatorColumns(dataset) {
         return exp
           ? `<span class="contract-expiring" title="Expiring soon">${escapeHtml(raw)}</span>`
           : escapeHtml(raw);
+      },
+    },
+    {
+      title: "Release Clause",
+      field: "release_clause",
+      width: 132,
+      sorter: "number",
+      sorterParams: { alignEmptyValues: "bottom" },
+      visible: isVisible("release_clause", false),
+      formatter: (cell) => {
+        const p = cell.getRow().getData();
+        const fee = formatMoney(p.release_clause);
+        if (fee === "—") return "—";
+        const tag = p.clause_active_trigger
+          ? ` <span class="contract-expiring" title="${escapeHtml(p.clause_active_trigger)}">!</span>`
+          : p.bargain_clause
+            ? ` <span class="pct-pill pct-elite" title="Below transfer value">↓</span>`
+            : "";
+        return `${escapeHtml(fee)}${tag}`;
+      },
+    },
+    {
+      title: "Injury Risk",
+      field: "injury_risk",
+      width: 100,
+      hozAlign: "left",
+      headerHozAlign: "left",
+      sorter: "string",
+      sorterParams: { alignEmptyValues: "bottom" },
+      visible: isVisible("injury_risk", false),
+      formatter: (cell) => {
+        const risk = cell.getValue();
+        if (!risk) return "—";
+        const cls = risk === "High" ? "pct-low" : risk === "Moderate" ? "pct-mid" : "pct-good";
+        return `<span class="pct-pill ${cls}">${escapeHtml(risk)}</span>`;
+      },
+    },
+    {
+      title: "Traits",
+      field: "traits",
+      width: 180,
+      hozAlign: "left",
+      headerHozAlign: "left",
+      sorter: "string",
+      sorterParams: { alignEmptyValues: "bottom" },
+      visible: isVisible("traits", false),
+      formatter: (cell) => {
+        const raw = String(cell.getValue() || "");
+        if (!raw) return "—";
+        return escapeHtml(raw.split(";").filter(Boolean).join(", "));
       },
     },
     {

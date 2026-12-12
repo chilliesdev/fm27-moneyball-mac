@@ -157,6 +157,16 @@
           <span>Dynamic pool percentiles</span>
         </label>
 
+        <label class="field checkbox-field" title="Score players against same-age peers (U21 or age ± 1) inside the active baseline pool">
+          <input type="checkbox" id="f-age-peer-pct">
+          <span>Age-peer scoring</span>
+        </label>
+
+        <label class="field checkbox-field" title="Apply Bayesian shrinkage (450-min prior) to per-90 rates when scoring">
+          <input type="checkbox" id="f-shrink-rates">
+          <span>Shrink low-min rates</span>
+        </label>
+
         <label class="field checkbox-field" title="Keep managed club players (300+ mins) visible regardless of age, value, wage, contract, or reputation filters">
           <input type="checkbox" id="f-include-hull" checked>
           <span>Include managed club <small class="checkbox-hint">(300+m)</small></span>
@@ -298,6 +308,28 @@
           </div>
         </div>
 
+        <div class="field">
+          <span id="lbl-f-traits">Traits</span>
+          <button type="button" class="multi-trigger" id="btn-f-traits" popovertarget="pop-traits" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-traits" aria-labelledby="lbl-f-traits btn-f-traits">
+            <span class="trigger-label">Any Trait</span>
+            <span class="trigger-badge" hidden>0</span>
+          </button>
+          <div id="pop-traits" popover="auto" role="dialog" aria-label="Traits filter" class="filter-popover" data-facet="traits" data-anchor="btn-f-traits">
+            <div class="popover-search-wrap">
+              <input type="search" class="popover-search" placeholder="Search traits..." aria-label="Search traits">
+              <button type="button" class="search-clear-btn popover-search-clear" aria-label="Clear search" hidden>×</button>
+            </div>
+            <div class="popover-actions">
+              <span class="popover-hint">Matches any selected</span>
+              <div class="popover-action-btns">
+                <button type="button" class="btn-link" data-action="clear-facet" data-facet="traits">Clear</button>
+                <button type="button" class="btn-link" popovertarget="pop-traits" popovertargetaction="hide">Done</button>
+              </div>
+            </div>
+            <div id="list-traits" class="popover-list" role="listbox" aria-multiselectable="true" aria-label="Traits"></div>
+          </div>
+        </div>
+
         <label class="field">
           <span>Min Minutes</span>
           <select id="f-min-mins">
@@ -396,6 +428,30 @@
           <span>Contract Expiry</span>
           <select id="f-contract">
             <option value="all" selected>Any Contract</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Max Release Clause (£)</span>
+          <select id="f-max-clause">
+            <option value="" selected>Any Clause</option>
+            <option value="2000000">&le; 2M</option>
+            <option value="5000000">&le; 5M</option>
+            <option value="10000000">&le; 10M</option>
+            <option value="15000000">&le; 15M</option>
+            <option value="25000000">&le; 25M</option>
+            <option value="50000000">&le; 50M</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Max Injuries (12m)</span>
+          <select id="f-max-injuries">
+            <option value="" selected>Any Injuries</option>
+            <option value="0">0 (None in 12m)</option>
+            <option value="1">&le; 1</option>
+            <option value="2">&le; 2</option>
+            <option value="3">&le; 3</option>
           </select>
         </label>
 
