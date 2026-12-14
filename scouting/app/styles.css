@@ -1204,7 +1204,7 @@ input:focus-visible {
 
 .scatter-chart {
   inline-size: 100%;
-  block-size: 175px;
+  block-size: clamp(300px, 40dvh, 420px);
   border-radius: 8px;
   background: var(--surface-2);
 }
@@ -2611,7 +2611,7 @@ dialog::backdrop {
   }
 
   .scatter-chart {
-    block-size: 170px;
+    block-size: clamp(260px, 36dvh, 340px);
   }
 }
 

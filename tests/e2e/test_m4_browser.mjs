@@ -1432,7 +1432,7 @@ function makeTests(baseUrl) {
       await setRelaxedPoolFilters(page);
       const canvas = await getScatterCanvas(page);
       const box = await canvas.boundingBox();
-      assert(box && box.width > 300 && box.height >= 160, `Scatter canvas size invalid: ${JSON.stringify(box)}`);
+      assert(box && box.width > 300 && box.height >= 260, `Scatter canvas size invalid: ${JSON.stringify(box)}`);
       const url = await getCanvasDataUrl(canvas);
       assert(url.startsWith("data:image/png;base64,") && url.length > 2000, "Scatter canvas appears blank");
       tracker.assertClean("F13-T1-01");
@@ -1678,6 +1678,13 @@ function makeTests(baseUrl) {
       assert(box && box.width >= 240 && box.height >= 240, `Radar canvas too small: ${JSON.stringify(box)}`);
       const imgs = dlg.locator('img[src*="/api/img/"]');
       assert((await imgs.count()) >= 1, "Profile dialog missing player/club <img>");
+      const heightText = await dlg.locator("#dialog-profile-facts").evaluate((el) => {
+        for (const dt of el.querySelectorAll("dt")) {
+          if (dt.textContent?.trim() === "Height") return dt.nextElementSibling?.textContent?.trim() ?? null;
+        }
+        return null;
+      });
+      assert(heightText && (/^\d+'\d{1,2}"$/.test(heightText) || heightText === "—"), `Expected Height in feet/inches or "—", got: ${heightText}`);
       tracker.assertClean("F14-T1-01");
       return `Profile Radar canvas ${Math.round(box.width)}x${Math.round(box.height)}`;
     } finally {

@@ -62,6 +62,17 @@ export function formatMoney(val) {
   return `£${Math.round(num)}`;
 }
 
+/** Convert height in cm to feet and inches (e.g. 180 -> 5'11"). */
+export function formatHeightFeet(heightCm) {
+  if (heightCm === null || heightCm === undefined || heightCm === "") return "—";
+  const cm = Number(heightCm);
+  if (!Number.isFinite(cm) || cm <= 0) return "—";
+  const totalInches = Math.round(cm / 2.54);
+  const feet = Math.floor(totalInches / 12);
+  const inches = totalInches % 12;
+  return `${feet}'${inches}"`;
+}
+
 export function formatPlayerValue(player) {
   const formatted = formatMoney(player?.value);
   if (formatted !== "—") return formatted;

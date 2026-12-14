@@ -12,7 +12,9 @@ import re
 import shutil
 import signal
 import stat
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -27,6 +29,40 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import build_moneyball
+
+_DEFAULT_BUILD_FROM_SAVE = build_moneyball.build_from_save
+_BUILD_SCRIPT = Path(build_moneyball.__file__).resolve()
+_SERVER_SCRIPT = Path(__file__).resolve()
+_SERVER_PID = os.getpid()
+_SERVER_FMSAVE_VERSION = str(getattr(build_moneyball.fmsave, "__version__", "") or "")
+
+
+def _path_mtime_ns(path: Path | None) -> int | None:
+    if path is None:
+        return None
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _fmsave_package_mtime_ns() -> int | None:
+    mod_file = getattr(build_moneyball.fmsave, "__file__", None)
+    if not mod_file:
+        return None
+    pkg_dir = Path(mod_file).resolve().parent
+    return _path_mtime_ns(pkg_dir)
+
+
+def _runtime_fingerprint() -> tuple[int | None, int | None, int | None]:
+    return (
+        _path_mtime_ns(_SERVER_SCRIPT),
+        _path_mtime_ns(_BUILD_SCRIPT),
+        _fmsave_package_mtime_ns(),
+    )
+
+
+_STARTUP_FINGERPRINT = _runtime_fingerprint()
 
 HOST = "127.0.0.1"
 PORT = 8727
@@ -630,6 +666,9 @@ def _read_status(graphics_index: GraphicsIndex | None = None) -> dict[str, Any]:
         "target_save": target_save,
         "last_error": last_error,
         "last_built": last_built,
+        "server_pid": _SERVER_PID,
+        "fmsave_version": _SERVER_FMSAVE_VERSION,
+        "runtime_stale": _runtime_fingerprint() != _STARTUP_FINGERPRINT,
     }
     if graphics_index is not None:
         payload["graphics"] = graphics_index.status()
@@ -665,12 +704,53 @@ def _validate_save_path(raw_path: str | None) -> Path:
     return candidate
 
 
+class _SubprocessBuildError(Exception):
+    """Error raised when the isolated build subprocess reports a formatted failure."""
+
+
+def _build_from_save_subprocess(target: Path) -> dict[str, Any]:
+    """Run build_moneyball.py in a fresh interpreter so upgraded packages/scripts always apply."""
+    fd, raw_meta_path = tempfile.mkstemp(prefix="mb_meta_", suffix=".json")
+    os.close(fd)
+    meta_path = Path(raw_meta_path)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(_BUILD_SCRIPT), "--save", str(target), "--meta-out", str(meta_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        payload: dict[str, Any] | None = None
+        if meta_path.is_file() and meta_path.stat().st_size > 0:
+            try:
+                loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    payload = loaded
+            except json.JSONDecodeError:
+                payload = None
+
+        if proc.returncode == 0 and payload and payload.get("ok") and isinstance(payload.get("meta"), dict):
+            return payload["meta"]
+
+        if payload and isinstance(payload.get("error"), str) and payload["error"]:
+            raise _SubprocessBuildError(payload["error"])
+
+        stderr_lines = [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
+        detail = stderr_lines[-1] if stderr_lines else f"Save build exited with code {proc.returncode}"
+        raise _SubprocessBuildError(detail)
+    finally:
+        meta_path.unlink(missing_ok=True)
+
+
 def _run_build_job(target: Path) -> None:
     try:
         with _LOCK:
             _STATE["stage"] = "reading_save"
             _STATE["target_save"] = target.name
-        meta = build_moneyball.build_from_save(target)
+        if build_moneyball.build_from_save is _DEFAULT_BUILD_FROM_SAVE:
+            meta = _build_from_save_subprocess(target)
+        else:
+            meta = build_moneyball.build_from_save(target)
         built = {
             "season": meta["season"],
             "in_game_date": meta["in_game_date"],
@@ -679,6 +759,9 @@ def _run_build_job(target: Path) -> None:
         }
         with _LOCK:
             _STATE["last_built"] = built
+    except _SubprocessBuildError as exc:
+        with _LOCK:
+            _STATE["last_error"] = str(exc)
     except Exception as exc:
         with _LOCK:
             _STATE["last_error"] = f"{type(exc).__name__}: {exc}"

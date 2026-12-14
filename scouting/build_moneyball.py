@@ -3170,22 +3170,43 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build Moneyball scouting data from FM27 .fm save.")
     parser.add_argument("--save", help="Path to a .fm save file (defaults to newest FM27 save)")
     parser.add_argument("--pick", action="store_true", help="Interactively choose from local .fm saves")
+    parser.add_argument("--meta-out", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    meta_out = Path(args.meta_out) if args.meta_out else None
 
-    if args.save:
-        save_path = Path(args.save)
-    elif args.pick:
-        saves = list_fm_saves()
-        if not saves:
-            raise SystemExit(f"No .fm saves found in {DEFAULT_GAMES_DIR}")
-        for idx, s in enumerate(saves, start=1):
-            print(f"[{idx}] {s['name']} ({s['modified']}, {s['size_mb']} MB)")
-        choice = input("Select save number [1]: ").strip() or "1"
-        save_path = Path(saves[int(choice) - 1]["path"])
-    else:
-        save_path = pick_latest_save()
+    try:
+        if args.save:
+            save_path = Path(args.save)
+        elif args.pick:
+            saves = list_fm_saves()
+            if not saves:
+                raise SystemExit(f"No .fm saves found in {DEFAULT_GAMES_DIR}")
+            for idx, s in enumerate(saves, start=1):
+                print(f"[{idx}] {s['name']} ({s['modified']}, {s['size_mb']} MB)")
+            choice = input("Select save number [1]: ").strip() or "1"
+            save_path = Path(saves[int(choice) - 1]["path"])
+        else:
+            save_path = pick_latest_save()
 
-    meta = build_from_save(save_path)
+        meta = build_from_save(save_path)
+    except Exception as exc:
+        if meta_out is not None:
+            _write_json_atomic(meta_out, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        raise
+
+    if meta_out is not None:
+        _write_json_atomic(
+            meta_out,
+            {
+                "ok": True,
+                "meta": {
+                    "season": meta["season"],
+                    "in_game_date": meta["in_game_date"],
+                    "save_file": meta["save_file"],
+                    "club_name": meta["club_name"],
+                },
+            },
+        )
     print(f"Built season {meta['season']} ({meta['in_game_date']}) for {meta['club_name']} from {meta['save_file']}")
     for pos, counts in meta["positions"].items():
         print(f"  {pos:6s}: {counts['total_450']:5d} (>=450m), {counts['baseline_900']:5d} (>=900m), Club={counts['hull_count']}")

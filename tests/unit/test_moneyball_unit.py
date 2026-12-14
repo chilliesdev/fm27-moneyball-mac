@@ -1802,6 +1802,97 @@ class ServerUnitTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_status_runtime_staleness_fields(self) -> None:
+        with mock.patch.object(build_moneyball, "list_fm_saves", return_value=[]):
+            fresh = server._read_status()
+            self.assertEqual(fresh["server_pid"], server._SERVER_PID)
+            self.assertEqual(fresh["fmsave_version"], server._SERVER_FMSAVE_VERSION)
+            self.assertFalse(fresh["runtime_stale"])
+
+            with mock.patch.object(server, "_runtime_fingerprint", return_value=(1, 2, 3)):
+                stale = server._read_status()
+                self.assertTrue(stale["runtime_stale"])
+
+    def test_subprocess_build_propagates_success_and_error_without_wrapping(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            save_path = Path(td) / "dummy.fm"
+            save_path.write_bytes(b"fm")
+
+            def fake_ok(cmd, capture_output=True, text=True, check=False):
+                meta_out = Path(cmd[cmd.index("--meta-out") + 1])
+                meta_out.write_text(
+                    json.dumps(
+                        {
+                            "ok": True,
+                            "meta": {
+                                "season": "2030-31",
+                                "in_game_date": "2031-03-29",
+                                "save_file": "dummy.fm",
+                                "club_name": "Hull City AFC",
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return mock.Mock(returncode=0, stderr="", stdout="")
+
+            with (
+                mock.patch.object(server, "_DEFAULT_BUILD_FROM_SAVE", build_moneyball.build_from_save),
+                mock.patch.object(server.subprocess, "run", side_effect=fake_ok),
+                mock.patch.dict(server._STATE, {"building": True, "last_error": None, "last_built": None}),
+            ):
+                server._run_build_job(save_path)
+                self.assertFalse(server._STATE["building"])
+                self.assertIsNone(server._STATE["last_error"])
+                self.assertEqual(server._STATE["last_built"]["in_game_date"], "2031-03-29")
+
+            def fake_err(cmd, capture_output=True, text=True, check=False):
+                meta_out = Path(cmd[cmd.index("--meta-out") + 1])
+                meta_out.write_text(
+                    json.dumps({"ok": False, "error": "ReaderCheckError: missing table"}),
+                    encoding="utf-8",
+                )
+                return mock.Mock(returncode=1, stderr="ReaderCheckError: missing table\n", stdout="")
+
+            with (
+                mock.patch.object(server, "_DEFAULT_BUILD_FROM_SAVE", build_moneyball.build_from_save),
+                mock.patch.object(server.subprocess, "run", side_effect=fake_err),
+                mock.patch.dict(server._STATE, {"building": True, "last_error": None, "last_built": None}),
+            ):
+                server._run_build_job(save_path)
+                self.assertFalse(server._STATE["building"])
+                self.assertEqual(server._STATE["last_error"], "ReaderCheckError: missing table")
+
+    def test_build_moneyball_cli_meta_out_on_missing_save_and_success(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            meta_err = Path(td) / "err.json"
+            missing = Path(td) / "missing.fm"
+            with (
+                mock.patch.object(sys, "argv", ["build_moneyball.py", "--save", str(missing), "--meta-out", str(meta_err)]),
+                self.assertRaises(FileNotFoundError),
+            ):
+                build_moneyball.main()
+            err_payload = json.loads(meta_err.read_text(encoding="utf-8"))
+            self.assertFalse(err_payload["ok"])
+            self.assertTrue(err_payload["error"].startswith("FileNotFoundError:"))
+
+            meta_ok = Path(td) / "ok.json"
+            fake_meta = {
+                "season": "2030-31",
+                "in_game_date": "2031-03-29",
+                "save_file": "ok.fm",
+                "club_name": "Hull City AFC",
+                "positions": {},
+            }
+            with (
+                mock.patch.object(sys, "argv", ["build_moneyball.py", "--save", str(missing), "--meta-out", str(meta_ok)]),
+                mock.patch.object(build_moneyball, "build_from_save", return_value=fake_meta),
+            ):
+                build_moneyball.main()
+            ok_payload = json.loads(meta_ok.read_text(encoding="utf-8"))
+            self.assertTrue(ok_payload["ok"])
+            self.assertEqual(ok_payload["meta"]["save_file"], "ok.fm")
+
 
 if __name__ == "__main__":
     unittest.main()
