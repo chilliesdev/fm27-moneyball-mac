@@ -241,7 +241,9 @@ h3 {
   align-items: center;
   gap: 0.4rem;
   min-block-size: 34px;
-  flex: none;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  flex: 0 1 auto;
 }
 
 .top-select {
@@ -251,6 +253,8 @@ h3 {
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--muted);
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .top-select select {
@@ -262,6 +266,7 @@ h3 {
   font: inherit;
   font-size: 0.8rem;
   min-block-size: 32px;
+  min-inline-size: 0;
   max-inline-size: min(195px, 38vw);
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
@@ -276,6 +281,7 @@ h3 {
   }
 
   .topbar-actions {
+    flex: none;
     flex-wrap: nowrap;
   }
 }
@@ -380,16 +386,16 @@ input:focus-visible {
 .container {
   max-inline-size: 1600px;
   margin-inline: auto;
-  padding: 0.6rem 1.25rem 1.75rem;
+  padding: 0.45rem 1.25rem 1.5rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.65rem;
+  gap: 0.5rem;
 }
 
 .position-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.65rem;
+  gap: 0.5rem;
 }
 
 .tabs-bar {
@@ -482,7 +488,7 @@ input:focus-visible {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 11px;
-  padding: 0.65rem 0.9rem;
+  padding: 0.5rem 0.85rem;
   box-shadow: var(--shadow-card);
 }
 
@@ -491,8 +497,8 @@ input:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem 0.6rem;
-  margin-block-end: 0.35rem;
+  gap: 0.35rem 0.6rem;
+  margin-block-end: 0.3rem;
 }
 
 .filters-header.is-collapsed {
@@ -586,9 +592,9 @@ input:focus-visible {
 
 .scoring-bar {
   display: grid;
-  gap: 0.45rem;
-  padding: 0.5rem 0.65rem;
-  margin-block-end: 0.5rem;
+  gap: 0.35rem;
+  padding: 0.4rem 0.6rem;
+  margin-block-end: 0.38rem;
   border-radius: 9px;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -597,7 +603,7 @@ input:focus-visible {
 .scoring-bar-primary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem 0.75rem;
+  gap: 0.45rem 0.7rem;
   align-items: end;
 }
 
@@ -617,8 +623,8 @@ input:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.15rem 1.05rem;
-  padding-block-start: 0.32rem;
+  gap: 0.12rem 1rem;
+  padding-block-start: 0.25rem;
   border-block-start: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
 }
 
@@ -631,7 +637,7 @@ input:focus-visible {
 .filter-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-  gap: 0.45rem 0.55rem;
+  gap: 0.35rem 0.55rem;
   align-items: start;
 }
 
@@ -962,6 +968,7 @@ input:focus-visible {
   .filter-popover {
     inset: auto;
     margin: 0.25rem 0 0;
+    max-block-size: min(380px, 44dvh);
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
@@ -1273,8 +1280,8 @@ input:focus-visible {
 /* Scatter */
 .scatter-header {
   display: grid;
-  gap: 0.42rem;
-  margin-block-end: 0.45rem;
+  gap: 0.32rem;
+  margin-block-end: 0.35rem;
 }
 
 .scatter-header.is-collapsed {
@@ -1329,8 +1336,8 @@ input:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem 0.75rem;
-  padding-block-start: 0.42rem;
+  gap: 0.35rem 0.75rem;
+  padding-block-start: 0.32rem;
   border-block-start: 1px solid var(--border);
 }
 
@@ -1385,7 +1392,7 @@ input:focus-visible {
 
 .scatter-chart {
   inline-size: 100%;
-  block-size: clamp(300px, 40dvh, 420px);
+  block-size: clamp(260px, 29dvh, 330px);
   border-radius: 8px;
   background: var(--surface-2);
 }
@@ -1426,6 +1433,16 @@ input:focus-visible {
   object-fit: contain;
 }
 
+.scatter-tt-proxy {
+  color: var(--compare);
+  font-weight: 600;
+}
+
+.scatter-tt-quickme {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* Tabulator Table */
 .table-section {
   padding: 0;
@@ -1436,8 +1453,8 @@ input:focus-visible {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.45rem 0.75rem;
-  padding: 0.42rem 0.85rem;
+  gap: 0.4rem 0.75rem;
+  padding: 0.36rem 0.85rem;
   border-radius: 9px 9px 0 0;
   border-block-end: 1px solid var(--border);
   background: var(--surface);
@@ -1800,6 +1817,13 @@ input:focus-visible {
   color: var(--muted);
 }
 
+.proj-proxy-tag {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--compare);
+  cursor: help;
+}
+
 .dialog-proj-pill {
   outline: 1px solid color-mix(in srgb, currentColor 28%, transparent);
 }
@@ -1819,6 +1843,39 @@ input:focus-visible {
   justify-content: space-between;
   gap: 0.5rem;
   flex-wrap: wrap;
+}
+
+.trans-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-inline-size: 0;
+}
+
+.trans-proxy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--compare) 15%, var(--surface));
+  color: var(--compare);
+  border: 1px solid color-mix(in srgb, var(--compare) 32%, var(--border));
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.trans-quickme-note {
+  margin: 0;
+  padding: 0.42rem 0.58rem;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 1.35;
 }
 
 .trans-verdict {
@@ -1943,6 +2000,13 @@ input:focus-visible {
   align-items: center;
   gap: 0.3rem;
   justify-content: flex-end;
+}
+
+.trans-before.is-unavailable,
+.trans-after .is-unavailable {
+  color: var(--muted);
+  font-style: italic;
+  font-weight: 600;
 }
 
 .trans-delta {
@@ -3019,8 +3083,19 @@ dialog::backdrop {
 }
 
 @media (width < 600px) {
-  .top-select select {
-    max-inline-size: min(200px, 55vw);
+  .topbar-actions {
+    inline-size: 100%;
+  }
+
+  .top-select {
+    flex: 1 1 135px;
+    max-inline-size: 100%;
+  }
+
+  .top-select select,
+  #f-season {
+    flex: 1 1 auto;
+    max-inline-size: 100%;
   }
 
   .tab-player-cell {
@@ -3105,6 +3180,8 @@ dialog::backdrop {
 @media (forced-colors: active) {
   .pct-pill,
   .trans-verdict,
+  .trans-proxy-badge,
+  .trans-quickme-note,
   .translation-card,
   .profile-facts,
   .btn,
