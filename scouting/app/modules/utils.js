@@ -115,6 +115,7 @@ const ONE_DECIMAL_KEYS = new Set([
   "proj_league_score",
   "proj_league_delta",
   "strength_adj_score",
+  "score_within_lg",
   "value_efficiency",
   "wage_efficiency",
   "club_tenure_yrs",

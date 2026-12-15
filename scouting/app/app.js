@@ -492,10 +492,14 @@ function populatePositionControls(dataset) {
 
 function populateTargetLeagueSelect(dataset) {
   if (!els.targetLeague) return;
-  const tiers = getDatasetLeagueTiers(dataset);
+  const tiers = getDatasetLeagueTiers(dataset, state.meta);
   const trans = state.meta?.league_translation;
   const myLg = trans?.target_league || state.meta?.club_league || state.meta?.club_short_name || "My League";
-  const myRepRaw = trans?.target_rep ?? state.meta?.club_league_avg_rep ?? state.meta?.club_reputation;
+  const myRepRaw =
+    trans?.target_rep ??
+    state.meta?.loaded_leagues?.[myLg]?.rep ??
+    state.meta?.club_league_avg_rep ??
+    state.meta?.club_reputation;
   const myRep = myRepRaw != null && Number.isFinite(Number(myRepRaw)) && Number(myRepRaw) > 0 ? Math.round(Number(myRepRaw)) : null;
   const defaultLabel = myRep != null ? `My League: ${myLg} (Rep ${myRep})` : `My League: ${myLg}`;
 

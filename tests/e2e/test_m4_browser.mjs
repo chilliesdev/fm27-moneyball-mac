@@ -4014,6 +4014,361 @@ function makeTests(baseUrl) {
     }
   });
 
+  add("UX-QA-18", "UX-QA", 2, async (browser) => {
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      viewport: { width: 1440, height: 900 },
+      preInitHook: async (pg) => {
+        await pg.route("**/data/meta.json", async (route) => {
+          const meta = await (await route.fetch()).json();
+          meta.club_league = "Premier League";
+          meta.club_reputation = 7618;
+          meta.club_league_avg_rep = 7585.9;
+          meta.loaded_median_rep = 5977.6;
+          meta.loaded_leagues = {
+            "Premier League": { rep: 7585.9, club_count: 20, tier_source: "loaded", avg_ppg: 1.38 },
+            "EFL Championship": { rep: 5977.6, club_count: 24, tier_source: "loaded", avg_ppg: 1.37 },
+            Allsvenskan: { rep: 5433.7, club_count: 16, tier_source: "loaded", avg_ppg: 1.36 },
+          };
+          meta.league_translation = {
+            model_version: 2,
+            target_league: "Premier League",
+            target_rep: 7585.9,
+            sample_transfers: 3416,
+            rating_transfers: 1287,
+            output_transfers: 1221,
+            score_model: {
+              b0: 0.04,
+              b_s: 0.48,
+              dk_by_fam: { ATT: -0.24, MID: -0.03, DEF: 0.03, GK: -0.24 },
+              b_c1: -0.18,
+              b_c2: 0.37,
+              mins_prior: 450.0,
+            },
+            rating_model: {
+              b0: 0.0,
+              b_s: 0.35,
+              b_dk: -0.025,
+              b_c1: 0.0,
+              b_c2: 0.044,
+              mins_prior: 450.0,
+              pos_means: { ST: 6.80 },
+              lg_pos_means: { ST: { "Premier League": 6.85, Allsvenskan: 6.72 } },
+            },
+            gx_model: {
+              eps: 0.03,
+              b0: 0.0,
+              b_s: 0.51,
+              b_dk: -0.089,
+              b_c1: -0.04,
+              b_c2: 0.066,
+              mins_prior: 450.0,
+              pos_means: { ST: 0.32 },
+              lg_pos_means: { ST: { "Premier League": 0.34, Allsvenskan: 0.25 } },
+            },
+          };
+          await route.fulfill({ json: meta });
+        });
+        await pg.route("**/data/ST.json", async (route) => {
+          const st = await (await route.fetch()).json();
+          const tpl = structuredClone(st.players[0]);
+          const makeLoadedAnchor = (idx, lg, rep, scale) => ({
+            ...tpl,
+            uid: `99800${idx}`,
+            name: `Anchor ${lg} ${idx}`,
+            age: 23,
+            minutes: 1800,
+            value: 3_000_000,
+            club: `${lg} Club ${idx}`,
+            club_uid: `8800${idx}`,
+            club_rep: rep,
+            league: lg,
+            league_avg_rep: rep,
+            league_tier: "loaded",
+            league_rep_proxy: null,
+            league_rep_source: "loaded",
+            inferred_league: null,
+            tracking_reliable: true,
+            is_hull: false,
+            avg_rating: 6.6 + scale * 0.4,
+            npxg_p90: 0.2 + scale * 0.25,
+            xa_p90: 0.08 + scale * 0.1,
+            npxg_xa_p90: 0.28 + scale * 0.35,
+            goals_p90: 0.2 + scale * 0.25,
+            sot_p90: 0.8 + scale * 0.6,
+            conversion_pct: 15 + scale * 10,
+            xg_per_shot: 0.11 + scale * 0.05,
+            op_key_passes_p90: 0.7 + scale * 0.5,
+            dribbles_p90: 1.0 + scale * 1.0,
+            headers_won_p90: 1.0 + scale * 1.0,
+            pressures_cmp_p90: 1.2 + scale * 0.8,
+          });
+          const anchors = [
+            makeLoadedAnchor(1, "Premier League", 7585.9, 0.9),
+            makeLoadedAnchor(2, "Premier League", 7585.9, 0.7),
+            makeLoadedAnchor(3, "Premier League", 7585.9, 0.5),
+            makeLoadedAnchor(4, "Premier League", 7585.9, 0.3),
+            makeLoadedAnchor(5, "EFL Championship", 5977.6, 0.65),
+            makeLoadedAnchor(6, "EFL Championship", 5977.6, 0.45),
+            makeLoadedAnchor(7, "EFL Championship", 5977.6, 0.25),
+            makeLoadedAnchor(8, "Allsvenskan", 5433.7, 0.55),
+            makeLoadedAnchor(9, "Allsvenskan", 5433.7, 0.35),
+            makeLoadedAnchor(10, "Allsvenskan", 5433.7, 0.15),
+          ];
+          const sameLeague = {
+            ...makeLoadedAnchor(11, "Premier League", 7585.9, 0.8),
+            uid: "9980101",
+            name: "V2 Same League",
+            age: 22,
+            avg_rating: 7.12,
+            npxg_xa_p90: 0.45,
+          };
+          const otherQuickMeZero = {
+            ...makeLoadedAnchor(12, "Premier League", 7585.9, 0.6),
+            uid: "9980102",
+            name: "V2 Other QuickME Zero",
+            age: 22,
+            club: "Twente",
+            club_uid: "88102",
+            club_rep: 6200,
+            league: "Netherlands (Other)",
+            league_avg_rep: null,
+            league_tier: "other",
+            league_rep_proxy: 6004.5,
+            league_rep_source: "hist_comp",
+            inferred_league: "Eredivisie",
+            tracking_reliable: false,
+            avg_rating: 7.05,
+            npxg_p90: 0.0,
+            xa_p90: 0.0,
+            npxg_xa_p90: 0,
+            op_key_passes_p90: null,
+            pct_op_key_passes_p90: null,
+            dribbles_p90: null,
+            pct_dribbles_p90: null,
+            headers_won_p90: null,
+            pct_headers_won_p90: null,
+            pressures_cmp_p90: null,
+            pct_pressures_cmp_p90: null,
+            prog_passes_p90: null,
+            pct_prog_passes_p90: null,
+          };
+          const otherNullGx = {
+            ...makeLoadedAnchor(13, "Premier League", 7585.9, 0.5),
+            uid: "9980103",
+            name: "V2 Null Output Proxy",
+            age: 22,
+            club: "Al-Hilal",
+            club_uid: "88103",
+            club_rep: 7000,
+            league: "Saudi Arabia (Other)",
+            league_avg_rep: null,
+            league_tier: "other",
+            league_rep_proxy: 5362.9,
+            league_rep_source: "nat_top",
+            inferred_league: null,
+            tracking_reliable: true,
+            avg_rating: null,
+            npxg_xa_p90: null,
+          };
+          const freeAgent = {
+            ...makeLoadedAnchor(14, "Premier League", 7585.9, 0.5),
+            uid: "9980104",
+            name: "V2 Free Agent",
+            age: 22,
+            club: "",
+            club_uid: "",
+            club_rep: 5000,
+            league: "",
+            league_avg_rep: null,
+            league_tier: "free_agent",
+            league_rep_proxy: null,
+            league_rep_source: "none",
+            inferred_league: null,
+            tracking_reliable: true,
+          };
+          st.players = [sameLeague, otherQuickMeZero, otherNullGx, freeAgent, ...anchors];
+          await route.fulfill({ json: st });
+        });
+      },
+    });
+    try {
+      await findTabulator(page);
+      await page.locator("#f-min-rep").selectOption("0");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 14);
+
+      // 1. Target League dropdown shows clean loaded leagues and excludes (Other)
+      const targetOpts = await page.locator("#f-target-league option").allTextContents();
+      assert(targetOpts.some((t) => /EFL Championship/.test(t)), `Missing Championship in #f-target-league: ${targetOpts}`);
+      assert(targetOpts.some((t) => /Allsvenskan/.test(t)), `Missing Allsvenskan in #f-target-league: ${targetOpts}`);
+      assert(!targetOpts.some((t) => /\(Other\)/i.test(t)), `Unloaded (Other) leaked into #f-target-league: ${targetOpts}`);
+
+      // 2. Capture full-pool proj_active_score before narrowing table filters
+      const readRowMetrics = async () =>
+        await page.locator(".tabulator .tabulator-row").evaluateAll((rows) =>
+          Object.fromEntries(
+            rows.map((r) => {
+              const name = (r.querySelector(".player-link")?.textContent || "").trim();
+              const scoreTxt = (r.querySelector('[tabulator-field="active_score"] .pct-pill')?.textContent || "").trim();
+              const projCell = r.querySelector('[tabulator-field="proj_active_score"]');
+              const projPill = projCell?.querySelector(".pct-pill");
+              const proxyTag = projCell?.querySelector(".proj-proxy-tag");
+              const deltaEl = projCell?.querySelector(".proj-delta");
+              return [
+                name,
+                {
+                  score: scoreTxt,
+                  proj: (projPill?.textContent || "").trim(),
+                  projUnavail: Boolean(projPill?.classList.contains("is-unavailable")),
+                  projTitle: projPill?.getAttribute("title") || "",
+                  hasProxyTag: Boolean(proxyTag),
+                  deltaText: (deltaEl?.textContent || "").trim(),
+                },
+              ];
+            })
+          )
+        );
+
+      const fullPoolMap = await readRowMetrics();
+      assert(
+        fullPoolMap["V2 Same League"]?.proj === fullPoolMap["V2 Same League"]?.score &&
+          fullPoolMap["V2 Same League"]?.deltaText === "=" &&
+          !fullPoolMap["V2 Same League"]?.hasProxyTag,
+        `Same-league identity check failed: ${JSON.stringify(fullPoolMap["V2 Same League"])}`
+      );
+      assert(
+        !fullPoolMap["V2 Other QuickME Zero"]?.projUnavail &&
+          Number.isFinite(Number(fullPoolMap["V2 Other QuickME Zero"]?.proj)) &&
+          fullPoolMap["V2 Other QuickME Zero"]?.hasProxyTag &&
+          /Proxy Tier/i.test(fullPoolMap["V2 Other QuickME Zero"]?.projTitle) &&
+          /Eredivisie/.test(fullPoolMap["V2 Other QuickME Zero"]?.projTitle) &&
+          /Partial Quick-ME/i.test(fullPoolMap["V2 Other QuickME Zero"]?.projTitle),
+        `(Other) Quick-ME proxy row failed: ${JSON.stringify(fullPoolMap["V2 Other QuickME Zero"])}`
+      );
+      assert(
+        fullPoolMap["V2 Free Agent"]?.projUnavail && fullPoolMap["V2 Free Agent"]?.proj === "—",
+        `Free agent must have unavailable proj_active_score: ${JSON.stringify(fullPoolMap["V2 Free Agent"])}`
+      );
+
+      // 3. Narrowing table filters must NOT alter (mu, sd) or projected score
+      await page.locator("#f-search").fill("V2 Other QuickME Zero");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      const filteredMap = await readRowMetrics();
+      assert(
+        filteredMap["V2 Other QuickME Zero"]?.proj === fullPoolMap["V2 Other QuickME Zero"]?.proj,
+        `Filter invariance failed: full=${fullPoolMap["V2 Other QuickME Zero"]?.proj} vs filtered=${filteredMap["V2 Other QuickME Zero"]?.proj}`
+      );
+
+      // 4. Open profile dialog for V2 Other QuickME Zero: check Proxy Tier, Partial Quick-ME, real-0 npxg_xa_p90, v2 calibration
+      const dlgZero = await openFirstProfileDialog(page);
+      const zeroDlgInfo = await dlgZero.evaluate(() => {
+        const card = document.getElementById("dialog-translation-card");
+        const rows = [...(card?.querySelectorAll(".trans-row") || [])].map((r) => ({
+          metric: (r.querySelector(".trans-metric")?.textContent || "").trim(),
+          before: (r.querySelector(".trans-before")?.textContent || "").trim(),
+          after: (r.querySelector(".trans-after strong, .trans-after .pct-pill")?.textContent || "").trim(),
+          afterUnavail: Boolean(r.querySelector(".trans-after .is-unavailable")),
+        }));
+        const statRows = [...document.querySelectorAll("#dialog-stats-list .stat-row")].map((r) => ({
+          label: (r.querySelector(":scope > span")?.textContent || "").trim(),
+          val: (r.querySelector(".stat-vals strong")?.textContent || "").trim(),
+          pill: (r.querySelector(".stat-vals .pct-pill")?.textContent || "").trim(),
+        }));
+        return {
+          proxyBadge: (card?.querySelector(".trans-proxy-badge")?.textContent || "").trim(),
+          quickMeNote: (card?.querySelector(".trans-quickme-note")?.textContent || "").trim(),
+          calNote: (card?.querySelector(".trans-cal-note")?.textContent || "").trim(),
+          rows,
+          statRows,
+        };
+      });
+      assert(
+        /Proxy Tier/i.test(zeroDlgInfo.proxyBadge) && /6005/.test(zeroDlgInfo.proxyBadge) && /Eredivisie/.test(zeroDlgInfo.proxyBadge),
+        `Missing/incorrect proxy badge: ${JSON.stringify(zeroDlgInfo.proxyBadge)}`
+      );
+      assert(/Partial Quick-ME/i.test(zeroDlgInfo.quickMeNote), `Missing Partial Quick-ME note: ${JSON.stringify(zeroDlgInfo.quickMeNote)}`);
+      assert(
+        /v2 empirical RTM/i.test(zeroDlgInfo.calNote) && /3,416/.test(zeroDlgInfo.calNote) && !/-3\.5/.test(zeroDlgInfo.calNote),
+        `Stale/missing v2 calibration text: ${JSON.stringify(zeroDlgInfo.calNote)}`
+      );
+      const gxZeroRow = zeroDlgInfo.rows.find((r) => /np-xG\+xA/i.test(r.metric));
+      assert(
+        gxZeroRow?.before === "0.00" && gxZeroRow?.after === "0.00" && !gxZeroRow?.afterUnavail,
+        `Real-zero npxg_xa_p90 projection violated: ${JSON.stringify(gxZeroRow)}`
+      );
+      const pressRow = zeroDlgInfo.statRows.find((r) => /Pressures \/ 90/i.test(r.label));
+      assert(
+        pressRow?.val === "—" && pressRow?.pill === "n/a",
+        `Untracked Quick-ME metric coerced instead of unavailable: ${JSON.stringify(pressRow)}`
+      );
+      await dlgZero.locator("#dialog-close-btn").click();
+
+      // 5. Open profile dialog for V2 Null Output Proxy: verify null avg_rating & npxg_xa_p90 stay —
+      await page.locator("#f-search").fill("V2 Null Output Proxy");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      const dlgNull = await openFirstProfileDialog(page);
+      const nullRows = await dlgNull.evaluate(() =>
+        [...document.querySelectorAll("#dialog-translation-card .trans-row")].map((r) => ({
+          metric: (r.querySelector(".trans-metric")?.textContent || "").trim(),
+          before: (r.querySelector(".trans-before")?.textContent || "").trim(),
+          after: (r.querySelector(".trans-after strong, .trans-after .pct-pill")?.textContent || "").trim(),
+          afterUnavail: Boolean(r.querySelector(".trans-after .is-unavailable")),
+        }))
+      );
+      const nullGxRow = nullRows.find((r) => /np-xG\+xA/i.test(r.metric));
+      const nullRatRow = nullRows.find((r) => /Avg Rating/i.test(r.metric));
+      assert(
+        nullGxRow?.before === "—" && nullGxRow?.after === "—" && nullGxRow?.afterUnavail,
+        `Null npxg_xa_p90 coerced instead of —: ${JSON.stringify(nullGxRow)}`
+      );
+      assert(
+        nullRatRow?.before === "—" && nullRatRow?.after === "—" && nullRatRow?.afterUnavail,
+        `Null avg_rating coerced instead of —: ${JSON.stringify(nullRatRow)}`
+      );
+      await dlgNull.locator("#dialog-close-btn").click();
+
+      // 6. Open profile dialog for V2 Free Agent: proj pill & translation card hidden
+      await page.locator("#f-search").fill("V2 Free Agent");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      const dlgFa = await openFirstProfileDialog(page);
+      const faHidden = await dlgFa.evaluate(() => ({
+        projPillHidden: Boolean(document.getElementById("dialog-proj-pill")?.hidden),
+        transSecHidden: Boolean(document.getElementById("dialog-translation-section")?.hidden),
+      }));
+      assert(faHidden.projPillHidden && faHidden.transSecHidden, `Free agent should hide translation UI: ${JSON.stringify(faHidden)}`);
+      await dlgFa.locator("#dialog-close-btn").click();
+
+      // 7. Switching #f-target-league to Allsvenskan re-projects V2 Same League (no longer Same League)
+      await page.locator("#f-search").fill("V2 Same League");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      await page.locator("#f-target-league").selectOption("Allsvenskan");
+      await page.waitForTimeout(150);
+      const switchedMap = await readRowMetrics();
+      assert(
+        switchedMap["V2 Same League"]?.deltaText !== "=" &&
+          /Allsvenskan/.test(switchedMap["V2 Same League"]?.projTitle || ""),
+        `Switching target league did not re-project PL player: ${JSON.stringify(switchedMap["V2 Same League"])}`
+      );
+
+      // 8. Check 375x812 mobile viewport has zero overflow on main view & profile dialog with Proxy Tier + Quick-ME
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.locator("#f-target-league").selectOption("");
+      await page.locator("#f-search").fill("V2 Other QuickME Zero");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      const mobOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      assert(!mobOverflow, "Horizontal overflow on 375x812 mobile main view");
+      const mobDlg = await openFirstProfileDialog(page);
+      const mobDlgOverflow = await mobDlg.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      assert(!mobDlgOverflow, "Horizontal overflow on 375x812 profile dialog with v2 proxy translation card");
+      await mobDlg.locator("#dialog-close-btn").click();
+
+      tracker.assertClean("UX-QA-18");
+      return "v2 League Translation, (Other) proxy, Quick-ME, filter invariance, null-vs-0, and 375x812 overflow verified";
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  });
+
   return cases;
 }
 

@@ -388,7 +388,19 @@ export function renderScatter(dataset, onPlayerClick) {
                     p.proj_active_delta != null && Number(p.proj_active_delta) !== 0
                       ? ` (${Number(p.proj_active_delta) > 0 ? "+" : ""}${Number(p.proj_active_delta).toFixed(1)})`
                       : ""
+                  }${
+                    p.proj_active_is_proxy || p.league_tier === "other"
+                      ? ` <span class="scatter-tt-proxy">(Proxy${
+                          (p.proj_active_eff_rep ?? p.league_rep_proxy) != null
+                            ? ` Est. ~${Math.round(Number(p.proj_active_eff_rep ?? p.league_rep_proxy))}`
+                            : ""
+                        })</span>`
+                      : ""
                   }`
+                : ""
+            }${
+              p.tracking_reliable === false || p.proj_active_tracking_reliable === false
+                ? ` · <span class="scatter-tt-quickme">Partial Quick-ME</span>`
                 : ""
             }${
               params?.data?.isBench ? ` · <strong>★ Benchmark</strong>` : ""

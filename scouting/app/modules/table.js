@@ -376,18 +376,24 @@ export function buildTabulatorColumns(dataset) {
       cssClass: "score-cell",
       visible: isVisible("active_score", true),
       formatter: (cell) => {
+        const p = cell.getRow().getData();
         const raw = cell.getValue();
         if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw))) {
           return `<span class="pct-pill pct-mid is-unavailable" title="Unavailable">—</span>`;
         }
         const val = Number(raw);
-        return `<span class="pct-pill ${pctClass(Math.round(val))}">${val.toFixed(1)}</span>`;
+        const quickMeTip =
+          p.tracking_reliable === false
+            ? ' title="Partial Quick-ME (untracked stats omitted from role score)"'
+            : "";
+        return `<span class="pct-pill ${pctClass(Math.round(val))}"${quickMeTip}>${val.toFixed(1)}</span>`;
       },
     },
     {
       title: "Proj League",
       field: "proj_active_score",
-      width: 128,
+      width: 136,
+      minWidth: 124,
       sorter: "number",
       sorterParams: { alignEmptyValues: "bottom" },
       cssClass: "score-cell",
@@ -400,22 +406,50 @@ export function buildTabulatorColumns(dataset) {
         const p = cell.getRow().getData();
         const raw = cell.getValue();
         if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw))) {
-          return `<span class="pct-pill pct-mid is-unavailable" title="Unavailable">—</span>`;
+          const unavailTip =
+            p.league_tier === "free_agent"
+              ? "Projection unavailable (Free Agent)"
+              : p.league_tier === "reserves"
+                ? "Projection unavailable (Reserves / youth tier)"
+                : "Projection unavailable (missing league tier reputation)";
+          return `<span class="pct-pill pct-mid is-unavailable" title="${escapeHtml(unavailTip)}">—</span>`;
         }
         const val = Number(raw);
         const delta = p.proj_active_delta;
         const deltaNum = delta !== null && delta !== undefined && Number.isFinite(Number(delta)) ? Number(delta) : 0;
         const targetLg = p.proj_active_target || getActiveLeagueTarget(state.meta).league || "your league";
-        const deltaStr = deltaNum === 0 ? "Same league" : `${deltaNum > 0 ? "+" : ""}${deltaNum.toFixed(1)} vs current`;
-        const tip = `Projected in ${targetLg}: ${val.toFixed(1)} (${deltaStr})`;
+        const isProxy = p.proj_active_is_proxy ?? p.league_tier === "other";
+        const isSameLeague = Boolean(p.proj_active_is_same_league ?? (deltaNum === 0 && !isProxy && p.league === targetLg));
+        const effRep = p.proj_active_eff_rep ?? p.league_rep_proxy;
+        const inferredLg = p.proj_active_inferred_league ?? p.inferred_league;
+        const deltaStr = isSameLeague
+          ? "Same league"
+          : deltaNum === 0
+            ? "0.0 vs current"
+            : `${deltaNum > 0 ? "+" : ""}${deltaNum.toFixed(1)} vs current`;
+        const hintParts = [];
+        if (isProxy) {
+          hintParts.push(
+            `Proxy Tier${effRep != null ? ` Est. ~${Math.round(Number(effRep))}` : ""}${inferredLg ? ` (${inferredLg})` : ""}`
+          );
+        }
+        if (p.tracking_reliable === false || p.proj_active_tracking_reliable === false) {
+          hintParts.push("Partial Quick-ME (untracked stats omitted)");
+        }
+        const tip = `Projected in ${targetLg}: ${val.toFixed(1)} (${deltaStr})${hintParts.length ? ` · ${hintParts.join(" · ")}` : ""}`;
         let deltaHtml = "";
         if (deltaNum !== 0) {
           const cls = deltaNum > 0 ? "is-pos" : "is-neg";
           deltaHtml = ` <small class="proj-delta ${cls}">${deltaNum > 0 ? "+" : ""}${deltaNum.toFixed(1)}</small>`;
-        } else {
+        } else if (isSameLeague) {
           deltaHtml = ` <small class="proj-delta is-flat" aria-label="Same league">=</small>`;
+        } else {
+          deltaHtml = ` <small class="proj-delta is-flat">0.0</small>`;
         }
-        return `<span class="pct-pill ${pctClass(Math.round(val))}" title="${escapeHtml(tip)}">${val.toFixed(1)}</span>${deltaHtml}`;
+        const proxyTag = isProxy
+          ? ` <small class="proj-proxy-tag" title="${escapeHtml(hintParts.join(" · "))}" aria-label="Estimated proxy tier">~</small>`
+          : "";
+        return `<span class="pct-pill ${pctClass(Math.round(val))}" title="${escapeHtml(tip)}">${val.toFixed(1)}</span>${proxyTag}${deltaHtml}`;
       },
     },
   ];
