@@ -1650,6 +1650,392 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         self.assertIsNotNone(by_uid["1"]["score_clinical_striker"])
         self.assertIsNotNone(squad_records[0]["wage_efficiency"])
 
+    def test_cup_state_filtering_and_uniform_tiebreak(self) -> None:
+        clubs = {
+            cid: SimpleNamespace(uid=cid, nation_id=10, gender=SimpleNamespace(raw=0))
+            for cid in range(1, 13)
+        }
+        comps = {
+            1: SimpleNamespace(id=1, database_id=101),
+            2: SimpleNamespace(id=2, database_id=102),
+            3: SimpleNamespace(id=3, database_id=103),
+            4: SimpleNamespace(id=4, database_id=104),
+            5: SimpleNamespace(id=5, database_id=105),
+        }
+
+        def make_table(cid: int, name: str, cids: list[int], played: int, has_rounds: bool = True) -> SimpleNamespace:
+            return SimpleNamespace(
+                competition_id=cid,
+                competition_name=name,
+                club_count=len(cids),
+                rows=[
+                    SimpleNamespace(
+                        club_uid=c,
+                        team_id=1000 + c,
+                        team_slot=0,
+                        played=played,
+                        points=played * 2,
+                        goals_for=played,
+                        goals_against=played,
+                        position=idx + 1,
+                        rounds_per_venue=(2 if has_rounds else None),
+                    )
+                    for idx, c in enumerate(cids)
+                ],
+            )
+
+        svenska_cupen = make_table(1, "Svenska Cupen", list(range(1, 13)), played=6, has_rounds=True)
+        knvb_beker = make_table(2, "TOTO KNVB Beker", list(range(1, 9)), played=4, has_rounds=True)
+        state_champ = make_table(3, "Campeonato Paulista", list(range(1, 11)), played=11, has_rounds=True)
+        preseason_nat = make_table(4, "Allsvenskan", list(range(1, 9)), played=0, has_rounds=False)
+        small_leg = make_table(5, "Superettan", list(range(9, 13)), played=20, has_rounds=False)
+
+        rules_by_cid = build_moneyball._build_comp_rules_map([
+            SimpleNamespace(competition_id=3, fixtures_per_club=11, relegation_places=2, promotion_places=0, playoff_places=0),
+            SimpleNamespace(competition_id=4, fixtures_per_club=30, relegation_places=2, promotion_places=0, playoff_places=0),
+            SimpleNamespace(competition_id=5, fixtures_per_club=30, relegation_places=2, promotion_places=2, playoff_places=1),
+        ])
+
+        club_lgs, team_lgs = build_moneyball._resolve_leagues_from_tables(
+            [svenska_cupen, knvb_beker, state_champ, preseason_nat, small_leg],
+            clubs,
+            comps,
+            rules_by_cid=rules_by_cid,
+        )
+        # Cups and short state league skipped; played=0 national league preserved
+        self.assertEqual(club_lgs[1], ("Allsvenskan", "104"))
+        self.assertEqual(club_lgs[9], ("Superettan", "105"))
+        self.assertNotIn("Svenska Cupen", {v[0] for v in club_lgs.values()})
+        self.assertNotIn("TOTO KNVB Beker", {v[0] for v in club_lgs.values()})
+        self.assertNotIn("Campeonato Paulista", {v[0] for v in club_lgs.values()})
+
+        # team_leagues tiebreak prefers club_count over has_rounds
+        t_small_rounds = make_table(4, "Small With Rounds", [1, 2, 3, 4], played=10, has_rounds=True)
+        t_big_norounds = make_table(5, "Big Domestic League", list(range(1, 11)), played=10, has_rounds=False)
+        c2, t2 = build_moneyball._resolve_leagues_from_tables([t_small_rounds, t_big_norounds], clubs, comps)
+        self.assertEqual(c2[1][0], "Big Domestic League")
+        self.assertEqual(t2[1001][0], "Big Domestic League")
+
+        # _extract_league_table_context skips cups & short state tables and applies same tiebreak
+        c_ctx, t_ctx = build_moneyball._extract_league_table_context(
+            [svenska_cupen, state_champ, t_small_rounds, t_big_norounds],
+            clubs,
+            comp_rules=[
+                SimpleNamespace(competition_id=3, fixtures_per_club=11, relegation_places=2, promotion_places=0, playoff_places=0),
+                SimpleNamespace(competition_id=4, fixtures_per_club=30, relegation_places=2, promotion_places=0, playoff_places=0),
+                SimpleNamespace(competition_id=5, fixtures_per_club=30, relegation_places=2, promotion_places=0, playoff_places=0),
+            ],
+        )
+        self.assertEqual(c_ctx[1]["comp_id"], 5)
+        self.assertEqual(t_ctx[1001]["comp_id"], 5)
+
+    def test_robust_league_avg_rep_and_loaded_leagues(self) -> None:
+        # 10 clubs with extreme top/bottom outliers -> 10% two-sided trimmed mean drops 1000 & 9900
+        clubs = {
+            cid: SimpleNamespace(uid=cid, nation_id=1, gender=SimpleNamespace(raw=0), reputation=rep)
+            for cid, rep in enumerate([1000, 6000, 6100, 6200, 6300, 6400, 6500, 6600, 6700, 9900], start=1)
+        }
+        resolved = {cid: ("Ligue 1", "16") for cid in range(1, 11)}
+        # Add 8-club league (uses median) + 2-club tiny league on a >=20 club save (excluded from loaded)
+        for cid, rep in zip(range(11, 19), [5000, 5100, 5200, 5300, 5400, 5500, 5600, 9000]):
+            clubs[cid] = SimpleNamespace(uid=cid, nation_id=2, gender=SimpleNamespace(raw=0), reputation=rep)
+            resolved[cid] = ("Championship", "12")
+        for cid, rep in zip((19, 20), (3000, 3200)):
+            clubs[cid] = SimpleNamespace(uid=cid, nation_id=3, gender=SimpleNamespace(raw=0), reputation=rep)
+            resolved[cid] = ("Tiny League", "99")
+
+        loaded, nat_map, med = build_moneyball._compute_loaded_leagues(clubs, {}, resolved)
+        self.assertIn("Ligue 1", loaded)
+        self.assertEqual(loaded["Ligue 1"]["tier_source"], "trimmed_mean")
+        self.assertEqual(loaded["Ligue 1"]["rep"], 6350.0)
+        self.assertIn("Championship", loaded)
+        self.assertEqual(loaded["Championship"]["tier_source"], "median")
+        self.assertEqual(loaded["Championship"]["rep"], 5350.0)
+        self.assertNotIn("Tiny League", loaded)
+        self.assertEqual(nat_map["Ligue 1"], 1)
+        self.assertEqual(med, 5850.0)
+
+    def test_other_proxy_hierarchy_reserves_and_free_agent(self) -> None:
+        # Build >=20 resolved clubs across 2 loaded leagues (England >=12 clubs, Spain >=8 clubs)
+        # plus unloaded clubs covering all 4 proxy tiers + reserve + free agent.
+        clubs: dict[int, SimpleNamespace] = {}
+        club_reps: dict[int, int] = {}
+        resolved: dict[int, tuple[str, str]] = {}
+        for cid in range(1, 13):
+            clubs[cid] = SimpleNamespace(uid=cid, unique_id=cid, name=f"Eng {cid}", short_name=f"E{cid}", nation_id=1, reputation=6000)
+            club_reps[cid] = 6000
+            resolved[cid] = ("Championship", "12")
+        for cid in range(13, 21):
+            clubs[cid] = SimpleNamespace(uid=cid, unique_id=cid, name=f"Esp {cid}", short_name=f"S{cid}", nation_id=2, reputation=7000)
+            club_reps[cid] = 7000
+            resolved[cid] = ("La Liga", "20")
+
+        # 301: Netherlands (Other) club with hist_comp (Eredivisie, >=8 clubs)
+        # 302: England (Other) club with club_rep=7500 -> capped by loaded_nat_cap (6000 - 250 = 5750)
+        # 303/304/305: Saudi Arabia unloaded nation with peers (top18 vs nat_lower)
+        # 306: Solo nation club with club_rep=4100 -> club_fallback
+        # 307: Solo nation club with club_rep=0 -> none
+        clubs[301] = SimpleNamespace(uid=301, unique_id=301, name="Feyenoord", short_name="Feyenoord", nation_id=3, reputation=7742)
+        club_reps[301] = 7742
+        clubs[302] = SimpleNamespace(uid=302, unique_id=302, name="NonLeague Rich", short_name="NLR", nation_id=1, reputation=7500)
+        club_reps[302] = 7500
+        for cid, rep in (*((303, 9177), (304, 7000)), *((310 + i, 5500 + i * 50) for i in range(16)), (305, 3000)):
+            clubs[cid] = SimpleNamespace(uid=cid, unique_id=cid, name=f"KSA {cid}", short_name=f"K{cid}", nation_id=4, reputation=rep)
+            club_reps[cid] = rep
+        clubs[306] = SimpleNamespace(uid=306, unique_id=306, name="Solo Rich", short_name="SR", nation_id=5, reputation=4100)
+        club_reps[306] = 4100
+        clubs[307] = SimpleNamespace(uid=307, unique_id=307, name="Solo Zero", short_name="SZ", nation_id=6, reputation=0)
+        club_reps[307] = 0
+
+        # 8 Dutch clubs with history in comp_ref=500 ("Eredivisie") so hist_comp_rep[(500, 2029)] >= 8 clubs
+        hist_rows = []
+        for idx in range(8):
+            hcid = 400 + idx if idx > 0 else 301
+            if hcid not in clubs:
+                clubs[hcid] = SimpleNamespace(uid=hcid, unique_id=hcid, name=f"NL {hcid}", short_name=f"NL{hcid}", nation_id=3, reputation=5800)
+                club_reps[hcid] = 5800
+            hist_rows.append(SimpleNamespace(
+                player_uid=8000 + idx, club_uid=hcid, team_slot=0, season_year=2029,
+                kind="league", minutes=1000, competition_reference=500,
+                starts=10, substitute_appearances=0, rated_appearances=10, average_rating=7.0,
+                goals=1, assists=1, non_penalty_expected_goals=1.0, expected_assists=1.0,
+            ))
+        comps_by_id = {500: SimpleNamespace(id=500, database_id=500, name="Eredivisie")}
+        hist_club_comp, hist_comp_rep = build_moneyball._compute_hist_comp_context(hist_rows, clubs, comps_by_id, club_reps)
+
+        def make_pl(uid: int, cid: int | None, tslot: int = 0, tid: int | None = None) -> SimpleNamespace:
+            return SimpleNamespace(
+                uid=uid, unique_id=uid, name=f"P{uid}", age=23, height_cm=180, nation_id=1,
+                left_foot=10, right_foot=20, natural_positions=("STC",), accomplished_positions=(),
+                club_uid=cid, club_name="C", club_short_name="C", club_reputation=club_reps.get(cid, 0) if cid else 0,
+                team_id=tid or cid, team_slot=tslot, team_club_uid=None, team_club_name=None,
+                on_loan=False, loan_parent_club_name=None, transfer_value=1000000, transfer_value_state="ok",
+                contract=SimpleNamespace(wage=5000, end=date(2031, 6, 30), squad_status=None, clauses=()),
+            )
+
+        players = {
+            1: make_pl(1, 1),             # Loaded Championship
+            2: make_pl(2, 301),           # Other -> hist_comp (Eredivisie)
+            3: make_pl(3, 302),           # Other -> loaded_nat_cap (5750)
+            4: make_pl(4, 303),           # Other -> nat_top
+            5: make_pl(5, 305),           # Other -> nat_lower
+            6: make_pl(6, 306),           # Other -> club_fallback
+            7: make_pl(7, 307),           # Other -> none
+            8: make_pl(8, 1, tslot=1, tid=9001),  # Reserve bucket (England Reserves)
+            9: make_pl(9, 13, tslot=1, tid=9002), # Reserve team playing in loaded Championship
+            10: make_pl(10, None),        # Free Agent
+        }
+        raw_tpl = {field: 10.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+        raw_tpl.update({"minutes": 900.0, "starts": 10.0, "substitute_appearances": 0.0, "_rating_sum": 70.0, "_rating_apps": 10.0})
+        snapshot = {
+            "game_date": date(2030, 5, 1),
+            "season_end_year": 2031,
+            "season_start_year": 2030,
+            "clubs_by_uid": clubs,
+            "club_reps": club_reps,
+            "nations_by_id": {1: "England", 2: "Spain", 3: "Netherlands", 4: "Saudi Arabia", 5: "Solo", 6: "Blank"},
+            "comps_by_id": comps_by_id,
+            "resolved_leagues": resolved,
+            "resolved_team_leagues": {9002: ("Championship", "12")},
+            "comp_id_to_league": {},
+            "hist_club_comp": hist_club_comp,
+            "hist_comp_rep": hist_comp_rep,
+            "players_by_uid": players,
+            "stats_agg": {uid: dict(raw_tpl) for uid in players},
+            "managed_uid": "1",
+        }
+        pool, _, _, _ = build_moneyball._build_player_records(snapshot)
+        by_uid = {r["uid"]: r for r in pool["ST"]}
+        build_moneyball._score_groups(
+            pool,
+            league_translation=snapshot["league_translation"],
+            loaded_median_rep=snapshot["loaded_median_rep"],
+        )
+
+        self.assertEqual(by_uid["1"]["league_tier"], "loaded")
+        self.assertEqual(by_uid["1"]["league_avg_rep"], 6000.0)
+        self.assertEqual(by_uid["1"]["league_rep_source"], "loaded")
+
+        # (Other) never leaks raw club_rep into league_avg_rep
+        self.assertEqual(by_uid["2"]["league_tier"], "other")
+        self.assertIsNone(by_uid["2"]["league_avg_rep"])
+        self.assertEqual(by_uid["2"]["league_rep_source"], "hist_comp")
+        self.assertEqual(by_uid["2"]["inferred_league"], "Eredivisie")
+        self.assertLess(by_uid["2"]["league_rep_proxy"], 7000.0)
+
+        self.assertEqual(by_uid["3"]["league_rep_source"], "loaded_nat_cap")
+        self.assertEqual(by_uid["3"]["league_rep_proxy"], 5750.0)
+        self.assertIsNone(by_uid["3"]["league_avg_rep"])
+
+        self.assertEqual(by_uid["4"]["league_rep_source"], "nat_top")
+        self.assertEqual(by_uid["5"]["league_rep_source"], "nat_lower")
+        self.assertLess(by_uid["5"]["league_rep_proxy"], by_uid["4"]["league_rep_proxy"])
+
+        self.assertEqual(by_uid["6"]["league_rep_source"], "club_fallback")
+        self.assertEqual(by_uid["6"]["league_rep_proxy"], 4100.0)
+
+        self.assertEqual(by_uid["7"]["league_rep_source"], "none")
+        self.assertIsNone(by_uid["7"]["league_rep_proxy"])
+        self.assertIsNone(by_uid["7"]["proj_league_score"])
+        self.assertIsNone(by_uid["7"]["strength_adj_score"])
+
+        self.assertEqual(by_uid["8"]["league_tier"], "reserves")
+        self.assertIsNone(by_uid["8"]["league_avg_rep"])
+        self.assertIsNone(by_uid["8"]["proj_league_score"])
+
+        self.assertEqual(by_uid["9"]["league_tier"], "loaded")
+        self.assertEqual(by_uid["9"]["league_avg_rep"], 6000.0)
+        self.assertEqual(by_uid["9"]["club_rep"], 0)
+        self.assertIsNotNone(by_uid["9"]["proj_league_score"])
+
+        self.assertEqual(by_uid["10"]["league_tier"], "free_agent")
+        self.assertIsNone(by_uid["10"]["league_avg_rep"])
+        self.assertIsNone(by_uid["10"]["league_rep_proxy"])
+        self.assertIsNone(by_uid["10"]["proj_league_score"])
+
+    def test_quick_me_masking_none_vs_zero_and_scoring_exclusion(self) -> None:
+        # Club 1 (loaded): 4 outfield players, player 102 has real 0.0 pressures_completed
+        # Club 2 (other, median distance < 6.5 km): 4 outfield + 1 GK -> all Quick-ME keys masked to None
+        # Club 3 (other, median distance >= 6.5 km, co-zero pressures): only pressures + pressure_pct masked
+        clubs = {
+            1: SimpleNamespace(uid=1, unique_id=1, name="Loaded FC", short_name="Loaded", nation_id=1, reputation=6000),
+            2: SimpleNamespace(uid=2, unique_id=2, name="NoTrack FC", short_name="NoTrack", nation_id=2, reputation=4000),
+            3: SimpleNamespace(uid=3, unique_id=3, name="Partial FC", short_name="Partial", nation_id=2, reputation=4500),
+        }
+        players: dict[int, SimpleNamespace] = {}
+        stats_agg: dict[int, dict[str, float]] = {}
+
+        def add_player(uid: int, cid: int, pos: str, dist: float, p_att: float, p_cmp: float, inter: float, blk: float, hdr: float, aer: float) -> None:
+            players[uid] = SimpleNamespace(
+                uid=uid, unique_id=uid, name=f"P{uid}", age=24, height_cm=180, nation_id=1,
+                left_foot=10, right_foot=20, natural_positions=(pos,), accomplished_positions=(),
+                club_uid=cid, club_name="C", club_short_name="C", club_reputation=clubs[cid].reputation,
+                team_id=cid, team_slot=0, team_club_uid=None, team_club_name=None,
+                on_loan=False, loan_parent_club_name=None, transfer_value=1000000, transfer_value_state="ok",
+                contract=SimpleNamespace(wage=5000, end=date(2031, 6, 30), squad_status=None, clauses=()),
+            )
+            raw = {field: 10.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            raw.update({
+                "minutes": 900.0, "starts": 10.0, "substitute_appearances": 0.0,
+                "_rating_sum": 70.0, "_rating_apps": 10.0,
+                "passes_attempted": 300.0, "passes_completed": 250.0,
+                "tackles_attempted": 20.0, "tackles_completed": 15.0,
+                "distance_km": dist * 10.0, "pressures_attempted": p_att, "pressures_completed": p_cmp,
+                "interceptions": inter, "blocks": blk, "headers_won": hdr, "aerial_challenges_attempted": aer,
+            })
+            stats_agg[uid] = raw
+
+        for idx in range(4):
+            add_player(101 + idx, 1, "MC", 11.0, 100.0 if idx != 1 else 0.0, 30.0 if idx != 1 else 0.0, 12.0, 4.0, 10.0, 20.0)
+            add_player(201 + idx, 2, "MC", 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            add_player(301 + idx, 3, "MC", 10.5, 0.0, 0.0, 10.0, 3.0, 8.0, 16.0)
+        add_player(205, 2, "GK", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+        snapshot = {
+            "game_date": date(2030, 5, 1),
+            "season_end_year": 2031,
+            "season_start_year": 2030,
+            "clubs_by_uid": clubs,
+            "club_reps": {1: 6000, 2: 4000, 3: 4500},
+            "nations_by_id": {1: "England", 2: "Unloaded"},
+            "resolved_leagues": {1: ("Premier League", "11")},
+            "players_by_uid": players,
+            "stats_agg": stats_agg,
+            "managed_uid": "1",
+        }
+        pool, squad, _, _ = build_moneyball._build_player_records(snapshot)
+        build_moneyball._score_groups(pool, squad)
+        cm_by_uid = {r["uid"]: r for r in pool["CM"]}
+        gk_by_uid = {r["uid"]: r for r in pool["GK"]}
+
+        # Loaded club keeps real 0.0 and known non-zero distinct
+        self.assertTrue(cm_by_uid["101"]["tracking_reliable"])
+        self.assertTrue(cm_by_uid["102"]["tracking_reliable"])
+        self.assertEqual(cm_by_uid["102"]["pressures_cmp_p90"], 0.0)
+        self.assertIsNotNone(cm_by_uid["102"]["pct_pressures_cmp_p90"])
+        self.assertGreater(cm_by_uid["101"]["pressures_cmp_p90"], 0.0)
+
+        # Untracked club (< 6.5 km) masks 12+5+11 keys to None (including GK), keeps non-Quick-ME
+        for u in ("201", "202"):
+            r = cm_by_uid[u]
+            self.assertFalse(r["tracking_reliable"])
+            self.assertIsNone(r["distance_p90"])
+            self.assertIsNone(r["pressures_cmp_p90"])
+            self.assertIsNone(r["pct_pressures_cmp_p90"])
+            self.assertIsNone(r["def_actions_p90"])
+            self.assertIsNone(r["adj_def_actions_p90"])
+            self.assertIsNone(r["padj_interceptions_p90"])
+            self.assertIsNone(r["padj_def_actions_p90"])
+            self.assertIsNone(r["headers_lost_p90"])
+            self.assertIsNone(r["headers_won_pct"])
+            self.assertIsNotNone(r["tackles_cmp_p90"])
+            self.assertIsNotNone(r["score_overall"])
+        self.assertFalse(gk_by_uid["205"]["tracking_reliable"])
+        self.assertIsNone(gk_by_uid["205"]["poss_lost_p90"])
+
+        # Partial club (>= 6.5 km, co-zero pressures): pressures & pressure_pct masked, headers kept
+        self.assertFalse(cm_by_uid["301"]["tracking_reliable"])
+        self.assertIsNone(cm_by_uid["301"]["pressures_cmp_p90"])
+        self.assertIsNone(cm_by_uid["301"]["pressure_pct"])
+        self.assertIsNotNone(cm_by_uid["301"]["interceptions_p90"])
+
+    def test_reanchored_strength_adj_score_and_score_within_lg(self) -> None:
+        def make_st(uid: str, lg: str, tier: str, rep: float | None, proxy: float | None, crep: int, xg: float) -> dict[str, Any]:
+            row: dict[str, Any] = {
+                "uid": uid, "name": f"S{uid}", "minutes": 1000, "is_hull": uid == "1",
+                "league": lg, "league_tier": tier, "league_avg_rep": rep, "league_rep_proxy": proxy,
+                "club_rep": crep, "club_ppg": 1.5, "age": 24,
+            }
+            for k, _, _ in build_moneyball.POSITION_METRICS["ST"]:
+                row[k] = xg if k == "npxg_p90" else 1.0
+            return row
+
+        pool_st = [
+            *[make_st(str(i), "Premier League", "loaded", 7600.0, 7600.0, 7600, 0.2 + 0.1 * i) for i in range(1, 7)],
+            make_st("7", "Cymru Premier", "loaded", 2200.0, 2200.0, 2200, 0.5),
+            make_st("8", "Free Agent", "free_agent", None, None, 0, 0.5),
+        ]
+        squad = [dict(pool_st[0])]
+        build_moneyball._score_groups({"ST": pool_st}, squad, loaded_median_rep=6000.0)
+        by_uid = {r["uid"]: r for r in pool_st}
+
+        # Premier League has 6 rows >= 5 -> score_within_lg populated; Cymru has 1 < 5 -> None; Free Agent -> None
+        self.assertIsNotNone(by_uid["1"]["score_within_lg"])
+        self.assertIsNotNone(squad[0]["score_within_lg"])
+        self.assertIsNone(by_uid["7"]["score_within_lg"])
+        self.assertIsNone(by_uid["8"]["score_within_lg"])
+        # Re-anchored around 6000: PL gets positive boost, Free Agent gets None
+        self.assertGreater(by_uid["1"]["strength_adj_score"], by_uid["1"]["score_overall"])
+        self.assertIsNone(by_uid["8"]["strength_adj_score"])
+
+    def test_aggregate_career_history_competition_reference(self) -> None:
+        clubs = {10: SimpleNamespace(uid=10, name="Club A", short_name="Club A", nation_id=1, reputation=6000, gender=SimpleNamespace(raw=0))}
+        comps = {77: SimpleNamespace(id=77, database_id=100, name="Championship")}
+        hist_rows = [
+            SimpleNamespace(
+                player_uid=1, club_uid=10, team_slot=0, season_year=2028, kind="league",
+                minutes=1200, competition_reference=77, starts=14, substitute_appearances=0,
+                rated_appearances=14, average_rating=7.1, goals=4, assists=2,
+                non_penalty_expected_goals=3.5, expected_assists=1.5,
+            ),
+            SimpleNamespace(
+                player_uid=2, club_uid=10, team_slot=0, season_year=2028, kind="league",
+                minutes=900, competition_reference=65535, starts=10, substitute_appearances=0,
+                rated_appearances=10, average_rating=6.8, goals=1, assists=1,
+                non_penalty_expected_goals=1.0, expected_assists=1.0,
+            ),
+        ]
+        agg = build_moneyball._aggregate_career_history(
+            hist_rows, clubs, 2030, comps_by_id=comps, hist_comp_rep={(77, 2029): 5950.0}
+        )
+        self.assertEqual(agg[1][0]["competition_reference"], 77)
+        self.assertEqual(agg[1][0]["competition_name"], "Championship")
+        self.assertEqual(agg[1][0]["competition_rep"], 5950.0)
+        self.assertEqual(agg[1][0]["team_slot"], 0)
+        self.assertIsNone(agg[2][0]["competition_reference"])
+        self.assertEqual(agg[2][0]["competition_name"], "")
+        self.assertIsNone(agg[2][0]["competition_rep"])
+
 
 class ServerUnitTests(unittest.TestCase):
     def test_parse_config_records_xml_and_fallback(self) -> None:
@@ -1914,64 +2300,166 @@ class ServerUnitTests(unittest.TestCase):
         self.assertEqual(build_moneyball._parse_nation_tad(five_str), {5: ["Algeria", "Algeria"]})
 
     def test_league_translation_fit_and_metric_qa(self) -> None:
-        # 1. Empirical slope calibration from cross-league transfer pairs
-        resolved_leagues = {
-            10: ("League One", "10"),
-            20: ("Premier League", "20"),
+        # 1. Empirical v2 prior-ridge fit from loaded historical + current seasons (both step-up & step-down)
+        players_by_uid = {
+            101: SimpleNamespace(uid=101, natural_positions=("STC",)),
+            102: SimpleNamespace(uid=102, natural_positions=("MC",)),
+            103: SimpleNamespace(uid=103, natural_positions=("GK",)),
         }
-        league_avg_rep = {
-            "League One": 5500.0,
-            "Premier League": 8000.0,
+        clubs_by_uid = {
+            10: SimpleNamespace(uid=10, reputation=4900),
+            20: SimpleNamespace(uid=20, reputation=6100),
+            30: SimpleNamespace(uid=30, reputation=7600),
         }
+        club_reps = {10: 4900, 20: 6100, 30: 7600}
+        loaded_comp_ids = {101, 102, 103}
+        comp_id_to_league = {101: "League One", 102: "Championship", 103: "Premier League"}
+        resolved_leagues = {10: ("League One", "10"), 20: ("Championship", "20"), 30: ("Premier League", "30")}
+        league_avg_rep = {"League One": 4800.0, "Championship": 6000.0, "Premier League": 7600.0}
+
         career_history = {
             101: [
+                {
+                    "year": 2028,
+                    "club": "Town",
+                    "club_uid": 10,
+                    "team_slot": 0,
+                    "competition_reference": 101,
+                    "competition_name": "League One",
+                    "competition_rep": 4800.0,
+                    "minutes": 1800,
+                    "avg_rating": 7.40,
+                    "npxg_xa_p90": 0.60,
+                },
+                {
+                    "year": 2029,
+                    "club": "City",
+                    "club_uid": 20,
+                    "team_slot": 0,
+                    "competition_reference": 102,
+                    "competition_name": "Championship",
+                    "competition_rep": 6000.0,
+                    "minutes": 1800,
+                    "avg_rating": 7.05,
+                    "npxg_xa_p90": 0.42,
+                },
+            ],
+            102: [
+                # Step-down pair + reserve row (team_slot=1 must be ignored)
+                {
+                    "year": 2028,
+                    "club": "Reserve B",
+                    "club_uid": 10,
+                    "team_slot": 1,
+                    "competition_reference": 101,
+                    "competition_name": "League One",
+                    "competition_rep": 4800.0,
+                    "minutes": 1200,
+                    "avg_rating": 7.50,
+                    "npxg_xa_p90": 0.50,
+                },
+                {
+                    "year": 2029,
+                    "club": "Premier",
+                    "club_uid": 30,
+                    "team_slot": 0,
+                    "competition_reference": 103,
+                    "competition_name": "Premier League",
+                    "competition_rep": 7600.0,
+                    "minutes": 1600,
+                    "avg_rating": 6.65,
+                    "npxg_xa_p90": 0.22,
+                },
+            ],
+            103: [
                 {
                     "year": 2029,
                     "club": "Town",
                     "club_uid": 10,
-                    "minutes": 1800,
-                    "avg_rating": 7.40,
-                    "npxg_xa_p90": 0.60,
-                }
-            ]
+                    "team_slot": 0,
+                    "competition_reference": 101,
+                    "competition_name": "League One",
+                    "competition_rep": 4800.0,
+                    "minutes": 2000,
+                    "avg_rating": 7.10,
+                    "npxg_xa_p90": 0.02,
+                },
+            ],
         }
         current_by_uid = {
             101: {
                 "uid": "101",
                 "league": "Premier League",
-                "league_avg_rep": 8000.0,
+                "league_tier": "loaded",
+                "league_avg_rep": 7600.0,
+                "club_rep": 7600,
                 "minutes": 1800,
-                "avg_rating": 6.90,
-                "npxg_xa_p90": 0.36,
-            }
+                "avg_rating": 6.85,
+                "npxg_xa_p90": 0.34,
+            },
+            102: {
+                "uid": "102",
+                "league": "Championship",
+                "league_tier": "loaded",
+                "league_avg_rep": 6000.0,
+                "club_rep": 6100,
+                "minutes": 1800,
+                "avg_rating": 7.00,
+                "npxg_xa_p90": 0.30,
+            },
+            103: {
+                "uid": "103",
+                "league": "Premier League",
+                "league_tier": "loaded",
+                "league_avg_rep": 7600.0,
+                "club_rep": 7600,
+                "minutes": 1800,
+                "avg_rating": 6.80,
+                "npxg_xa_p90": 0.01,
+            },
         }
         model = build_moneyball._fit_league_translation_model(
             managed_league="Premier League",
-            managed_league_avg_rep=8000.0,
-            managed_rep=7800,
+            managed_league_avg_rep=7600.0,
+            managed_rep=7600,
             career_history=career_history,
             current_by_uid=current_by_uid,
             current_start_year=2030,
             resolved_leagues=resolved_leagues,
             league_avg_rep=league_avg_rep,
+            players_by_uid=players_by_uid,
+            clubs_by_uid=clubs_by_uid,
+            club_reps=club_reps,
+            loaded_comp_ids=loaded_comp_ids,
+            comp_id_to_league=comp_id_to_league,
         )
+        self.assertEqual(model["model_version"], 2)
         self.assertEqual(model["target_league"], "Premier League")
-        self.assertEqual(model["target_rep"], 8000.0)
-        self.assertEqual(model["sample_transfers"], 1)
-        self.assertLess(model["rating_slope"], 0.0)
-        self.assertLess(model["output_log_slope"], 0.0)
-        self.assertLess(model["score_slope"], 0.0)
+        self.assertEqual(model["target_rep"], 7600.0)
+        self.assertEqual(model["sample_transfers"], 4)
+        self.assertEqual(model["rating_transfers"], 4)
+        self.assertEqual(model["output_transfers"], 3)  # GK excluded from gx_model
+        self.assertIn("score_model", model)
+        self.assertEqual(set(model["score_model"]["dk_by_fam"]), {"ATT", "MID", "DEF", "GK"})
+        self.assertIn("rating_model", model)
+        self.assertIn("lg_pos_means", model["rating_model"])
+        self.assertEqual(model["gx_model"]["eps"], 0.03)
+        self.assertNotIn("GK", model["gx_model"]["pos_means"])
 
-        # 2. Metric QA: unavailable rep/metric vs real zero vs step-up vs same-league vs step-down
+        # 2. Metric QA (AGENTS.md): unavailable rep/metric vs real zero vs GK vs same-league vs monotonic ordering
         r_missing_rep = {
             "league": "Other",
+            "league_tier": "other",
             "league_avg_rep": None,
-            "club_rep": 0,
+            "league_rep_proxy": None,
+            "club_rep": 9000,
+            "positions": "STC",
+            "minutes": 1800,
             "score_overall": 75.0,
             "npxg_xa_p90": 0.45,
             "avg_rating": 7.20,
         }
-        build_moneyball._project_record_to_league(r_missing_rep, model)
+        build_moneyball._project_record_to_league(r_missing_rep, model, pos_group="ST")
         self.assertIsNone(r_missing_rep["proj_league_score"])
         self.assertIsNone(r_missing_rep["proj_league_delta"])
         self.assertIsNone(r_missing_rep["proj_npxg_xa_p90"])
@@ -1979,72 +2467,96 @@ class ServerUnitTests(unittest.TestCase):
 
         r_missing_gx = {
             "league": "League One",
-            "league_avg_rep": 5500.0,
-            "club_rep": 5500,
+            "league_tier": "loaded",
+            "league_avg_rep": 4800.0,
+            "club_rep": 4800,
+            "positions": "STC",
+            "minutes": 1800,
             "score_overall": 75.0,
             "npxg_xa_p90": None,
             "avg_rating": None,
         }
-        build_moneyball._project_record_to_league(r_missing_gx, model)
+        build_moneyball._project_record_to_league(r_missing_gx, model, pos_group="ST")
         self.assertIsNotNone(r_missing_gx["proj_league_score"])
         self.assertIsNone(r_missing_gx["proj_npxg_xa_p90"])
         self.assertIsNone(r_missing_gx["proj_avg_rating"])
 
         r_real_zero = {
             "league": "League One",
-            "league_avg_rep": 5500.0,
-            "club_rep": 5500,
+            "league_tier": "loaded",
+            "league_avg_rep": 4800.0,
+            "club_rep": 4800,
+            "positions": "STC",
+            "minutes": 1800,
             "score_overall": 75.0,
             "npxg_xa_p90": 0.0,
             "avg_rating": 7.20,
         }
-        build_moneyball._project_record_to_league(r_real_zero, model)
+        build_moneyball._project_record_to_league(r_real_zero, model, pos_group="ST")
         self.assertEqual(r_real_zero["proj_npxg_xa_p90"], 0.0)
         self.assertLess(r_real_zero["proj_league_score"], 75.0)
         self.assertLess(r_real_zero["proj_league_delta"], 0.0)
         self.assertLess(r_real_zero["proj_avg_rating"], 7.20)
 
-        r_step_up = {
+        r_gk = {
             "league": "League One",
-            "league_avg_rep": 5500.0,
-            "club_rep": 5500,
-            "score_overall": 80.0,
-            "npxg_xa_p90": 0.60,
-            "avg_rating": 7.30,
+            "league_tier": "loaded",
+            "league_avg_rep": 4800.0,
+            "club_rep": 4800,
+            "positions": "GK",
+            "minutes": 1800,
+            "score_overall": 65.0,
+            "npxg_xa_p90": 0.04,
+            "avg_rating": 7.00,
         }
-        build_moneyball._project_record_to_league(r_step_up, model)
-        self.assertLess(r_step_up["proj_league_score"], 80.0)
-        self.assertLess(r_step_up["proj_npxg_xa_p90"], 0.60)
-        self.assertGreater(r_step_up["proj_npxg_xa_p90"], 0.0)
-        self.assertLess(r_step_up["proj_avg_rating"], 7.30)
+        build_moneyball._project_record_to_league(r_gk, model, pos_group="GK")
+        self.assertEqual(r_gk["proj_npxg_xa_p90"], 0.04)
 
         r_same_league = {
             "league": "Premier League",
-            "league_avg_rep": 8000.0,
-            "club_rep": 8000,
+            "league_tier": "loaded",
+            "league_avg_rep": 7600.0,
+            "club_rep": 7600,
+            "positions": "STC",
+            "minutes": 1800,
             "score_overall": 80.0,
             "npxg_xa_p90": 0.60,
             "avg_rating": 7.30,
         }
-        build_moneyball._project_record_to_league(r_same_league, model)
+        build_moneyball._project_record_to_league(r_same_league, model, pos_group="ST")
         self.assertEqual(r_same_league["proj_league_score"], 80.0)
         self.assertEqual(r_same_league["proj_league_delta"], 0.0)
         self.assertEqual(r_same_league["proj_npxg_xa_p90"], 0.60)
         self.assertEqual(r_same_league["proj_avg_rating"], 7.30)
 
-        r_step_down = {
-            "league": "Super League",
-            "league_avg_rep": 9000.0,
-            "club_rep": 9000,
-            "score_overall": 70.0,
-            "npxg_xa_p90": 0.40,
-            "avg_rating": 7.00,
-        }
-        build_moneyball._project_record_to_league(r_step_down, model)
-        self.assertGreater(r_step_down["proj_league_score"], 70.0)
-        self.assertGreater(r_step_down["proj_league_delta"], 0.0)
-        self.assertGreater(r_step_down["proj_npxg_xa_p90"], 0.40)
-        self.assertGreater(r_step_down["proj_avg_rating"], 7.00)
+        # Monotonic target ordering across weaker < same-rep < stronger targets (without same-league identity override)
+        def proj_to_rep(target_rep: float) -> dict[str, Any]:
+            rec = {
+                "league": "Championship",
+                "league_tier": "loaded",
+                "league_avg_rep": 6000.0,
+                "club_rep": 6000,
+                "positions": "STC",
+                "minutes": 1800,
+                "score_overall": 60.0,
+                "npxg_xa_p90": 0.40,
+                "avg_rating": 7.05,
+            }
+            t_model = dict(model)
+            t_model["target_league"] = f"Target_{int(target_rep)}"
+            t_model["target_rep"] = target_rep
+            build_moneyball._project_record_to_league(rec, t_model, pos_group="ST")
+            return rec
+
+        p_weaker = proj_to_rep(4500.0)
+        p_mid = proj_to_rep(6000.0)
+        p_stronger = proj_to_rep(8000.0)
+        self.assertGreater(p_weaker["proj_league_score"], p_mid["proj_league_score"])
+        self.assertGreater(p_mid["proj_league_score"], p_stronger["proj_league_score"])
+        self.assertGreater(p_weaker["proj_npxg_xa_p90"], p_mid["proj_npxg_xa_p90"])
+        self.assertGreater(p_mid["proj_npxg_xa_p90"], p_stronger["proj_npxg_xa_p90"])
+        self.assertGreater(p_weaker["proj_avg_rating"], p_mid["proj_avg_rating"])
+        self.assertGreater(p_mid["proj_avg_rating"], p_stronger["proj_avg_rating"])
 
 
 if __name__ == "__main__":

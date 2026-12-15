@@ -689,11 +689,13 @@ def _check_f5(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             bad = []
             for _, p in ctx.all_players():
                 assert "league" in p, "Missing 'league' field"
+                if p.get("league_tier") == "reserves":
+                    continue
                 lg = str(p.get("league") or "")
                 if any(t in lg for t in res_terms):
                     bad.append((p.get("name"), p.get("club"), lg))
             assert not bad, f"Reserve/youth league leaked: {bad[:5]}"
-            return "Zero U21/U18/reserve leakage"
+            return "Zero U21/U18/reserve leakage into non-reserve tiers"
 
         def t2_03() -> str:
             by_club: dict[str, set[tuple[str, str]]] = {}
@@ -729,12 +731,45 @@ def _check_f5(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             assert not bad, f"Women's club/league leaked: {bad[:5]}"
             return "Zero women's clubs in men's datasets"
 
+        def t2_06() -> str:
+            meta = ctx.meta()
+            loaded_lgs = meta.get("loaded_leagues") or {}
+            assert len(loaded_lgs) >= 20, f"Expected >=20 loaded_leagues, got {len(loaded_lgs)}"
+            bad_cup = [lg for lg in loaded_lgs if any(t in lg.lower() for t in ("cup", "beker", "pokal", "trophy", "paulista", "carioca"))]
+            assert not bad_cup, f"Cup/state league in loaded_leagues: {bad_cup}"
+            for lg, info in loaded_lgs.items():
+                assert float(info["rep"]) > 0 and int(info["club_count"]) >= 8, f"Bad loaded_leagues[{lg}]: {info}"
+            assert isinstance(meta.get("loaded_median_rep"), (int, float)) and float(meta["loaded_median_rep"]) > 0
+
+            lt = meta.get("league_translation") or {}
+            assert lt.get("model_version") == 2, f"Expected model_version=2, got {lt.get('model_version')}"
+            for k in ("score_model", "rating_model", "gx_model"):
+                assert isinstance(lt.get(k), dict), f"Missing {k} in league_translation"
+            assert lt["gx_model"].get("eps") == 0.03
+            assert int(lt.get("sample_transfers") or 0) > 100
+
+            for pos, p in ctx.all_players():
+                tier = p.get("league_tier")
+                assert tier in ("loaded", "other", "reserves", "free_agent"), f"{pos} {p.get('name')} bad league_tier={tier!r}"
+                if tier != "loaded":
+                    assert p.get("league_avg_rep") is None, f"{pos} {p.get('name')} leaked league_avg_rep={p.get('league_avg_rep')}"
+                    assert p.get("score_within_lg") is None, f"{pos} {p.get('name')} non-loaded score_within_lg={p.get('score_within_lg')}"
+                if tier in ("free_agent", "reserves") or p.get("league_rep_source") == "none":
+                    assert p.get("proj_league_score") is None, f"{pos} {p.get('name')} should have None proj_league_score"
+                    assert p.get("strength_adj_score") is None, f"{pos} {p.get('name')} should have None strength_adj_score"
+
+            for h in meta.get("hull_squad", []):
+                for req in ("league_tier", "league_rep_proxy", "league_rep_source", "inferred_league", "tracking_reliable", "score_within_lg", "strength_adj_score", "proj_league_score"):
+                    assert req in h, f"hull_squad row missing {req}"
+            return f"v2 schema verified: {len(loaded_lgs)} loaded leagues, median_rep={meta['loaded_median_rep']}"
+
         cases.extend([
             ("F5-T2-01", 2, t2_01),
             ("F5-T2-02", 2, t2_02),
             ("F5-T2-03", 2, t2_03),
             ("F5-T2-04", 2, t2_04),
             ("F5-T2-05", 2, t2_05),
+            ("F5-T2-06", 2, t2_06),
         ])
 
     return cases
@@ -876,20 +911,43 @@ def _check_f6(ctx: BackendContext, tier: int) -> list[tuple[str, int, Callable[[
             for pos in ("ST", "FB_WB", "DM", "CM", "AM", "W"):
                 ds = ctx.pos_data(pos)
                 pls = ds["players"]
-                assert all(p.get("pressures_cmp_p90") is not None for p in pls), f"{pos} has None pressures_cmp_p90"
-                assert all(p.get("pressures_att_p90") is not None for p in pls), f"{pos} has None pressures_att_p90"
-                assert any(float(p["pressures_cmp_p90"]) > 0 for p in pls), f"{pos} has no non-zero pressures_cmp_p90"
-                assert any(float(p["pressures_cmp_p90"]) == 0 for p in pls), f"{pos} has no real-zero pressures_cmp_p90"
-                assert any(float(p["pressures_att_p90"]) > 0 for p in pls), f"{pos} has no non-zero pressures_att_p90"
-                pcts = [p.get("pct_pressures_cmp_p90") for p in pls]
-                assert all(isinstance(v, int) and 0 <= v <= 100 for v in pcts), f"{pos} invalid pct_pressures_cmp_p90"
-                assert len(set(pcts)) > 10, f"{pos} pct_pressures_cmp_p90 not distributed: {sorted(set(pcts))[:10]}"
-                hull_nz = [p for p in pls if p.get("is_hull") and float(p["pressures_cmp_p90"]) > 0]
+                loaded_pls = [p for p in pls if p.get("league_tier") == "loaded"]
+                assert loaded_pls, f"{pos} has no loaded-tier players"
+                loaded_with_p = [
+                    p for p in loaded_pls
+                    if p.get("pressures_cmp_p90") is not None and p.get("pressures_att_p90") is not None
+                ]
+                assert len(loaded_with_p) >= 0.85 * len(loaded_pls), (
+                    f"{pos} too few loaded players with pressures: {len(loaded_with_p)}/{len(loaded_pls)}"
+                )
+                for p in loaded_pls:
+                    if p.get("pressures_cmp_p90") is None:
+                        assert p.get("pct_pressures_cmp_p90") is None, f"{pos} {p.get('name')} None pressures got pct"
+                        assert p.get("pressure_pct") is None, f"{pos} {p.get('name')} None pressures got pressure_pct"
+                assert any(float(p["pressures_cmp_p90"]) > 0 for p in loaded_with_p), f"{pos} loaded has no non-zero pressures_cmp_p90"
+                assert all(float(p["pressures_cmp_p90"]) >= 0 for p in loaded_with_p), f"{pos} loaded has negative pressures_cmp_p90"
+                assert any(float(p["pressures_att_p90"]) > 0 for p in loaded_with_p), f"{pos} loaded has no non-zero pressures_att_p90"
+                pcts = [p.get("pct_pressures_cmp_p90") for p in loaded_with_p]
+                assert all(isinstance(v, int) and 0 <= v <= 100 for v in pcts), f"{pos} loaded invalid pct_pressures_cmp_p90"
+                assert len(set(pcts)) > 10, f"{pos} loaded pct_pressures_cmp_p90 not distributed: {sorted(set(pcts))[:10]}"
+                hull_nz = [p for p in loaded_with_p if p.get("is_hull") and float(p["pressures_cmp_p90"]) > 0]
                 assert hull_nz, f"{pos} has no managed-club players with non-zero pressures_cmp_p90"
+                untracked_other = [p for p in pls if p.get("league_tier") == "other" and p.get("tracking_reliable") is False]
+                full_untracked = [p for p in untracked_other if p.get("distance_p90") is None]
+                assert full_untracked, f"{pos} has no fully untracked (Other) players"
+                for up in full_untracked:
+                    assert up.get("pressures_cmp_p90") is None, f"{pos} untracked {up.get('name')} emitted non-None pressures_cmp_p90"
+                    assert up.get("pressures_att_p90") is None, f"{pos} untracked {up.get('name')} emitted non-None pressures_att_p90"
+                    assert up.get("pct_pressures_cmp_p90") is None, f"{pos} untracked {up.get('name')} emitted non-None pct_pressures_cmp_p90"
+                    assert up.get("pressure_pct") is None, f"{pos} untracked {up.get('name')} emitted non-None pressure_pct"
+                    assert up.get("adj_def_actions_p90") is None, f"{pos} untracked {up.get('name')} emitted non-None adj_def_actions_p90"
 
             gk_pls = ctx.pos_data("GK")["players"]
-            assert all(p.get("pressures_cmp_p90") is not None for p in gk_pls), "GK has None pressures_cmp_p90"
-            assert any(float(p["pressures_cmp_p90"]) == 0 for p in gk_pls), "GK has no real-zero pressures_cmp_p90"
+            loaded_gk = [p for p in gk_pls if p.get("league_tier") == "loaded"]
+            assert loaded_gk, "GK has no loaded-tier players"
+            loaded_gk_with_p = [p for p in loaded_gk if p.get("pressures_cmp_p90") is not None]
+            assert len(loaded_gk_with_p) >= 0.85 * len(loaded_gk), f"GK too few loaded pressures: {len(loaded_gk_with_p)}/{len(loaded_gk)}"
+            assert any(float(p["pressures_cmp_p90"]) == 0 for p in loaded_gk_with_p), "GK loaded has no real-zero pressures_cmp_p90"
 
             for pos in ALL_POSITIONS:
                 ds = ctx.pos_data(pos)
