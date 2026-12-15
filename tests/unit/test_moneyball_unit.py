@@ -1893,6 +1893,159 @@ class ServerUnitTests(unittest.TestCase):
             self.assertTrue(ok_payload["ok"])
             self.assertEqual(ok_payload["meta"]["save_file"], "ok.fm")
 
+    def test_parse_nation_tad_supports_four_and_five_string_layouts(self) -> None:
+        def pack_str(s: str, tagged: bool = True) -> bytes:
+            b = s.encode("utf-8")
+            return struct.pack("<I", len(b)) + b + (b"\xff" if tagged else b"")
+
+        four_str = (
+            build_moneyball._TAD_MAGIC
+            + b"\xae\x0e"
+            + struct.pack("<I", 1)
+            + struct.pack("<I", 5)
+            + pack_str("Algeria", True)
+            + pack_str("Algeria", True)
+            + pack_str("ALG", False)
+            + pack_str("Algerian", True)
+        )
+        self.assertEqual(build_moneyball._parse_nation_tad(four_str), {5: ["Algeria", "Algeria"]})
+
+        five_str = four_str + pack_str("Les Fennecs", True)
+        self.assertEqual(build_moneyball._parse_nation_tad(five_str), {5: ["Algeria", "Algeria"]})
+
+    def test_league_translation_fit_and_metric_qa(self) -> None:
+        # 1. Empirical slope calibration from cross-league transfer pairs
+        resolved_leagues = {
+            10: ("League One", "10"),
+            20: ("Premier League", "20"),
+        }
+        league_avg_rep = {
+            "League One": 5500.0,
+            "Premier League": 8000.0,
+        }
+        career_history = {
+            101: [
+                {
+                    "year": 2029,
+                    "club": "Town",
+                    "club_uid": 10,
+                    "minutes": 1800,
+                    "avg_rating": 7.40,
+                    "npxg_xa_p90": 0.60,
+                }
+            ]
+        }
+        current_by_uid = {
+            101: {
+                "uid": "101",
+                "league": "Premier League",
+                "league_avg_rep": 8000.0,
+                "minutes": 1800,
+                "avg_rating": 6.90,
+                "npxg_xa_p90": 0.36,
+            }
+        }
+        model = build_moneyball._fit_league_translation_model(
+            managed_league="Premier League",
+            managed_league_avg_rep=8000.0,
+            managed_rep=7800,
+            career_history=career_history,
+            current_by_uid=current_by_uid,
+            current_start_year=2030,
+            resolved_leagues=resolved_leagues,
+            league_avg_rep=league_avg_rep,
+        )
+        self.assertEqual(model["target_league"], "Premier League")
+        self.assertEqual(model["target_rep"], 8000.0)
+        self.assertEqual(model["sample_transfers"], 1)
+        self.assertLess(model["rating_slope"], 0.0)
+        self.assertLess(model["output_log_slope"], 0.0)
+        self.assertLess(model["score_slope"], 0.0)
+
+        # 2. Metric QA: unavailable rep/metric vs real zero vs step-up vs same-league vs step-down
+        r_missing_rep = {
+            "league": "Other",
+            "league_avg_rep": None,
+            "club_rep": 0,
+            "score_overall": 75.0,
+            "npxg_xa_p90": 0.45,
+            "avg_rating": 7.20,
+        }
+        build_moneyball._project_record_to_league(r_missing_rep, model)
+        self.assertIsNone(r_missing_rep["proj_league_score"])
+        self.assertIsNone(r_missing_rep["proj_league_delta"])
+        self.assertIsNone(r_missing_rep["proj_npxg_xa_p90"])
+        self.assertIsNone(r_missing_rep["proj_avg_rating"])
+
+        r_missing_gx = {
+            "league": "League One",
+            "league_avg_rep": 5500.0,
+            "club_rep": 5500,
+            "score_overall": 75.0,
+            "npxg_xa_p90": None,
+            "avg_rating": None,
+        }
+        build_moneyball._project_record_to_league(r_missing_gx, model)
+        self.assertIsNotNone(r_missing_gx["proj_league_score"])
+        self.assertIsNone(r_missing_gx["proj_npxg_xa_p90"])
+        self.assertIsNone(r_missing_gx["proj_avg_rating"])
+
+        r_real_zero = {
+            "league": "League One",
+            "league_avg_rep": 5500.0,
+            "club_rep": 5500,
+            "score_overall": 75.0,
+            "npxg_xa_p90": 0.0,
+            "avg_rating": 7.20,
+        }
+        build_moneyball._project_record_to_league(r_real_zero, model)
+        self.assertEqual(r_real_zero["proj_npxg_xa_p90"], 0.0)
+        self.assertLess(r_real_zero["proj_league_score"], 75.0)
+        self.assertLess(r_real_zero["proj_league_delta"], 0.0)
+        self.assertLess(r_real_zero["proj_avg_rating"], 7.20)
+
+        r_step_up = {
+            "league": "League One",
+            "league_avg_rep": 5500.0,
+            "club_rep": 5500,
+            "score_overall": 80.0,
+            "npxg_xa_p90": 0.60,
+            "avg_rating": 7.30,
+        }
+        build_moneyball._project_record_to_league(r_step_up, model)
+        self.assertLess(r_step_up["proj_league_score"], 80.0)
+        self.assertLess(r_step_up["proj_npxg_xa_p90"], 0.60)
+        self.assertGreater(r_step_up["proj_npxg_xa_p90"], 0.0)
+        self.assertLess(r_step_up["proj_avg_rating"], 7.30)
+
+        r_same_league = {
+            "league": "Premier League",
+            "league_avg_rep": 8000.0,
+            "club_rep": 8000,
+            "score_overall": 80.0,
+            "npxg_xa_p90": 0.60,
+            "avg_rating": 7.30,
+        }
+        build_moneyball._project_record_to_league(r_same_league, model)
+        self.assertEqual(r_same_league["proj_league_score"], 80.0)
+        self.assertEqual(r_same_league["proj_league_delta"], 0.0)
+        self.assertEqual(r_same_league["proj_npxg_xa_p90"], 0.60)
+        self.assertEqual(r_same_league["proj_avg_rating"], 7.30)
+
+        r_step_down = {
+            "league": "Super League",
+            "league_avg_rep": 9000.0,
+            "club_rep": 9000,
+            "score_overall": 70.0,
+            "npxg_xa_p90": 0.40,
+            "avg_rating": 7.00,
+        }
+        build_moneyball._project_record_to_league(r_step_down, model)
+        self.assertGreater(r_step_down["proj_league_score"], 70.0)
+        self.assertGreater(r_step_down["proj_league_delta"], 0.0)
+        self.assertGreater(r_step_down["proj_npxg_xa_p90"], 0.40)
+        self.assertGreater(r_step_down["proj_avg_rating"], 7.00)
+
 
 if __name__ == "__main__":
     unittest.main()

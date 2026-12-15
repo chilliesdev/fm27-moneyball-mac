@@ -1,7 +1,7 @@
 import { POS_LABELS } from "./constants.js";
 import { activeDataset, els, saveColPrefs, seasonEndYear, state } from "./state.js";
 import { toggleRowShortlist } from "./profile.js";
-import { getMetricCatalog } from "./scoring.js";
+import { getActiveLeagueTarget, getMetricCatalog } from "./scoring.js";
 import {
   clubImgUrl,
   clubNameOf,
@@ -33,6 +33,7 @@ const SHARED_SORTER_FIELDS = new Set([
   "release_clause",
   "injury_risk",
   "active_score",
+  "proj_active_score",
 ]);
 const colGroupByField = new Map();
 
@@ -115,8 +116,8 @@ export function buildTabulatorColumns(dataset) {
       title: "Player",
       field: "name",
       frozen: !isMobile,
-      width: isMobile ? 175 : isCompact ? 210 : 280,
-      minWidth: isMobile ? 155 : isCompact ? 185 : 215,
+      width: isMobile ? 185 : isCompact ? 235 : 328,
+      minWidth: isMobile ? 160 : isCompact ? 200 : 240,
       hozAlign: "left",
       headerHozAlign: "left",
       sorter: "string",
@@ -383,6 +384,40 @@ export function buildTabulatorColumns(dataset) {
         return `<span class="pct-pill ${pctClass(Math.round(val))}">${val.toFixed(1)}</span>`;
       },
     },
+    {
+      title: "Proj League",
+      field: "proj_active_score",
+      width: 128,
+      sorter: "number",
+      sorterParams: { alignEmptyValues: "bottom" },
+      cssClass: "score-cell",
+      headerTooltip: () => {
+        const t = getActiveLeagueTarget(state.meta);
+        return `Active Role Score projected to ${t.league || "your managed club's league"}${t.rep ? ` (Rep ${Math.round(t.rep)})` : ""}.`;
+      },
+      visible: isVisible("proj_active_score", true),
+      formatter: (cell) => {
+        const p = cell.getRow().getData();
+        const raw = cell.getValue();
+        if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw))) {
+          return `<span class="pct-pill pct-mid is-unavailable" title="Unavailable">—</span>`;
+        }
+        const val = Number(raw);
+        const delta = p.proj_active_delta;
+        const deltaNum = delta !== null && delta !== undefined && Number.isFinite(Number(delta)) ? Number(delta) : 0;
+        const targetLg = p.proj_active_target || getActiveLeagueTarget(state.meta).league || "your league";
+        const deltaStr = deltaNum === 0 ? "Same league" : `${deltaNum > 0 ? "+" : ""}${deltaNum.toFixed(1)} vs current`;
+        const tip = `Projected in ${targetLg}: ${val.toFixed(1)} (${deltaStr})`;
+        let deltaHtml = "";
+        if (deltaNum !== 0) {
+          const cls = deltaNum > 0 ? "is-pos" : "is-neg";
+          deltaHtml = ` <small class="proj-delta ${cls}">${deltaNum > 0 ? "+" : ""}${deltaNum.toFixed(1)}</small>`;
+        } else {
+          deltaHtml = ` <small class="proj-delta is-flat" aria-label="Same league">=</small>`;
+        }
+        return `<span class="pct-pill ${pctClass(Math.round(val))}" title="${escapeHtml(tip)}">${val.toFixed(1)}</span>${deltaHtml}`;
+      },
+    },
   ];
 
   const metricSeen = new Set();
@@ -513,6 +548,11 @@ function syncSortStatusPill(table, sorters) {
     els.tableCountNote.insertAdjacentElement("afterend", pill);
   }
   const active = Array.isArray(sorters) ? sorters : table?.getSorters?.() || [];
+  const isProjSorted = active.length === 1 && active[0].field === "proj_active_score" && active[0].dir === "desc";
+  if (els.btnRankProj) {
+    els.btnRankProj.setAttribute("aria-pressed", String(isProjSorted));
+    els.btnRankProj.textContent = isProjSorted ? "Ranked by Proj" : "Rank by Proj";
+  }
   const isDefault = active.length === 1 && active[0].field === "active_score" && active[0].dir === "desc";
   if (!active.length || isDefault) {
     pill.hidden = true;

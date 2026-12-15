@@ -10,6 +10,7 @@ import {
   FACETS,
   activeDataset,
   els,
+  saveColPrefs,
   saveSavedViews,
   saveShortlist,
   saveUiPrefs,
@@ -35,6 +36,8 @@ import {
   buildScoreConfigFromRole,
   computePoolRows,
   datasetHasClubReputation,
+  getActiveLeagueTarget,
+  getDatasetLeagueTiers,
   refreshRoleSelectOptions,
 } from "./modules/scoring.js";
 import {
@@ -81,6 +84,7 @@ import {
   getTableHeight,
   initOrUpdateTable,
   renderColumnChooser,
+  updateColumnChooserBadge,
   updateCompareSelectedButton,
 } from "./modules/table.js";
 import { wireScoreDialogEvents } from "./modules/scoreDialog.js";
@@ -482,6 +486,37 @@ function populatePositionControls(dataset) {
     els.benchmark.value = prevBenchmark;
   } else if (hullInPos.length > 0) {
     els.benchmark.value = hullInPos[0].uid;
+  }
+  populateTargetLeagueSelect(dataset);
+}
+
+function populateTargetLeagueSelect(dataset) {
+  if (!els.targetLeague) return;
+  const tiers = getDatasetLeagueTiers(dataset);
+  const trans = state.meta?.league_translation;
+  const myLg = trans?.target_league || state.meta?.club_league || state.meta?.club_short_name || "My League";
+  const myRepRaw = trans?.target_rep ?? state.meta?.club_league_avg_rep ?? state.meta?.club_reputation;
+  const myRep = myRepRaw != null && Number.isFinite(Number(myRepRaw)) && Number(myRepRaw) > 0 ? Math.round(Number(myRepRaw)) : null;
+  const defaultLabel = myRep != null ? `My League: ${myLg} (Rep ${myRep})` : `My League: ${myLg}`;
+
+  const opts = [
+    `<option value="">${escapeHtml(defaultLabel)}</option>`,
+    ...tiers
+      .filter((t) => t.league !== myLg)
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.league)}" data-rep="${escapeHtml(String(t.rep))}">${escapeHtml(t.league)} (Rep ${Math.round(
+            t.rep
+          )})</option>`
+      ),
+  ];
+  els.targetLeague.innerHTML = opts.join("");
+  const currentOverride = state.targetLeagueOverride?.league || "";
+  if (currentOverride && [...els.targetLeague.options].some((o) => o.value === currentOverride)) {
+    els.targetLeague.value = currentOverride;
+  } else {
+    els.targetLeague.value = "";
+    state.targetLeagueOverride = null;
   }
 }
 
@@ -1066,6 +1101,39 @@ function wireEvents() {
   });
   wireScoreDialogEvents(refreshView, openDialog);
 
+  if (els.targetLeague) {
+    els.targetLeague.addEventListener("change", () => {
+      const sel = els.targetLeague.selectedOptions?.[0];
+      const lg = els.targetLeague.value;
+      const rep = sel?.dataset?.rep ? Number(sel.dataset.rep) : NaN;
+      if (lg && Number.isFinite(rep) && rep > 0) {
+        state.targetLeagueOverride = { league: lg, rep };
+      } else {
+        state.targetLeagueOverride = null;
+      }
+      refreshView();
+    });
+  }
+
+  if (els.btnRankProj) {
+    els.btnRankProj.addEventListener("click", () => {
+      const table = state.tabulatorTable;
+      const dataset = activeDataset();
+      if (!table || !dataset) return;
+      const active = table.getSorters?.() || [];
+      const isProjSorted = active.length === 1 && active[0].field === "proj_active_score" && active[0].dir === "desc";
+      const nextField = isProjSorted ? "active_score" : "proj_active_score";
+      const pos = dataset.position;
+      if (state.colPrefs?.[pos]?.[nextField] === false) {
+        state.colPrefs[pos][nextField] = true;
+        saveColPrefs();
+      }
+      table.showColumn(nextField);
+      updateColumnChooserBadge();
+      table.setSort([{ column: nextField, dir: "desc" }]);
+    });
+  }
+
   if (els.btnTogglePcts) {
     const syncPctBtn = () => {
       const hidden = Boolean(state.uiPrefs?.hidePctPills);
@@ -1258,6 +1326,7 @@ function wireEvents() {
     const season = els.seasonSelect.value || null;
     state.season = season;
     state.playerIndex = null;
+    state.targetLeagueOverride = null;
     els.seasonSelect.disabled = true;
     els.poolSummary.textContent = `Loading season ${season || ""}...`;
     let selectPosFailed = false;

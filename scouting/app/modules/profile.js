@@ -3,6 +3,7 @@ import { els, saveShortlist, seasonEndYear, state } from "./state.js";
 import { getProfileDisplayMetrics, renderPlayerProgression, renderRadar } from "./charts.js";
 import { readScalarFilters } from "./filters.js";
 import {
+  computeProjectedLeagueScore,
   getActiveScoreConfig,
   getActiveScoreMeta,
   getBaselinePool,
@@ -151,6 +152,29 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     }
   }
 
+  if (els.dialogProjPill) {
+    if (dataset) {
+      const resolved = resolvePlayerActiveScore(player, dataset, baseline);
+      const proj = computeProjectedLeagueScore(player, resolved.score, state.meta);
+      if (proj.projScore != null) {
+        const lgLabel = proj.targetLeague || "League";
+        const deltaPart =
+          proj.projDelta != null && proj.projDelta !== 0
+            ? ` (${proj.projDelta > 0 ? "+" : ""}${proj.projDelta.toFixed(1)})`
+            : "";
+        els.dialogProjPill.textContent = `Proj ${proj.projScore.toFixed(1)}${deltaPart}`;
+        els.dialogProjPill.title = `Projected in ${lgLabel}: ${proj.projScore.toFixed(1)}${deltaPart}`;
+        els.dialogProjPill.setAttribute("aria-label", `Projected in ${lgLabel} ${proj.projScore.toFixed(1)}${deltaPart}`);
+        els.dialogProjPill.className = `pct-pill dialog-proj-pill ${pctClass(Math.round(proj.projScore))}`;
+        els.dialogProjPill.hidden = false;
+      } else {
+        els.dialogProjPill.hidden = true;
+      }
+    } else {
+      els.dialogProjPill.hidden = true;
+    }
+  }
+
   const endYr = seasonEndYear();
   const contractRaw = player.contract_end || "";
   const contractYr = Number(String(contractRaw).slice(0, 4));
@@ -268,6 +292,106 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
       );
     } else {
       els.dialogRolesSection.hidden = true;
+    }
+  }
+
+  if (els.dialogTranslationSection && els.dialogTranslationCard) {
+    const resolvedScore = dataset ? resolvePlayerActiveScore(player, dataset, baseline) : { score: null };
+    const proj = computeProjectedLeagueScore(player, resolvedScore.score, state.meta);
+    if (proj.targetRep != null && proj.effRep != null) {
+      const targetLg = proj.targetLeague || state.meta?.club_league || state.meta?.club_short_name || "Your League";
+      if (els.dialogTranslationHeading) {
+        els.dialogTranslationHeading.textContent = `League Translation · ${targetLg}`;
+      }
+      const verdict = proj.verdict || { label: "Tier Match", tone: "neutral" };
+      const diffRep = proj.diffRep ?? 0;
+      const repDeltaStr = proj.isSameLeague
+        ? "Same league"
+        : diffRep > 0
+          ? `+${diffRep} rep step up`
+          : diffRep < 0
+            ? `${diffRep} rep step down`
+            : "Equal rep";
+
+      const maxRepScale = Math.max(proj.targetRep, proj.effRep, 9500);
+      const playerPct = Math.max(4, Math.min(100, (proj.effRep / maxRepScale) * 100));
+      const targetPct = Math.max(4, Math.min(100, (proj.targetRep / maxRepScale) * 100));
+
+      const formatDeltaChip = (delta, decimals = 1) => {
+        if (delta == null || !Number.isFinite(Number(delta))) return "";
+        const d = Number(delta);
+        if (Math.abs(d) < 1e-6) return `<span class="trans-delta is-flat">0</span>`;
+        const cls = d > 0 ? "is-pos" : "is-neg";
+        return `<span class="trans-delta ${cls}">${d > 0 ? "+" : ""}${d.toFixed(decimals)}</span>`;
+      };
+
+      const rowsHtml = [];
+      if (resolvedScore.score != null && proj.projScore != null) {
+        rowsHtml.push(`
+          <div class="trans-row">
+            <span class="trans-metric">Role Score</span>
+            <span class="trans-before">${Number(resolvedScore.score).toFixed(1)}</span>
+            <span class="trans-arrow" aria-hidden="true">→</span>
+            <span class="trans-after"><span class="pct-pill ${pctClass(Math.round(proj.projScore))}">${proj.projScore.toFixed(1)}</span> ${formatDeltaChip(proj.projDelta, 1)}</span>
+          </div>
+        `);
+      }
+      if (player.npxg_xa_p90 != null || proj.projGx != null) {
+        const curGx = player.npxg_xa_p90 != null ? Number(player.npxg_xa_p90) : null;
+        const deltaGx = curGx != null && proj.projGx != null ? proj.projGx - curGx : null;
+        rowsHtml.push(`
+          <div class="trans-row">
+            <span class="trans-metric">np-xG+xA / 90</span>
+            <span class="trans-before">${formatStat("npxg_xa_p90", curGx)}</span>
+            <span class="trans-arrow" aria-hidden="true">→</span>
+            <span class="trans-after"><strong>${formatStat("proj_npxg_xa_p90", proj.projGx)}</strong> ${formatDeltaChip(deltaGx, 2)}</span>
+          </div>
+        `);
+      }
+      if (player.avg_rating != null || proj.projRating != null) {
+        const curRat = player.avg_rating != null ? Number(player.avg_rating) : null;
+        const deltaRat = curRat != null && proj.projRating != null ? proj.projRating - curRat : null;
+        rowsHtml.push(`
+          <div class="trans-row">
+            <span class="trans-metric">Avg Rating</span>
+            <span class="trans-before">${formatStat("avg_rating", curRat)}</span>
+            <span class="trans-arrow" aria-hidden="true">→</span>
+            <span class="trans-after"><strong>${formatStat("proj_avg_rating", proj.projRating)}</strong> ${formatDeltaChip(deltaRat, 2)}</span>
+          </div>
+        `);
+      }
+
+      const calText =
+        proj.sampleTransfers > 0
+          ? `Calibrated on ${proj.sampleTransfers.toLocaleString()} cross-league transfers (${proj.scoreSlope.toFixed(1)} score pts / 1k rep).`
+          : `Using prior tier model (${proj.scoreSlope.toFixed(1)} score pts / 1k rep).`;
+
+      els.dialogTranslationCard.innerHTML = `
+        <div class="trans-head">
+          <span class="trans-verdict is-${escapeHtml(verdict.tone)}">${escapeHtml(verdict.label)}</span>
+          <span class="trans-gap-text">${escapeHtml(repDeltaStr)}</span>
+        </div>
+        <div class="trans-tiers" aria-label="League reputation comparison">
+          <div class="trans-tier-bar">
+            <span class="trans-tier-label">${escapeHtml(player.league || "Current")}</span>
+            <div class="trans-track"><div class="trans-fill is-player" style="inline-size:${playerPct.toFixed(1)}%"></div></div>
+            <span class="trans-tier-val">${Math.round(proj.effRep)}</span>
+          </div>
+          <div class="trans-tier-bar">
+            <span class="trans-tier-label">${escapeHtml(targetLg)}</span>
+            <div class="trans-track"><div class="trans-fill is-target" style="inline-size:${targetPct.toFixed(1)}%"></div></div>
+            <span class="trans-tier-val">${Math.round(proj.targetRep)}</span>
+          </div>
+        </div>
+        <div class="trans-grid">${rowsHtml.join("")}</div>
+        <details class="trans-details">
+          <summary>Model calibration</summary>
+          <p class="trans-cal-note">${escapeHtml(calText)}</p>
+        </details>
+      `;
+      els.dialogTranslationSection.hidden = false;
+    } else {
+      els.dialogTranslationSection.hidden = true;
     }
   }
 

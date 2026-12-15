@@ -283,6 +283,10 @@ ALL_METRICS_CATALOG: tuple[tuple[str, str, bool, str], ...] = (
     ("goals_allowed_p90", "Goals Allowed / 90", False, "Goalkeeping"),
     ("clean_sheet_pct", "Clean Sheet %", True, "Goalkeeping"),
     # Context & Value
+    ("proj_league_score", "Proj League Score", True, "Context & Value"),
+    ("proj_league_delta", "Proj League Δ", True, "Context & Value"),
+    ("proj_npxg_xa_p90", "Proj np-xG+xA / 90", True, "Context & Value"),
+    ("proj_avg_rating", "Proj Avg Rating", True, "Context & Value"),
     ("strength_adj_score", "Strength-Adj Score", True, "Context & Value"),
     ("value_efficiency", "Value Efficiency", True, "Context & Value"),
     ("wage_efficiency", "Wage Efficiency", True, "Context & Value"),
@@ -345,6 +349,13 @@ MIN_MATCHES_CONSISTENCY = 5
 MIN_MATCHES_BIG_GAME = 3
 MIN_AGE_PEERS = 10
 MIN_VALUE_REGRESSION_PEERS = 10
+MIN_TRANSLATION_MINUTES = 600
+MIN_TRANSLATION_REP_GAP = 150.0
+MAX_TRANSLATION_STEP_K = 4.0
+DEFAULT_RATING_SLOPE = -0.14
+DEFAULT_OUTPUT_LOG_SLOPE = -0.14
+DEFAULT_SCORE_SLOPE = -4.5
+TRANSLATION_PRIOR_SXX = 100.0
 
 POSITION_METRICS: dict[str, list[tuple[str, str, bool]]] = {
     "GK": [
@@ -608,6 +619,58 @@ def _read_tad_string(buf: bytes, pos: int, has_tag: bool) -> tuple[str, int]:
     return text, pos
 
 
+def _parse_nation_tad(raw: bytes) -> dict[int, list[str]]:
+    """Parse 8_9.dat nation names, supporting both 4-string and FM27 5-string layouts."""
+    if len(raw) < 12 or raw[:6] != _TAD_MAGIC:
+        return {}
+    count = struct.unpack_from("<I", raw, 8)[0]
+    for has_nickname in (True, False):
+        nations: dict[int, list[str]] = {}
+        cur = 12
+        ok = True
+        try:
+            for _ in range(count):
+                if cur + 4 > len(raw):
+                    ok = False
+                    break
+                db_id = struct.unpack_from("<I", raw, cur)[0]
+                cur += 4
+                long_name, cur = _read_tad_string(raw, cur, has_tag=True)
+                short_name, cur = _read_tad_string(raw, cur, has_tag=True)
+                _code3, cur = _read_tad_string(raw, cur, has_tag=False)
+                _adj, cur = _read_tad_string(raw, cur, has_tag=True)
+                if has_nickname:
+                    _nick, cur = _read_tad_string(raw, cur, has_tag=True)
+                nations[db_id] = [long_name, short_name]
+        except (IndexError, struct.error):
+            ok = False
+        if ok and cur == len(raw):
+            return nations
+    return {}
+
+
+def _parse_comp_tad(raw: bytes) -> dict[int, list[str]]:
+    """Parse 8_25.dat competition names."""
+    if len(raw) < 12 or raw[:6] != _TAD_MAGIC:
+        return {}
+    count = struct.unpack_from("<I", raw, 8)[0]
+    comps: dict[int, list[str]] = {}
+    cur = 12
+    try:
+        for _ in range(count):
+            if cur + 4 > len(raw):
+                break
+            db_id = struct.unpack_from("<I", raw, cur)[0]
+            cur += 4
+            long_name, cur = _read_tad_string(raw, cur, has_tag=True)
+            short_name, cur = _read_tad_string(raw, cur, has_tag=True)
+            _code3, cur = _read_tad_string(raw, cur, has_tag=True)
+            comps[db_id] = [long_name, short_name]
+    except (IndexError, struct.error):
+        return {}
+    return comps
+
+
 def _read_lang_db_entries(lang_db_path: Path) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
     if _zstd is None:
         return {}, {}
@@ -666,37 +729,12 @@ def _read_lang_db_entries(lang_db_path: Path) -> tuple[dict[int, list[str]], dic
         if "8_9.dat" in targets:
             rel_off, csize, _dsize = targets["8_9.dat"]
             fh.seek(base + 26 + rel_off)
-            raw = _zstd.decompress(fh.read(csize))
-            if len(raw) >= 12 and raw[:6] == _TAD_MAGIC:
-                count = struct.unpack_from("<I", raw, 8)[0]
-                cur = 12
-                for _ in range(count):
-                    if cur + 4 > len(raw):
-                        break
-                    db_id = struct.unpack_from("<I", raw, cur)[0]
-                    cur += 4
-                    long_name, cur = _read_tad_string(raw, cur, has_tag=True)
-                    short_name, cur = _read_tad_string(raw, cur, has_tag=True)
-                    _code3, cur = _read_tad_string(raw, cur, has_tag=False)
-                    _adj, cur = _read_tad_string(raw, cur, has_tag=True)
-                    nations[db_id] = [long_name, short_name]
+            nations = _parse_nation_tad(_zstd.decompress(fh.read(csize)))
 
         if "8_25.dat" in targets:
             rel_off, csize, _dsize = targets["8_25.dat"]
             fh.seek(base + 26 + rel_off)
-            raw = _zstd.decompress(fh.read(csize))
-            if len(raw) >= 12 and raw[:6] == _TAD_MAGIC:
-                count = struct.unpack_from("<I", raw, 8)[0]
-                cur = 12
-                for _ in range(count):
-                    if cur + 4 > len(raw):
-                        break
-                    db_id = struct.unpack_from("<I", raw, cur)[0]
-                    cur += 4
-                    long_name, cur = _read_tad_string(raw, cur, has_tag=True)
-                    short_name, cur = _read_tad_string(raw, cur, has_tag=True)
-                    _code3, cur = _read_tad_string(raw, cur, has_tag=True)
-                    comps[db_id] = [long_name, short_name]
+            comps = _parse_comp_tad(_zstd.decompress(fh.read(csize)))
 
     return comps, nations
 
@@ -1679,13 +1717,14 @@ def _aggregate_career_history(
             }
             grouped[key] = b
         _accumulate_stat_row(b["raw"], hist)
+        h_club_uid = getattr(hist, "club_uid", None)
         cname = (
             (hist_club.short_name or hist_club.name)
             if hist_club is not None
             else (getattr(hist, "club_short_name", None) or getattr(hist, "club_name", None) or "")
         )
         if cname:
-            b["club_mins"][cname] += mins
+            b["club_mins"][(cname, h_club_uid)] += mins
 
     by_uid: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for (uid, yr), entry in grouped.items():
@@ -1695,12 +1734,15 @@ def _aggregate_career_history(
             continue
         m = _compute_metrics(raw)
         end_short = str((yr + 1) % 100).zfill(2)
-        top_club = entry["club_mins"].most_common(1)[0][0] if entry["club_mins"] else ""
+        top_club, top_club_uid = (
+            entry["club_mins"].most_common(1)[0][0] if entry["club_mins"] else ("", None)
+        )
         by_uid[uid].append(
             {
                 "season": f"{yr}-{end_short}",
                 "year": yr,
                 "club": top_club,
+                "club_uid": top_club_uid,
                 "minutes": m.get("minutes"),
                 "apps": m.get("apps"),
                 "goals": m.get("goals"),
@@ -2610,6 +2652,10 @@ def _build_player_records(
             "adj_def_actions_p90": None,
             "age_peer_score": None,
             "strength_adj_score": None,
+            "proj_league_score": None,
+            "proj_league_delta": None,
+            "proj_npxg_xa_p90": None,
+            "proj_avg_rating": None,
             "value_efficiency": None,
             "wage_efficiency": None,
             # Legacy key kept for client/test schema compatibility.
@@ -2715,7 +2761,226 @@ def _build_player_records(
             "league": league,
         }
 
+    managed_league = ""
+    if managed_uid_int is not None and managed_uid_int in resolved_leagues:
+        managed_league = resolved_leagues[managed_uid_int][0] or ""
+    if not managed_league:
+        for sr in squad_records:
+            lg = sr.get("league") or ""
+            if lg and lg in league_avg_rep:
+                managed_league = lg
+                break
+    managed_league_avg_rep = league_avg_rep.get(managed_league) if managed_league else None
+    current_start_year = (int(snapshot["season_end_year"]) - 1) if snapshot.get("season_end_year") else None
+    current_by_uid: dict[int, dict[str, Any]] = {}
+    for recs in pool_records.values():
+        for rec in recs:
+            uid_s = str(rec.get("uid") or "")
+            if uid_s.isdigit():
+                current_by_uid.setdefault(int(uid_s), rec)
+    for rec in squad_records:
+        uid_s = str(rec.get("uid") or "")
+        if uid_s.isdigit():
+            current_by_uid.setdefault(int(uid_s), rec)
+
+    league_translation = _fit_league_translation_model(
+        managed_league=managed_league,
+        managed_league_avg_rep=managed_league_avg_rep,
+        managed_rep=snapshot.get("managed_rep"),
+        career_history=career_history,
+        current_by_uid=current_by_uid,
+        current_start_year=current_start_year,
+        resolved_leagues=resolved_leagues,
+        league_avg_rep=league_avg_rep,
+    )
+    snapshot["managed_league"] = managed_league
+    snapshot["managed_league_avg_rep"] = managed_league_avg_rep
+    snapshot["league_translation"] = league_translation
+
     return pool_records, squad_records, search_rows, club_catalog
+
+
+def _fit_shrunk_slope(
+    pairs: list[tuple[float, float]],
+    prior_slope: float,
+    prior_sxx: float,
+    min_slope: float,
+    max_slope: float,
+) -> float:
+    """Zero-intercept OLS slope shrunk toward prior_slope with prior sum-of-squares prior_sxx."""
+    sxx = prior_sxx
+    sxy = prior_sxx * prior_slope
+    for x, y in pairs:
+        sxx += x * x
+        sxy += x * y
+    slope = (sxy / sxx) if sxx > 0 else prior_slope
+    return max(min_slope, min(max_slope, slope))
+
+
+def _fit_league_translation_model(
+    *,
+    managed_league: str,
+    managed_league_avg_rep: float | None,
+    managed_rep: int | float | None,
+    career_history: Mapping[int, list[dict[str, Any]]],
+    current_by_uid: Mapping[int, Mapping[str, Any]],
+    current_start_year: int | None,
+    resolved_leagues: Mapping[int, tuple[str, str]],
+    league_avg_rep: Mapping[str, float],
+) -> dict[str, Any]:
+    """Fit empirical cross-league translation slopes from player transfer history."""
+    rating_pairs: list[tuple[float, float]] = []
+    output_pairs: list[tuple[float, float]] = []
+    transfer_count = 0
+
+    all_uids = set(career_history.keys()) | set(current_by_uid.keys())
+    for uid in all_uids:
+        seasons: dict[int, tuple[str, float, float | None, float | None]] = {}
+        for item in career_history.get(uid, ()):
+            yr = item.get("year")
+            mins = item.get("minutes")
+            c_uid = item.get("club_uid")
+            if yr is None or mins is None or float(mins) < MIN_TRANSLATION_MINUTES or c_uid is None:
+                continue
+            lg_info = resolved_leagues.get(int(c_uid))
+            if not lg_info:
+                continue
+            lg = lg_info[0]
+            rep = league_avg_rep.get(lg)
+            if not lg or rep is None or rep <= 0:
+                continue
+            rat = item.get("avg_rating")
+            gx = item.get("npxg_xa_p90")
+            seasons[int(yr)] = (
+                lg,
+                float(rep),
+                float(rat) if (rat is not None and float(rat) > 0) else None,
+                float(gx) if gx is not None else None,
+            )
+
+        cur = current_by_uid.get(uid)
+        if cur is not None and current_start_year is not None:
+            cur_mins = cur.get("minutes")
+            cur_lg = cur.get("league") or ""
+            cur_rep = cur.get("league_avg_rep")
+            if (
+                cur_mins is not None
+                and float(cur_mins) >= MIN_TRANSLATION_MINUTES
+                and cur_lg
+                and cur_rep is not None
+                and float(cur_rep) > 0
+            ):
+                cur_rat = cur.get("avg_rating")
+                cur_gx = cur.get("npxg_xa_p90")
+                seasons[int(current_start_year)] = (
+                    cur_lg,
+                    float(cur_rep),
+                    float(cur_rat) if (cur_rat is not None and float(cur_rat) > 0) else None,
+                    float(cur_gx) if cur_gx is not None else None,
+                )
+
+        if len(seasons) < 2:
+            continue
+        ordered_years = sorted(seasons)
+        for y1, y2 in zip(ordered_years, ordered_years[1:]):
+            if y2 - y1 > 2:
+                continue
+            lg1, rep1, rat1, gx1 = seasons[y1]
+            lg2, rep2, rat2, gx2 = seasons[y2]
+            if lg1 == lg2 or abs(rep2 - rep1) < MIN_TRANSLATION_REP_GAP:
+                continue
+            rep_delta_k = (rep2 - rep1) / 1000.0
+            transfer_count += 1
+            # Fit empirical decay slopes on step-up moves to avoid declining-veteran step-down bias.
+            if rep_delta_k <= 0:
+                continue
+            if rat1 is not None and rat2 is not None:
+                rating_pairs.append((rep_delta_k, rat2 - rat1))
+            if gx1 is not None and gx2 is not None and gx1 >= 0.08 and gx2 >= 0.08:
+                log_ratio = math.log(gx2 / gx1)
+                if -1.5 <= log_ratio <= 1.5:
+                    output_pairs.append((rep_delta_k, log_ratio))
+
+    rating_slope = _fit_shrunk_slope(
+        rating_pairs, DEFAULT_RATING_SLOPE, TRANSLATION_PRIOR_SXX, -0.25, -0.06
+    )
+    output_log_slope = _fit_shrunk_slope(
+        output_pairs, DEFAULT_OUTPUT_LOG_SLOPE, TRANSLATION_PRIOR_SXX, -0.25, -0.06
+    )
+    ratio = 0.5 * (rating_slope / DEFAULT_RATING_SLOPE) + 0.5 * (output_log_slope / DEFAULT_OUTPUT_LOG_SLOPE)
+    score_slope = max(-6.5, min(-3.5, DEFAULT_SCORE_SLOPE * ratio))
+
+    target_rep: float | None = None
+    if managed_league_avg_rep is not None and float(managed_league_avg_rep) > 0:
+        target_rep = float(managed_league_avg_rep)
+    elif managed_rep is not None and float(managed_rep) > 0:
+        target_rep = float(managed_rep)
+
+    return {
+        "target_league": managed_league or "",
+        "target_rep": round(target_rep, 1) if target_rep is not None else None,
+        "sample_transfers": transfer_count,
+        "rating_transfers": len(rating_pairs),
+        "output_transfers": len(output_pairs),
+        "rating_slope": round(rating_slope, 4),
+        "output_log_slope": round(output_log_slope, 4),
+        "score_slope": round(score_slope, 3),
+    }
+
+
+def _project_record_to_league(
+    r: dict[str, Any],
+    league_translation: Mapping[str, Any] | None,
+) -> None:
+    """Populate proj_league_* fields projecting player output to the managed club's league."""
+    if not league_translation:
+        r["proj_league_score"] = None
+        r["proj_league_delta"] = None
+        r["proj_npxg_xa_p90"] = None
+        r["proj_avg_rating"] = None
+        return
+
+    target_rep = league_translation.get("target_rep")
+    target_league = str(league_translation.get("target_league") or "")
+    eff_rep = r.get("league_avg_rep") or (r.get("club_rep") if (r.get("club_rep") or 0) > 0 else None)
+
+    if target_rep is None or float(target_rep) <= 0 or eff_rep is None or float(eff_rep) <= 0:
+        r["proj_league_score"] = None
+        r["proj_league_delta"] = None
+        r["proj_npxg_xa_p90"] = None
+        r["proj_avg_rating"] = None
+        return
+
+    if target_league and r.get("league") == target_league:
+        step_up_k = 0.0
+    else:
+        raw_step_k = (float(target_rep) - float(eff_rep)) / 1000.0
+        step_up_k = max(-MAX_TRANSLATION_STEP_K, min(MAX_TRANSLATION_STEP_K, raw_step_k))
+
+    score_slope = float(league_translation.get("score_slope") or DEFAULT_SCORE_SLOPE)
+    output_log_slope = float(league_translation.get("output_log_slope") or DEFAULT_OUTPUT_LOG_SLOPE)
+    rating_slope = float(league_translation.get("rating_slope") or DEFAULT_RATING_SLOPE)
+
+    sc = r.get("score_overall")
+    if sc is not None:
+        proj_sc = max(0.0, min(100.0, float(sc) + score_slope * step_up_k))
+        r["proj_league_score"] = round(proj_sc, 1)
+        r["proj_league_delta"] = round(r["proj_league_score"] - float(sc), 1)
+    else:
+        r["proj_league_score"] = None
+        r["proj_league_delta"] = None
+
+    gx = r.get("npxg_xa_p90")
+    if gx is not None:
+        r["proj_npxg_xa_p90"] = round(max(0.0, float(gx) * math.exp(output_log_slope * step_up_k)), 3)
+    else:
+        r["proj_npxg_xa_p90"] = None
+
+    rat = r.get("avg_rating")
+    if rat is not None:
+        r["proj_avg_rating"] = round(max(1.0, min(10.0, float(rat) + rating_slope * step_up_k)), 2)
+    else:
+        r["proj_avg_rating"] = None
 
 
 def _fit_ridge_ols(
@@ -2773,6 +3038,8 @@ def _fit_ridge_ols(
 def _score_groups(
     pool_records: dict[str, list[dict[str, Any]]],
     squad_records: list[dict[str, Any]] | None = None,
+    *,
+    league_translation: Mapping[str, Any] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Compute per-group percentiles, role scores, Bayesian shrinkage, age-peer, strength & value scores."""
     baselines: dict[str, list[dict[str, Any]]] = {}
@@ -2950,6 +3217,8 @@ def _score_groups(
             else:
                 r["wage_efficiency"] = None
 
+            _project_record_to_league(r, league_translation)
+
             uid_key = str(r.get("uid") or "")
             if uid_key and uid_key not in squad_updates:
                 squad_updates[uid_key] = {
@@ -2957,6 +3226,10 @@ def _score_groups(
                     "adj_def_actions_p90": r.get("adj_def_actions_p90"),
                     "age_peer_score": r.get("age_peer_score"),
                     "strength_adj_score": r.get("strength_adj_score"),
+                    "proj_league_score": r.get("proj_league_score"),
+                    "proj_league_delta": r.get("proj_league_delta"),
+                    "proj_npxg_xa_p90": r.get("proj_npxg_xa_p90"),
+                    "proj_avg_rating": r.get("proj_avg_rating"),
                     "value_efficiency": r.get("value_efficiency"),
                     "wage_efficiency": r.get("wage_efficiency"),
                 }
@@ -3081,7 +3354,11 @@ def build_from_save(save_path: Path) -> dict[str, Any]:
     APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     pool_records, squad_records, search_rows, club_catalog = _build_player_records(snapshot)
-    baselines = _score_groups(pool_records, squad_records)
+    baselines = _score_groups(
+        pool_records,
+        squad_records,
+        league_translation=snapshot.get("league_translation"),
+    )
     all_metrics = _materialize_all_metrics(
         [r for recs in pool_records.values() for r in recs] + squad_records
     )
@@ -3135,6 +3412,9 @@ def build_from_save(save_path: Path) -> dict[str, Any]:
         "club_uid": snapshot["managed_uid"],
         "club_img_id": snapshot["managed_club_img_id"],
         "club_reputation": snapshot["managed_rep"],
+        "club_league": snapshot.get("managed_league") or "",
+        "club_league_avg_rep": snapshot.get("managed_league_avg_rep"),
+        "league_translation": snapshot.get("league_translation"),
         "manager_name": snapshot["manager_name"],
         "in_game_date": snapshot["game_date_str"],
         "save_file": save_path.name,

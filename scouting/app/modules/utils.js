@@ -105,12 +105,15 @@ const SIGNED_DELTA_KEYS = new Set([
   "yoy_rating_delta",
   "yoy_npxg_xa_delta",
   "home_away_diff",
+  "proj_league_delta",
   "value_efficiency",
   "wage_efficiency",
 ]);
 
 const ONE_DECIMAL_KEYS = new Set([
   "mins_per_app",
+  "proj_league_score",
+  "proj_league_delta",
   "strength_adj_score",
   "value_efficiency",
   "wage_efficiency",
@@ -312,6 +315,7 @@ const CSV_FIELD_LABELS = {
   second_nations: "Second Nations",
   avg_rating: "Avg Rating",
   active_score: "Role Score",
+  proj_active_score: "Proj League",
   note: "Note",
 };
 
@@ -343,6 +347,7 @@ export function downloadCsv(rows, filename, dataset, visibleFields = null, heade
         "contract_end",
         "avg_rating",
         "active_score",
+        "proj_active_score",
         ...(dataset.metrics || []).map((m) => m.key),
       ];
   const escapeCsv = (v) => {

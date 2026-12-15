@@ -381,6 +381,16 @@ export function renderScatter(dataset, onPlayerClick) {
                 ? Number(p.active_score).toFixed(1)
                 : "—"
             }</strong>${
+              p.proj_active_score != null && Number.isFinite(Number(p.proj_active_score))
+                ? ` · Proj${p.proj_active_target ? ` (${escapeHtml(p.proj_active_target)})` : ""}: <strong>${Number(
+                    p.proj_active_score
+                  ).toFixed(1)}</strong>${
+                    p.proj_active_delta != null && Number(p.proj_active_delta) !== 0
+                      ? ` (${Number(p.proj_active_delta) > 0 ? "+" : ""}${Number(p.proj_active_delta).toFixed(1)})`
+                      : ""
+                  }`
+                : ""
+            }${
               params?.data?.isBench ? ` · <strong>★ Benchmark</strong>` : ""
             }${
               params?.data?.isShortlisted ? ` · <strong style="color:${theme.positive}">★ Shortlisted</strong>` : ""

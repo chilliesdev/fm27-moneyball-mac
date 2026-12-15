@@ -15,7 +15,7 @@
   <title>FM27 — Moneyball Scout</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23c46b00'/%3E%3Ctext x='16' y='21' font-size='16' font-weight='bold' text-anchor='middle' fill='white' font-family='sans-serif'%3EM%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="vendor/tabulator/tabulator.min.css">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <header class="topbar">
@@ -139,38 +139,47 @@
       </div>
 
       <div class="scoring-bar" aria-label="Role scoring and benchmark settings">
-        <div class="field scoring-role-field">
-          <label for="f-role">Role Score</label>
-          <div class="role-select-row">
-            <select id="f-role"></select>
-            <button type="button" id="btn-customize-score" class="btn secondary btn-compact" title="Customize Role Score formula">Customize</button>
+        <div class="scoring-bar-primary">
+          <div class="field scoring-role-field">
+            <label for="f-role">Role Score</label>
+            <div class="role-select-row">
+              <select id="f-role"></select>
+              <button type="button" id="btn-customize-score" class="btn secondary btn-compact" title="Customize Role Score formula">Customize</button>
+            </div>
+          </div>
+
+          <div class="field scoring-benchmark-field">
+            <label for="f-benchmark">Benchmark Player</label>
+            <select id="f-benchmark" title="Highlighted on scatter plot and pre-selected in player radar comparisons"></select>
+          </div>
+
+          <div class="field scoring-target-league-field">
+            <label for="f-target-league">Target League</label>
+            <select id="f-target-league" title="League tier used to project player scores and stats"></select>
           </div>
         </div>
 
-        <div class="field scoring-benchmark-field">
-          <label for="f-benchmark">Benchmark Player</label>
-          <select id="f-benchmark" title="Highlighted on scatter plot and pre-selected in player radar comparisons"></select>
+        <div class="scoring-bar-toggles">
+          <label class="field checkbox-field">
+            <input type="checkbox" id="f-dynamic-pct" checked>
+            <span>Dynamic pool percentiles</span>
+          </label>
+
+          <label class="field checkbox-field" title="Score players against same-age peers (U21 or age ± 1) inside the active baseline pool">
+            <input type="checkbox" id="f-age-peer-pct">
+            <span>Age-peer scoring</span>
+          </label>
+
+          <label class="field checkbox-field" title="Apply Bayesian shrinkage (450-min prior) to per-90 rates when scoring">
+            <input type="checkbox" id="f-shrink-rates">
+            <span>Shrink low-min rates</span>
+          </label>
+
+          <label class="field checkbox-field" title="Keep managed club players (300+ mins) visible regardless of age, value, wage, contract, or reputation filters">
+            <input type="checkbox" id="f-include-hull" checked>
+            <span>Include managed club <small class="checkbox-hint">(300+m)</small></span>
+          </label>
         </div>
-
-        <label class="field checkbox-field">
-          <input type="checkbox" id="f-dynamic-pct" checked>
-          <span>Dynamic pool percentiles</span>
-        </label>
-
-        <label class="field checkbox-field" title="Score players against same-age peers (U21 or age ± 1) inside the active baseline pool">
-          <input type="checkbox" id="f-age-peer-pct">
-          <span>Age-peer scoring</span>
-        </label>
-
-        <label class="field checkbox-field" title="Apply Bayesian shrinkage (450-min prior) to per-90 rates when scoring">
-          <input type="checkbox" id="f-shrink-rates">
-          <span>Shrink low-min rates</span>
-        </label>
-
-        <label class="field checkbox-field" title="Keep managed club players (300+ mins) visible regardless of age, value, wage, contract, or reputation filters">
-          <input type="checkbox" id="f-include-hull" checked>
-          <span>Include managed club <small class="checkbox-hint">(300+m)</small></span>
-        </label>
       </div>
 
       <div id="filter-grid" class="filter-grid">
@@ -344,83 +353,80 @@
           </select>
         </label>
 
-        <label class="field">
-          <span>Min Age</span>
-          <input type="number" id="f-min-age" min="0" max="60" step="1" list="dl-min-age" placeholder="Any age">
-        </label>
-
-        <div class="field">
-          <label for="f-max-age">Max Age</label>
-          <select id="f-max-age">
-            <option value="99">Any Age</option>
-            <option value="21">U21 (&le; 21)</option>
-            <option value="22">&le; 22</option>
-            <option value="23">U23 (&le; 23)</option>
-            <option value="24">&le; 24</option>
-            <option value="25" selected>&le; 25</option>
-            <option value="26">&le; 26</option>
-            <option value="27">&le; 27</option>
-            <option value="28">&le; 28</option>
-            <option value="29">&le; 29</option>
-            <option value="30">&le; 30</option>
-            <option value="32">&le; 32</option>
-            <option value="__custom__">Custom&hellip;</option>
-          </select>
+        <div class="field range-field">
+          <span id="lbl-range-age">Age (Min – Max)</span>
+          <div class="range-pair" role="group" aria-labelledby="lbl-range-age">
+            <input type="number" id="f-min-age" min="0" max="60" step="1" list="dl-min-age" placeholder="Min" aria-label="Min Age">
+            <span class="range-sep" aria-hidden="true">–</span>
+            <select id="f-max-age" aria-label="Max Age">
+              <option value="99">Any</option>
+              <option value="21">U21 (&le; 21)</option>
+              <option value="22">&le; 22</option>
+              <option value="23">U23 (&le; 23)</option>
+              <option value="24">&le; 24</option>
+              <option value="25" selected>&le; 25</option>
+              <option value="26">&le; 26</option>
+              <option value="27">&le; 27</option>
+              <option value="28">&le; 28</option>
+              <option value="29">&le; 29</option>
+              <option value="30">&le; 30</option>
+              <option value="32">&le; 32</option>
+              <option value="__custom__">Custom&hellip;</option>
+            </select>
+          </div>
           <input type="number" id="f-max-age-custom" class="custom-bound-input" min="14" max="60" step="1" placeholder="Custom max age" aria-label="Custom max age" hidden>
         </div>
 
-        <label class="field">
-          <span>Min Transfer Value (£)</span>
-          <input type="number" id="f-min-val" min="0" step="any" list="dl-min-val" placeholder="Any value">
-        </label>
-
-        <div class="field">
-          <label for="f-max-val">Max Transfer Value (£)</label>
-          <select id="f-max-val">
-            <option value="999999999">Any Value</option>
-            <option value="1000000">&le; 1M</option>
-            <option value="2000000">&le; 2M</option>
-            <option value="3000000">&le; 3M</option>
-            <option value="5000000">&le; 5M</option>
-            <option value="7500000">&le; 7.5M</option>
-            <option value="10000000">&le; 10M</option>
-            <option value="15000000" selected>&le; 15M</option>
-            <option value="20000000">&le; 20M</option>
-            <option value="25000000">&le; 25M</option>
-            <option value="35000000">&le; 35M</option>
-            <option value="50000000">&le; 50M</option>
-            <option value="75000000">&le; 75M</option>
-            <option value="100000000">&le; 100M</option>
-            <option value="150000000">&le; 150M</option>
-            <option value="__custom__">Custom&hellip;</option>
-          </select>
+        <div class="field range-field">
+          <span id="lbl-range-val">Transfer Value (£)</span>
+          <div class="range-pair" role="group" aria-labelledby="lbl-range-val">
+            <input type="number" id="f-min-val" min="0" step="any" list="dl-min-val" placeholder="Min" aria-label="Min Transfer Value (£)">
+            <span class="range-sep" aria-hidden="true">–</span>
+            <select id="f-max-val" aria-label="Max Transfer Value (£)">
+              <option value="999999999">Any</option>
+              <option value="1000000">&le; 1M</option>
+              <option value="2000000">&le; 2M</option>
+              <option value="3000000">&le; 3M</option>
+              <option value="5000000">&le; 5M</option>
+              <option value="7500000">&le; 7.5M</option>
+              <option value="10000000">&le; 10M</option>
+              <option value="15000000" selected>&le; 15M</option>
+              <option value="20000000">&le; 20M</option>
+              <option value="25000000">&le; 25M</option>
+              <option value="35000000">&le; 35M</option>
+              <option value="50000000">&le; 50M</option>
+              <option value="75000000">&le; 75M</option>
+              <option value="100000000">&le; 100M</option>
+              <option value="150000000">&le; 150M</option>
+              <option value="__custom__">Custom&hellip;</option>
+            </select>
+          </div>
           <input type="number" id="f-max-val-custom" class="custom-bound-input" min="0" step="any" placeholder="Custom max value (£)" aria-label="Custom max transfer value" hidden>
         </div>
 
-        <label class="field">
-          <span>Min Weekly Wage (£)</span>
-          <input type="number" id="f-min-wage" min="0" step="any" list="dl-min-wage" placeholder="Any wage">
-        </label>
-
-        <div class="field">
-          <label for="f-max-wage">Max Weekly Wage (£)</label>
-          <select id="f-max-wage">
-            <option value="999999999" selected>Any Wage</option>
-            <option value="5000">&le; 5k/wk</option>
-            <option value="10000">&le; 10k/wk</option>
-            <option value="15000">&le; 15k/wk</option>
-            <option value="20000">&le; 20k/wk</option>
-            <option value="30000">&le; 30k/wk</option>
-            <option value="40000">&le; 40k/wk</option>
-            <option value="50000">&le; 50k/wk</option>
-            <option value="65000">&le; 65k/wk</option>
-            <option value="80000">&le; 80k/wk</option>
-            <option value="100000">&le; 100k/wk</option>
-            <option value="150000">&le; 150k/wk</option>
-            <option value="250000">&le; 250k/wk</option>
-            <option value="500000">&le; 500k/wk</option>
-            <option value="__custom__">Custom&hellip;</option>
-          </select>
+        <div class="field range-field">
+          <span id="lbl-range-wage">Weekly Wage (£)</span>
+          <div class="range-pair" role="group" aria-labelledby="lbl-range-wage">
+            <input type="number" id="f-min-wage" min="0" step="any" list="dl-min-wage" placeholder="Min" aria-label="Min Weekly Wage (£)">
+            <span class="range-sep" aria-hidden="true">–</span>
+            <select id="f-max-wage" aria-label="Max Weekly Wage (£)">
+              <option value="999999999" selected>Any</option>
+              <option value="5000">&le; 5k/wk</option>
+              <option value="10000">&le; 10k/wk</option>
+              <option value="15000">&le; 15k/wk</option>
+              <option value="20000">&le; 20k/wk</option>
+              <option value="30000">&le; 30k/wk</option>
+              <option value="40000">&le; 40k/wk</option>
+              <option value="50000">&le; 50k/wk</option>
+              <option value="65000">&le; 65k/wk</option>
+              <option value="80000">&le; 80k/wk</option>
+              <option value="100000">&le; 100k/wk</option>
+              <option value="150000">&le; 150k/wk</option>
+              <option value="250000">&le; 250k/wk</option>
+              <option value="500000">&le; 500k/wk</option>
+              <option value="__custom__">Custom&hellip;</option>
+            </select>
+          </div>
           <input type="number" id="f-max-wage-custom" class="custom-bound-input" min="0" step="any" placeholder="Custom max wage (£/wk)" aria-label="Custom max weekly wage" hidden>
         </div>
 
@@ -499,33 +505,39 @@
 
     <section class="scatter-card" aria-label="Per 90 scatter comparison">
       <div class="scatter-header">
-        <div class="scatter-title-row">
-          <button type="button" id="btn-toggle-scatter" class="btn secondary btn-compact" aria-expanded="true" aria-controls="scatter-body">
-            <span class="filters-toggle-caret" aria-hidden="true">▾</span>
-            <span>Scatter Plot</span>
-          </button>
-          <div>
-            <h2>Per-90 Scatter Plot</h2>
-            <p class="scatter-note" id="pool-summary">Loading dataset...</p>
-            <p class="scatter-hint subtitle">Click dot for profile · Click legend to toggle series · Box Zoom or Ctrl + scroll to zoom</p>
+        <div class="scatter-header-top">
+          <div class="scatter-title-row">
+            <button type="button" id="btn-toggle-scatter" class="btn secondary btn-compact" aria-expanded="true" aria-controls="scatter-body">
+              <span class="filters-toggle-caret" aria-hidden="true">▾</span>
+              <span>Scatter Plot</span>
+            </button>
+            <div class="scatter-heading-meta">
+              <h2>Per-90 Scatter Plot</h2>
+              <p class="scatter-note" id="pool-summary">Loading dataset...</p>
+            </div>
+          </div>
+          <div class="scatter-header-actions">
+            <button type="button" id="btn-reset-zoom" class="btn secondary btn-compact" title="Reset scatter plot zoom">Reset Zoom</button>
+            <button type="button" id="btn-export-scatter" class="btn secondary btn-compact">Export PNG</button>
           </div>
         </div>
-        <div class="scatter-controls">
-          <label>
-            <span>Preset</span>
-            <select id="scatter-preset" aria-label="Scatter axis presets"></select>
-          </label>
-          <label>
-            <span>X Axis</span>
-            <select id="scatter-x"></select>
-          </label>
-          <button type="button" id="btn-swap-axes" class="btn secondary btn-compact" title="Swap X and Y axes" aria-label="Swap X and Y axes">⇄ Swap</button>
-          <label>
-            <span>Y Axis</span>
-            <select id="scatter-y"></select>
-          </label>
-          <button type="button" id="btn-reset-zoom" class="btn secondary btn-compact" title="Reset scatter plot zoom">Reset Zoom</button>
-          <button type="button" id="btn-export-scatter" class="btn secondary btn-compact">Export PNG</button>
+        <div class="scatter-controls-row">
+          <div class="scatter-controls">
+            <label>
+              <span>Preset</span>
+              <select id="scatter-preset" aria-label="Scatter axis presets"></select>
+            </label>
+            <label>
+              <span>X Axis</span>
+              <select id="scatter-x"></select>
+            </label>
+            <button type="button" id="btn-swap-axes" class="btn secondary btn-compact" title="Swap X and Y axes" aria-label="Swap X and Y axes">⇄ Swap</button>
+            <label>
+              <span>Y Axis</span>
+              <select id="scatter-y"></select>
+            </label>
+          </div>
+          <p class="scatter-hint subtitle">Click dot for profile · Click legend to toggle · Box Zoom or Ctrl + scroll</p>
         </div>
       </div>
       <div id="scatter-body" class="scatter-wrap">
@@ -542,6 +554,7 @@
         <div class="table-toolbar-actions">
           <button type="button" id="btn-compare-selected" class="btn secondary btn-compact" hidden>Compare (<span id="compare-selected-count">0</span>)</button>
           <button type="button" id="btn-clear-compare" class="btn secondary btn-compact" hidden title="Clear comparison selection">Clear</button>
+          <button type="button" id="btn-rank-proj" class="btn secondary btn-compact" aria-pressed="false" title="Sort table by Projected League Score instead of raw Role Score">Rank by Proj</button>
           <button type="button" id="btn-toggle-pcts" class="btn secondary btn-compact" aria-pressed="false" title="Toggle percentile badges in metric cells">Hide %</button>
           <button type="button" id="btn-expand-table" class="btn secondary btn-compact" aria-pressed="false" title="Expand table height to reduce nested scrolling">Expand Table</button>
           <button type="button" id="btn-column-chooser" class="btn secondary btn-compact" popovertarget="column-chooser-popover" aria-haspopup="dialog" aria-expanded="false" aria-controls="column-chooser-popover">Columns <span id="col-chooser-count" class="trigger-badge" hidden></span></button>
@@ -575,6 +588,7 @@
             <div class="dialog-name-row">
               <h2 id="dialog-player-name">Player Name</h2>
               <span id="dialog-score-pill" class="pct-pill" hidden></span>
+              <span id="dialog-proj-pill" class="pct-pill dialog-proj-pill" hidden></span>
             </div>
             <p class="dialog-meta-row">
               <img id="dialog-club-img" class="dialog-crest" src="/api/img/club/?name=?" alt="" width="20" height="20" decoding="async">
@@ -594,6 +608,10 @@
       </header>
       <div class="dialog-body">
         <div class="dialog-col-left">
+          <section id="dialog-translation-section" aria-labelledby="dialog-translation-heading" hidden>
+            <h3 id="dialog-translation-heading">League Translation</h3>
+            <div id="dialog-translation-card" class="translation-card"></div>
+          </section>
           <section aria-labelledby="dialog-profile-heading">
             <h3 id="dialog-profile-heading">Player Profile</h3>
             <dl id="dialog-profile-facts" class="profile-facts"></dl>

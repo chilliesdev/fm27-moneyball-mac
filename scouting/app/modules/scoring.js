@@ -289,6 +289,138 @@ export function getActiveScoreMeta(dataset) {
   return { roleSlug: cfg.roleSlug, label, method, methodLabel };
 }
 
+export function getDatasetLeagueTiers(dataset) {
+  if (!dataset?.players?.length) return [];
+  if (state.leagueRepIndex.has(dataset)) return state.leagueRepIndex.get(dataset);
+  const byLeague = new Map();
+  for (const p of dataset.players) {
+    const lg = p.league;
+    const rep = p.league_avg_rep !== null && p.league_avg_rep !== undefined ? Number(p.league_avg_rep) : NaN;
+    if (!lg || !Number.isFinite(rep) || rep <= 0) continue;
+    if (!byLeague.has(lg)) byLeague.set(lg, rep);
+  }
+  const list = [...byLeague.entries()]
+    .map(([league, rep]) => ({ league, rep }))
+    .sort((a, b) => b.rep - a.rep || a.league.localeCompare(b.league));
+  state.leagueRepIndex.set(dataset, list);
+  return list;
+}
+
+export function getActiveLeagueTarget(meta = state.meta) {
+  const trans = meta?.league_translation;
+  const scoreSlopeRaw = Number(trans?.score_slope);
+  const outputSlopeRaw = Number(trans?.output_log_slope);
+  const ratingSlopeRaw = Number(trans?.rating_slope);
+  const scoreSlope = Number.isFinite(scoreSlopeRaw) ? scoreSlopeRaw : -4.5;
+  const outputLogSlope = Number.isFinite(outputSlopeRaw) ? outputSlopeRaw : -0.14;
+  const ratingSlope = Number.isFinite(ratingSlopeRaw) ? ratingSlopeRaw : -0.14;
+  const sampleTransfers = Number(trans?.sample_transfers || 0);
+
+  if (state.targetLeagueOverride && Number.isFinite(Number(state.targetLeagueOverride.rep)) && Number(state.targetLeagueOverride.rep) > 0) {
+    return {
+      league: String(state.targetLeagueOverride.league || ""),
+      rep: Number(state.targetLeagueOverride.rep),
+      isOverride: true,
+      scoreSlope,
+      outputLogSlope,
+      ratingSlope,
+      sampleTransfers,
+    };
+  }
+  const targetRepRaw = trans?.target_rep ?? meta?.club_league_avg_rep ?? meta?.club_reputation;
+  const targetRep = targetRepRaw !== null && targetRepRaw !== undefined ? Number(targetRepRaw) : NaN;
+  const targetLeague = String(trans?.target_league || meta?.club_league || meta?.club_short_name || "");
+  return {
+    league: targetLeague,
+    rep: Number.isFinite(targetRep) && targetRep > 0 ? targetRep : null,
+    isOverride: false,
+    scoreSlope,
+    outputLogSlope,
+    ratingSlope,
+    sampleTransfers,
+  };
+}
+
+export function computeProjectedLeagueScore(player, baseScore, meta = state.meta) {
+  const target = getActiveLeagueTarget(meta);
+  const empty = {
+    projScore: null,
+    projDelta: null,
+    projGx: null,
+    projRating: null,
+    effRep: null,
+    targetRep: target.rep,
+    targetLeague: target.league,
+    isOverride: target.isOverride,
+    stepUpK: null,
+    diffRep: null,
+    isSameLeague: false,
+    verdict: null,
+    scoreSlope: target.scoreSlope,
+    outputLogSlope: target.outputLogSlope,
+    ratingSlope: target.ratingSlope,
+    sampleTransfers: target.sampleTransfers,
+  };
+  if (target.rep == null || target.rep <= 0) return empty;
+
+  const lgRep = player?.league_avg_rep !== null && player?.league_avg_rep !== undefined ? Number(player.league_avg_rep) : NaN;
+  const clubRep = player?.club_rep !== null && player?.club_rep !== undefined ? Number(player.club_rep) : NaN;
+  const effRep = Number.isFinite(lgRep) && lgRep > 0 ? lgRep : Number.isFinite(clubRep) && clubRep > 0 ? clubRep : NaN;
+  if (!Number.isFinite(effRep) || effRep <= 0) return empty;
+
+  const isSameLeague = Boolean(target.league && player?.league === target.league);
+  const diffRep = isSameLeague ? 0 : Math.round(target.rep - effRep);
+  const rawStepK = isSameLeague ? 0 : (target.rep - effRep) / 1000;
+  const stepUpK = Math.max(-4, Math.min(4, rawStepK));
+
+  let projScore = null;
+  let projDelta = null;
+  if (baseScore !== null && baseScore !== undefined && baseScore !== "" && Number.isFinite(Number(baseScore))) {
+    const baseNum = Number(baseScore);
+    projScore = Math.round(Math.max(0, Math.min(100, baseNum + target.scoreSlope * stepUpK)) * 10) / 10;
+    projDelta = Math.round((projScore - baseNum) * 10) / 10;
+  }
+
+  let projGx = null;
+  if (player?.npxg_xa_p90 !== null && player?.npxg_xa_p90 !== undefined && player?.npxg_xa_p90 !== "" && Number.isFinite(Number(player.npxg_xa_p90))) {
+    const gxNum = Number(player.npxg_xa_p90);
+    projGx = Math.round(Math.max(0, gxNum * Math.exp(target.outputLogSlope * stepUpK)) * 1000) / 1000;
+  }
+
+  let projRating = null;
+  if (player?.avg_rating !== null && player?.avg_rating !== undefined && player?.avg_rating !== "" && Number.isFinite(Number(player.avg_rating))) {
+    const ratNum = Number(player.avg_rating);
+    projRating = Math.round(Math.max(1, Math.min(10, ratNum + target.ratingSlope * stepUpK)) * 100) / 100;
+  }
+
+  let verdict;
+  if (isSameLeague) verdict = { label: "Same League", tone: "neutral" };
+  else if (diffRep <= -250) verdict = { label: "Step Down", tone: "pos" };
+  else if (diffRep < 250) verdict = { label: "Similar Tier", tone: "neutral" };
+  else if (diffRep < 1200) verdict = { label: "Small Step Up", tone: "good" };
+  else if (diffRep < 2200) verdict = { label: "Moderate Step Up", tone: "warn" };
+  else verdict = { label: "Big Step Risk", tone: "risk" };
+
+  return {
+    projScore,
+    projDelta,
+    projGx,
+    projRating,
+    effRep,
+    targetRep: target.rep,
+    targetLeague: target.league,
+    isOverride: target.isOverride,
+    stepUpK,
+    diffRep,
+    isSameLeague,
+    verdict,
+    scoreSlope: target.scoreSlope,
+    outputLogSlope: target.outputLogSlope,
+    ratingSlope: target.ratingSlope,
+    sampleTransfers: target.sampleTransfers,
+  };
+}
+
 export function resolvePlayerActiveScore(player, dataset, baseline) {
   if (!player || !dataset) {
     return { score: null, hasScoreContext: false, meta: null };
@@ -480,10 +612,15 @@ export function computePoolRows(dataset, scalar, matchesFn) {
       }
     }
 
+    const proj = computeProjectedLeagueScore(p, activeScore, state.meta);
+
     out.push({
       ...p,
       active_pcts: activePcts,
       active_score: activeScore,
+      proj_active_score: proj.projScore,
+      proj_active_delta: proj.projDelta,
+      proj_active_target: proj.targetLeague,
     });
   }
 
