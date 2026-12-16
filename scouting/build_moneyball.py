@@ -288,6 +288,7 @@ ALL_METRICS_CATALOG: tuple[tuple[str, str, bool, str], ...] = (
     ("proj_npxg_xa_p90", "Proj np-xG+xA / 90", True, "Context & Value"),
     ("proj_avg_rating", "Proj Avg Rating", True, "Context & Value"),
     ("strength_adj_score", "Strength-Adj Score", True, "Context & Value"),
+    ("score_within_lg", "Within-League Score", True, "Context & Value"),
     ("value_efficiency", "Value Efficiency", True, "Context & Value"),
     ("wage_efficiency", "Wage Efficiency", True, "Context & Value"),
     ("age_peer_score", "Age-Peer Score", True, "Context & Value"),
@@ -2418,18 +2419,32 @@ def _mask_untracked_quick_me(
 ) -> None:
     """Mask untracked Quick-ME metrics to None for non-loaded clubs (AGENTS.md)."""
     all_tracking_keys = _QUICK_ME_PRIMARY_KEYS + _QUICK_ME_SECONDARY_KEYS
+    total_records = sum(len(records) for records in pool_records.values())
     club_outfield_by_uid: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
-    club_all_records: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    club_all_records: dict[str, list[tuple[dict[str, Any], bool]]] = defaultdict(list)
+
+    def _mask_all_tracking(rec: dict[str, Any]) -> None:
+        rec["tracking_reliable"] = False
+        for k in all_tracking_keys:
+            rec[k] = None
+        for dep_k in _QUICK_ME_DEPENDENT_INPUTS:
+            rec[dep_k] = None
+
+    def _propagate_dependents(rec: dict[str, Any]) -> None:
+        for dep_k, req_inputs in _QUICK_ME_DEPENDENT_INPUTS.items():
+            if any((rk in rec and rec[rk] is None) for rk in req_inputs):
+                rec[dep_k] = None
 
     for group, records in pool_records.items():
+        is_gk = group == "GK"
         for r in records:
             tier = r.get("league_tier")
             cuid = str(r.get("club_uid") or "")
             if not cuid or tier in ("loaded", "free_agent"):
                 continue
-            club_all_records[cuid].append(r)
+            club_all_records[cuid].append((r, is_gk))
             mins = r.get("minutes")
-            if group != "GK" and mins is not None and float(mins) >= MIN_MINUTES_DATASET:
+            if not is_gk and mins is not None and float(mins) >= MIN_MINUTES_DATASET:
                 uid_s = str(r.get("uid") or "")
                 if uid_s and uid_s not in club_outfield_by_uid[cuid]:
                     club_outfield_by_uid[cuid][uid_s] = r
@@ -2439,39 +2454,42 @@ def _mask_untracked_quick_me(
             tier = sr.get("league_tier")
             cuid = str(sr.get("club_uid") or "")
             if cuid and tier not in ("loaded", "free_agent"):
-                club_all_records[cuid].append(sr)
+                pos_str = str(sr.get("positions") or "")
+                sr_groups = _player_groups(tuple(tok for tok in pos_str.split(";") if tok)) if pos_str else ()
+                club_all_records[cuid].append((sr, sr_groups == ["GK"] or sr_groups == ("GK",)))
 
-    for cuid, recs in club_all_records.items():
+    for cuid, rec_entries in club_all_records.items():
         outfield = list(club_outfield_by_uid.get(cuid, {}).values())
-        if len(outfield) >= 4:
+        club_untracked = False
+        if (total_records >= 50 and len(outfield) >= 1) or len(outfield) >= 4:
             dist_vals = [float(u["distance_p90"]) for u in outfield if u.get("distance_p90") is not None]
             if dist_vals and statistics.median(dist_vals) < 6.5:
-                for r in recs:
-                    r["tracking_reliable"] = False
-                    for k in all_tracking_keys:
-                        r[k] = None
-                    for dep_k in _QUICK_ME_DEPENDENT_INPUTS:
-                        r[dep_k] = None
-                continue
+                club_untracked = True
 
-            masked_keys: set[str] = set()
+        if club_untracked:
+            for r, _ in rec_entries:
+                _mask_all_tracking(r)
+            continue
+
+        masked_keys: set[str] = set()
+        if len(outfield) >= 4:
             for k in all_tracking_keys:
                 vals = [float(u[k]) for u in outfield if u.get(k) is not None]
                 if vals and max(vals) == 0.0:
                     masked_keys.add(k)
-            for r in recs:
-                if masked_keys:
-                    r["tracking_reliable"] = False
-                    for k in masked_keys:
-                        r[k] = None
-                for dep_k, req_inputs in _QUICK_ME_DEPENDENT_INPUTS.items():
-                    if any((rk in r and r[rk] is None) for rk in req_inputs):
-                        r[dep_k] = None
-        else:
-            for r in recs:
-                for dep_k, req_inputs in _QUICK_ME_DEPENDENT_INPUTS.items():
-                    if any((rk in r and r[rk] is None) for rk in req_inputs):
-                        r[dep_k] = None
+
+        for r, is_gk in rec_entries:
+            dist_val = r.get("distance_p90")
+            if total_records >= 50 and dist_val is not None:
+                dist_f = float(dist_val)
+                if (not is_gk and dist_f < 3.0) or (is_gk and dist_f == 0.0):
+                    _mask_all_tracking(r)
+                    continue
+            if masked_keys:
+                r["tracking_reliable"] = False
+                for k in masked_keys:
+                    r[k] = None
+            _propagate_dependents(r)
 
 
 def _compute_club_squad_context(
