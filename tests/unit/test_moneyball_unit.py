@@ -1979,6 +1979,95 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         self.assertIsNone(cm_by_uid["301"]["pressure_pct"])
         self.assertIsNotNone(cm_by_uid["301"]["interceptions_p90"])
 
+    def test_quick_me_masking_small_clubs_mixed_players_and_gk(self) -> None:
+        # Full-scale (>=50 records) tests:
+        # - <4-outfield (Other) club with distance_p90 < 6.5 -> masked
+        # - Mixed >=4-outfield (Other) club where 1 outfield player has distance_p90 < 3.0 -> masked individually
+        # - Non-loaded GK with distance_p90 == 0.0 -> masked; tracked GK with distance_p90 > 0 keeps real 0.0 pressures
+        clubs = {
+            1: SimpleNamespace(uid=1, unique_id=1, name="Loaded FC", short_name="Loaded", nation_id=1, reputation=6000),
+            2: SimpleNamespace(uid=2, unique_id=2, name="SmallOther FC", short_name="SmallO", nation_id=2, reputation=4000),
+            3: SimpleNamespace(uid=3, unique_id=3, name="MixedOther FC", short_name="MixedO", nation_id=2, reputation=4500),
+            4: SimpleNamespace(uid=4, unique_id=4, name="SoloGK FC", short_name="SoloGK", nation_id=2, reputation=4100),
+        }
+        players: dict[int, SimpleNamespace] = {}
+        stats_agg: dict[int, dict[str, float]] = {}
+
+        def add_player(uid: int, cid: int, pos: str, dist: float, p_att: float, p_cmp: float) -> None:
+            players[uid] = SimpleNamespace(
+                uid=uid, unique_id=uid, name=f"P{uid}", age=24, height_cm=180, nation_id=1,
+                left_foot=10, right_foot=20, natural_positions=(pos,), accomplished_positions=(),
+                club_uid=cid, club_name="C", club_short_name="C", club_reputation=clubs[cid].reputation,
+                team_id=cid, team_slot=0, team_club_uid=None, team_club_name=None,
+                on_loan=False, loan_parent_club_name=None, transfer_value=1000000, transfer_value_state="ok",
+                contract=SimpleNamespace(wage=5000, end=date(2031, 6, 30), squad_status=None, clauses=()),
+            )
+            raw = {field: 10.0 for field in build_moneyball.SUM_COUNT_FIELDS}
+            raw.update({
+                "minutes": 900.0, "starts": 10.0, "substitute_appearances": 0.0,
+                "_rating_sum": 70.0, "_rating_apps": 10.0,
+                "passes_attempted": 300.0, "passes_completed": 250.0,
+                "tackles_attempted": 20.0, "tackles_completed": 15.0,
+                "distance_km": dist * 10.0, "pressures_attempted": p_att, "pressures_completed": p_cmp,
+                "interceptions": 10.0 if dist > 0 else 0.0, "blocks": 3.0 if dist > 0 else 0.0,
+                "headers_won": 8.0 if dist > 0 else 0.0, "aerial_challenges_attempted": 16.0 if dist > 0 else 0.0,
+            })
+            stats_agg[uid] = raw
+
+        for i in range(45):
+            add_player(100 + i, 1, "MC", 11.0, 90.0, 30.0)
+        # Club 2: only 2 outfield players, both distance 0.0
+        add_player(201, 2, "MC", 0.0, 0.0, 0.0)
+        add_player(202, 2, "MC", 0.0, 0.0, 0.0)
+        # Club 3: 4 tracked outfield + 1 untracked individual outfield (0.0) + 1 tracked GK with real 0.0 pressures
+        for i in range(4):
+            add_player(301 + i, 3, "MC", 11.2, 80.0, 25.0)
+        add_player(305, 3, "MC", 0.0, 0.0, 0.0)
+        add_player(306, 3, "GK", 3.5, 0.0, 0.0)
+        # Club 4: untracked GK with distance_p90 == 0.0
+        add_player(401, 4, "GK", 0.0, 0.0, 0.0)
+
+        snapshot = {
+            "game_date": date(2030, 5, 1),
+            "season_end_year": 2031,
+            "season_start_year": 2030,
+            "clubs_by_uid": clubs,
+            "club_reps": {1: 6000, 2: 4000, 3: 4500, 4: 4100},
+            "nations_by_id": {1: "England", 2: "Unloaded"},
+            "resolved_leagues": {1: ("Premier League", "11")},
+            "players_by_uid": players,
+            "stats_agg": stats_agg,
+            "managed_uid": "1",
+        }
+        pool, squad, _, _ = build_moneyball._build_player_records(snapshot)
+        build_moneyball._score_groups(pool, squad)
+        cm_by_uid = {r["uid"]: r for r in pool["CM"]}
+        gk_by_uid = {r["uid"]: r for r in pool["GK"]}
+
+        # <4-outfield untracked club masked
+        self.assertFalse(cm_by_uid["201"]["tracking_reliable"])
+        self.assertIsNone(cm_by_uid["201"]["distance_p90"])
+        self.assertIsNone(cm_by_uid["201"]["pressures_cmp_p90"])
+        self.assertIsNone(cm_by_uid["201"]["pct_pressures_cmp_p90"])
+
+        # Mixed club: tracked teammates intact, individual untracked (<3.0 km) masked
+        self.assertTrue(cm_by_uid["301"]["tracking_reliable"])
+        self.assertEqual(cm_by_uid["301"]["distance_p90"], 11.2)
+        self.assertFalse(cm_by_uid["305"]["tracking_reliable"])
+        self.assertIsNone(cm_by_uid["305"]["distance_p90"])
+        self.assertIsNone(cm_by_uid["305"]["pressures_cmp_p90"])
+
+        # Tracked GK (distance > 0) keeps real 0.0 pressures; untracked GK (distance == 0) masked
+        self.assertTrue(gk_by_uid["306"]["tracking_reliable"])
+        self.assertEqual(gk_by_uid["306"]["pressures_cmp_p90"], 0.0)
+        self.assertFalse(gk_by_uid["401"]["tracking_reliable"])
+        self.assertIsNone(gk_by_uid["401"]["distance_p90"])
+        self.assertIsNone(gk_by_uid["401"]["pressures_cmp_p90"])
+
+        # score_within_lg materialized in ALL_METRICS_CATALOG when populated
+        catalog_keys = {m["key"] for m in build_moneyball._materialize_all_metrics(pool["CM"])}
+        self.assertIn("score_within_lg", catalog_keys)
+
     def test_reanchored_strength_adj_score_and_score_within_lg(self) -> None:
         def make_st(uid: str, lg: str, tier: str, rep: float | None, proxy: float | None, crep: int, xg: float) -> dict[str, Any]:
             row: dict[str, Any] = {
