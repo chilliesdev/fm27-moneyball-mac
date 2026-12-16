@@ -27,6 +27,34 @@ import {
   showToast,
 } from "./utils.js";
 
+let deferredProgressionTimer = null;
+
+function resetProgressionUi(preserveProgressionMetric = false) {
+  if (els.progressionChart) els.progressionChart.hidden = true;
+  if (els.dialogProgressionMetric) {
+    if (!preserveProgressionMetric) els.dialogProgressionMetric.value = "";
+    els.dialogProgressionMetric.hidden = true;
+  }
+  if (els.dialogProgressionEmpty) {
+    els.dialogProgressionEmpty.hidden = true;
+    els.dialogProgressionEmpty.textContent = "";
+  }
+  for (const id of ["dialog-progression-loading", "dialog-progression-note"]) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.hidden = true;
+      el.textContent = "";
+    }
+  }
+}
+
+function showPlayerModal(dialogBody, preserveScroll = false) {
+  if (dialogBody && !preserveScroll) dialogBody.scrollTop = 0;
+  els.playerDialog.showModal();
+  // Reset after showModal() because Chromium ignores scrollTop writes while <dialog> is display: none.
+  if (dialogBody && !preserveScroll) dialogBody.scrollTop = 0;
+}
+
 function renderProfileFacts(element, facts) {
   element.innerHTML = facts
     .map((item) => {
@@ -106,9 +134,12 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   state.activeProfile = { player, dataset, season };
   state.dialogOpenToken += 1;
   const openToken = state.dialogOpenToken;
+  if (deferredProgressionTimer) {
+    clearTimeout(deferredProgressionTimer);
+    deferredProgressionTimer = null;
+  }
   updatePrevNextButtons(player, dataset, season);
   const dialogBody = els.playerDialog?.querySelector(".dialog-body");
-  if (dialogBody && !options?.preserveScroll) dialogBody.scrollTop = 0;
 
   const scalar = readScalarFilters();
   const baseline = dataset
@@ -508,7 +539,8 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   els.dialogProfileMetrics.hidden = !dataset;
   if (!dataset) {
     state.activeComparePlayers = [];
-    els.playerDialog.showModal();
+    resetProgressionUi(options?.preserveProgressionMetric);
+    showPlayerModal(dialogBody, options?.preserveScroll);
     return;
   }
 
@@ -938,18 +970,19 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
   }
 
   renderMetricRows([]);
-  els.progressionChart.hidden = true;
-  if (els.dialogProgressionMetric) {
-    if (!options?.preserveProgressionMetric) els.dialogProgressionMetric.value = "";
-    els.dialogProgressionMetric.hidden = true;
-  }
-  els.dialogProgressionEmpty.hidden = true;
-  els.playerDialog.showModal();
+  resetProgressionUi(options?.preserveProgressionMetric);
+  showPlayerModal(dialogBody, options?.preserveScroll);
 
   requestAnimationFrame(() => {
     if (!els.playerDialog.open || state.dialogOpenToken !== openToken) return;
     drawCompare(false);
-    renderPlayerProgression(player, dataset.position, season, openToken, loadPositionFn, state.activeComparePlayers);
+    if (deferredProgressionTimer) clearTimeout(deferredProgressionTimer);
+    // Defer multi-season progression fetches past initial dialog paint so large JSON parses do not block modal open.
+    deferredProgressionTimer = setTimeout(() => {
+      deferredProgressionTimer = null;
+      if (!els.playerDialog.open || state.dialogOpenToken !== openToken) return;
+      renderPlayerProgression(player, dataset.position, season, openToken, loadPositionFn, state.activeComparePlayers);
+    }, 0);
   });
 }
 
