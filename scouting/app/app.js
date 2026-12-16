@@ -1270,6 +1270,18 @@ function wireEvents() {
     state.lastProfileOpener = null;
     requestAnimationFrame(() => {
       if (els.playerDialog.open) return;
+      // Preserve intentional focus moves made right after dialog close (e.g. focusing #f-search before rAF).
+      const active = document.activeElement;
+      if (
+        active &&
+        active.isConnected &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        active.tagName !== "DIALOG" &&
+        !els.playerDialog.contains(active)
+      ) {
+        return;
+      }
       if (opener?.fromTable && opener.uid && state.tabulatorTable) {
         const rowEl = findTableRow(opener.uid)?.getElement?.();
         const link = rowEl?.querySelector?.(".player-link");

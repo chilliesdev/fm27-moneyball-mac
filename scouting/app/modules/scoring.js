@@ -251,11 +251,13 @@ export function getBaselinePool(dataset, minMins, minRep, dynamicPct, options = 
   const minBase = dataset.baseline_minutes || 900;
   let globalPool = dataset.players.filter((p) => p.minutes >= minBase);
   if (globalPool.length < 20) globalPool = dataset.players;
+  const loadedGlobal = globalPool.filter((p) => p.league_tier === "loaded");
+  const useLoadedGlobal = loadedGlobal.length >= 20;
   return {
-    pool: globalPool,
+    pool: useLoadedGlobal ? loadedGlobal : globalPool,
     peerCount: peerPool.length,
     isGlobal: true,
-    tag: `global:${minBase}`,
+    tag: useLoadedGlobal ? `global:${minBase}:loaded` : `global:${minBase}`,
     agePeerPct,
     shrinkRates,
   };
@@ -618,7 +620,13 @@ export function getActivePoolTranslationStats(dataset, baseline, cfg = null) {
 
   const scoresByLeague = new Map();
   for (const row of anchorRows) {
-    const lg = row.player.league;
+    const p = row.player;
+    const isLoadedAnchor =
+      p.league_tier !== undefined
+        ? p.league_tier === "loaded"
+        : (finiteNum(p.league_avg_rep) ?? 0) > 0;
+    if (!isLoadedAnchor) continue;
+    const lg = p.league;
     if (!lg) continue;
     let arr = scoresByLeague.get(lg);
     if (!arr) {
@@ -744,7 +752,7 @@ export function computeProjectedLeagueScore(
 
   const diffRep = Math.round(target.rep - originRep);
   const dk = clamp((target.rep - originRep) / 1000, -4.0, 4.0);
-  const mins = Math.max(0, finiteNum(player?.minutes) ?? 0);
+  const mins = Math.max(0, finiteNum(player?.minutes) ?? 900.0);
   const playerClubRep = finiteNum(player?.club_rep);
   const c1 =
     playerClubRep != null && playerClubRep > 0
@@ -772,7 +780,9 @@ export function computeProjectedLeagueScore(
     const originStats =
       player?.league_tier === "other"
         ? stats.otherStats || stats.poolDefault
-        : stats.byLeague?.get(player?.league) ?? stats.poolDefault;
+        : isLoaded
+          ? stats.byLeague?.get(player?.league) ?? stats.poolDefault
+          : stats.poolDefault;
     const targetStats = stats.byLeague?.get(target.league) ?? stats.poolDefault;
     const z1 = (s1 - originStats.mu) / Math.max(originStats.sd, 1.0);
     const bDk = finiteNum(sm.dk_by_fam?.[fam]) ?? -0.03;

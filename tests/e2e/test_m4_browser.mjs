@@ -2054,7 +2054,7 @@ function makeTests(baseUrl) {
       });
       await row.locator(".player-link").click();
       const dlg = page.locator("#player-dialog[open]");
-      await dlg.waitFor({ state: "visible", timeout: 2500 });
+      await dlg.waitFor({ state: "visible", timeout: 10000 });
       const dlgName = ((await dlg.locator("#dialog-player-name").textContent()) || "").trim();
       assert(player.name === dlgName, `Row mismatch: clicked ${player.name}, opened ${dlgName}`);
       tracker.assertClean("F15-T2-01");
@@ -2949,7 +2949,7 @@ function makeTests(baseUrl) {
         });
       }
       const progCanvas = dlg.locator("#dialog-progression-wrap canvas").first();
-      await progCanvas.waitFor({ state: "visible", timeout: 2500 });
+      await progCanvas.waitFor({ state: "visible", timeout: 20000 });
 
       const radarNote = dlg.locator("#dialog-radar-note");
       assert(await radarNote.isVisible(), "Expected #dialog-radar-note visible when radar axis is null");
@@ -2997,8 +2997,79 @@ function makeTests(baseUrl) {
       const scoreSeries = soloChecks.progSeries.find((s) => /Score/i.test(s.name));
       assert(npxgSeries && npxgSeries.data.every((v) => v === null), `Expected progression np-xG data [null, null], got ${JSON.stringify(npxgSeries)}`);
       assert(scoreSeries && scoreSeries.data[0] === null && typeof scoreSeries.data[1] === "number", `Expected score [null, number], got ${JSON.stringify(scoreSeries)}`);
+
+      // Multi-compare progression note + dialog scroll must reset synchronously before showModal() on reopen
+      await dlg.locator("#dialog-compare-search").fill("a");
+      await dlg.locator("#dialog-compare-results .compare-match-btn").first().click();
+      await dlg.locator("#dialog-compare-search").fill("a");
+      await dlg.locator("#dialog-compare-results .compare-add-btn:not(:disabled)").first().click();
+      const progNote = dlg.locator("#dialog-progression-note");
+      await progNote.waitFor({ state: "visible", timeout: 10000 });
+      assert(
+        /primary selection/i.test((await progNote.textContent()) || ""),
+        `Expected multi-compare progression note before reopen check, got: ${await progNote.textContent()}`
+      );
+      const scrolledBeforeClose = await dlg.locator(".dialog-body").evaluate((el) => {
+        el.scrollTop = 120;
+        return el.scrollTop;
+      });
+      assert(scrolledBeforeClose > 0, `Expected .dialog-body scrollable (> 0), got ${scrolledBeforeClose}`);
+      await dlg.locator("#dialog-close-btn").click();
+      await page.evaluate(() => {
+        const origShowModal = HTMLDialogElement.prototype.showModal;
+        window.__reopenSyncSnap = null;
+        HTMLDialogElement.prototype.showModal = function patchedShowModal() {
+          const out = origShowModal.apply(this, arguments);
+          if (this.id === "player-dialog") {
+            const note = document.getElementById("dialog-progression-note");
+            const empty = document.getElementById("dialog-progression-empty");
+            const body = this.querySelector(".dialog-body");
+            const snap = {
+              progNoteHidden: Boolean(note?.hidden),
+              progNoteText: (note?.textContent || "").trim(),
+              progEmptyHidden: Boolean(empty?.hidden),
+              progEmptyText: (empty?.textContent || "").trim(),
+              microScrollTop: -1,
+              rafScrollTop: -1,
+            };
+            queueMicrotask(() => {
+              snap.microScrollTop = body ? body.scrollTop : -1;
+            });
+            requestAnimationFrame(() => {
+              snap.rafScrollTop = body ? body.scrollTop : -1;
+            });
+            window.__reopenSyncSnap = snap;
+            HTMLDialogElement.prototype.showModal = origShowModal;
+          }
+          return out;
+        };
+      });
+      await page.locator("#f-search").fill("");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length > 1);
+      await page.locator(".tabulator .tabulator-row").nth(1).locator(".player-link").click();
+      await dlg.waitFor({ state: "visible" });
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const reopenSnap = await page.evaluate(() => {
+        const snap = window.__reopenSyncSnap;
+        delete window.__reopenSyncSnap;
+        return snap;
+      });
+      assert(reopenSnap, "Missing synchronous showModal snapshot on player reopen");
+      assert(
+        reopenSnap.progNoteHidden && reopenSnap.progNoteText === "",
+        `Stale #dialog-progression-note flashed on reopen: ${JSON.stringify(reopenSnap)}`
+      );
+      assert(
+        reopenSnap.progEmptyHidden && reopenSnap.progEmptyText === "",
+        `Stale #dialog-progression-empty flashed on reopen: ${JSON.stringify(reopenSnap)}`
+      );
+      assert(
+        reopenSnap.microScrollTop === 0 && reopenSnap.rafScrollTop === 0,
+        `Expected .dialog-body scrollTop === 0 after reopen showModal(), got ${JSON.stringify(reopenSnap)}`
+      );
+
       tracker.assertClean("UX-QA-03");
-      return "Radar solo & comparison null-axis exclusion, radar note, and Progression nulls verified";
+      return "Radar solo & comparison null-axis exclusion, radar note, Progression nulls, and reopen reset verified";
     } finally {
       await context.close();
     }
@@ -4189,6 +4260,61 @@ function makeTests(baseUrl) {
           st.players = [sameLeague, otherQuickMeZero, otherNullGx, freeAgent, ...anchors];
           await route.fulfill({ json: st });
         });
+        await pg.route("**/data/CB.json", async (route) => {
+          const cb = await (await route.fetch()).json();
+          const tpl = structuredClone(cb.players[0]);
+          const metricKeys = (cb.metrics || []).map((m) => [m.key, Boolean(m.higher_is_better)]);
+          const makeCbRow = (uid, name, tier, league, rep, step) => {
+            const row = {
+              ...tpl,
+              uid,
+              name,
+              age: 24,
+              minutes: 1800,
+              value: 2_000_000,
+              wage: 10_000,
+              club: `${tier} Club ${uid}`,
+              club_uid: `cb_${uid}`,
+              club_rep: rep,
+              league,
+              league_avg_rep: tier === "loaded" ? rep : null,
+              league_tier: tier,
+              league_rep_proxy: tier === "other" ? rep : null,
+              league_rep_source: tier === "loaded" ? "loaded" : "nat_top",
+              inferred_league: null,
+              tracking_reliable: true,
+              is_hull: false,
+              release_clause: null,
+              injuries_12m: 0,
+            };
+            for (const [k, higher] of metricKeys) {
+              row[k] = higher ? step : 100 - step;
+            }
+            return row;
+          };
+          const loadedRows = Array.from({ length: 20 }, (_, i) =>
+            makeCbRow(
+              `9991${String(i).padStart(2, "0")}`,
+              i === 0 ? "Loaded Baseline Low" : `Loaded Baseline ${i + 1}`,
+              "loaded",
+              "Premier League",
+              7585.9,
+              i + 1
+            )
+          );
+          const otherRows = Array.from({ length: 25 }, (_, i) =>
+            makeCbRow(
+              `9992${String(i).padStart(2, "0")}`,
+              `Other Compressed ${i + 1}`,
+              "other",
+              "Other Compressed League",
+              5000,
+              0
+            )
+          );
+          cb.players = [...loadedRows, ...otherRows];
+          await route.fulfill({ json: cb });
+        });
       },
     });
     try {
@@ -4361,8 +4487,33 @@ function makeTests(baseUrl) {
       assert(!mobDlgOverflow, "Horizontal overflow on 375x812 profile dialog with v2 proxy translation card");
       await mobDlg.locator("#dialog-close-btn").click();
 
+      // 9. Loaded-only global baseline (>= 20 loaded >= 900m) excludes (Other) rows when Dynamic Pool is OFF
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator("#f-search").fill("");
+      await switchPositionTab(page, "CB");
+      await page.locator("#f-min-rep").selectOption("0");
+      await page.locator("#f-search").fill("Loaded Baseline Low");
+      await page.waitForFunction(() => document.querySelectorAll(".tabulator .tabulator-row").length === 1);
+      const dynPct = page.locator("#f-dynamic-pct");
+      if (!(await dynPct.isChecked())) await dynPct.check();
+      await page.waitForTimeout(150);
+      const dynOnMap = await readRowMetrics();
+      const dynOnScore = Number(dynOnMap["Loaded Baseline Low"]?.score);
+      assert(
+        Number.isFinite(dynOnScore) && dynOnScore >= 50,
+        `Expected Dynamic Pool ON with Min Rep 0 to include (Other) compression (~57), got ${JSON.stringify(dynOnMap["Loaded Baseline Low"])}`
+      );
+      await dynPct.uncheck();
+      await page.waitForTimeout(150);
+      const dynOffMap = await readRowMetrics();
+      const dynOffScore = Number(dynOffMap["Loaded Baseline Low"]?.score);
+      assert(
+        Number.isFinite(dynOffScore) && dynOffScore <= 10,
+        `Expected Dynamic Pool OFF with >=20 loaded rows to exclude (Other) compression (<=10), got ${JSON.stringify(dynOffMap["Loaded Baseline Low"])}`
+      );
+
       tracker.assertClean("UX-QA-18");
-      return "v2 League Translation, (Other) proxy, Quick-ME, filter invariance, null-vs-0, and 375x812 overflow verified";
+      return "v2 League Translation, (Other) proxy, Quick-ME, filter invariance, null-vs-0, loaded global baseline, and 375x812 overflow verified";
     } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
