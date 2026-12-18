@@ -1,15 +1,29 @@
 # FM27 Moneyball Scout (macOS Apple Silicon)
 
-[**Download Moneyball 5.8.3 for macOS (ZIP)**](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-macOS.zip) · [Latest release](https://github.com/chilliesdev/fm27-moneyball-mac/releases/latest)
+[**Optional macOS installer**](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-Installer-macOS.zip) · [**Moneyball 5.8.3 manual ZIP**](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-macOS.zip) · [Latest release](https://github.com/chilliesdev/fm27-moneyball-mac/releases/latest)
 
-Scout players, compare reports and track your shortlist inside FM27. The ZIP includes the compiled plugin, the Python worker and the installer. You can play while the player list updates.
+Scout players, compare reports and track your shortlist inside FM27. You can play while the player list updates.
 
 ## Setup
+
+### Optional installer app
+
+For Apple silicon Macs with macOS 13 or later and FM27 on Steam. The app includes the plugin, Python and the scouting worker. You do not need Terminal or a separate Python installation.
+
+1. Quit FM27. [Download the installer ZIP](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-Installer-macOS.zip), unzip it and open **Moneyball Installer.app**.
+2. Check the game folder. For a custom Steam library, select **Choose Folder** and select the folder that contains `fm.app`.
+3. If prompted, [download FM27 BepInEx for Apple silicon](https://sortitoutsi.net/media/3998550/download). Select **Slow Download** for free access. Unzip it, select **Show Game Folder**, put `FM27-BepInEx` beside `fm.app` and select **Check Again**.
+4. Select **Install**. If BepInEx already works, select **Done**. For a new setup, select **Copy Launch Option** and paste it into **Steam → Football Manager 27 → Properties → General → Launch Options**.
+5. Start FM27 through Steam. The first BepInEx launch needs internet access and can take several minutes. Load a career and select **MONEYBALL**.
+
+The app has an ad hoc signature and no Apple notarization. If macOS blocks it, use the manual ZIP below. You can delete the installer after setup. Keep `~/Library/Application Support/FM27 Moneyball/` in place.
+
+### Manual ZIP
 
 You need an Apple silicon Mac, FM27 on Steam, Python 3.12 or later and an internet connection for installation. If you use Homebrew, you can install Python with `brew install python@3.14`. The ZIP works without the .NET SDK.
 
 1. If BepInEx is missing, [download FM27 BepInEx 6 for Apple silicon](https://sortitoutsi.net/media/3998550/download). Select **Slow Download** for the free ZIP. Follow the [one-time setup](#set-up-bepinex-once), then quit FM27.
-2. Extract the **Moneyball** ZIP. Move the whole `Moneyball-5.8.3-macOS` folder to your home folder. In Finder, press **⌘⇧H** to open it.
+2. Extract the [manual ZIP](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-macOS.zip). Move the whole `Moneyball-5.8.3-macOS` folder to your home folder. In Finder, press **⌘⇧H** to open it.
 3. Open Terminal and run these commands. For a custom Steam library, follow the [custom path instructions](#custom-steam-library) first.
 
    ```bash
@@ -44,6 +58,8 @@ Moneyball 5.8.3 inside FM27 during a Hull City career. Select any screenshot to 
 
 ## Set up BepInEx once
 
+These steps apply to the manual ZIP and source builds. The [installer app](#optional-installer-app) sets the launcher permissions and gives you the Steam launch option.
+
 Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 assemblies.
 
 1. [Download FM27 BepInEx 6 for Apple silicon](https://sortitoutsi.net/media/3998550/download) from Sortitoutsi. Select **Slow Download** for the free ZIP. [Publisher’s instructions](https://sortitoutsi.net/content/78080/fm27-bepinex-6-il2cpp-for-macos-apple-silicon-latest-macos-no-game-files-modified).
@@ -59,11 +75,11 @@ Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 asse
    ```
 5. Start FM27 through Steam with internet access. The first launch can take several minutes. Wait for the main menu, then quit FM27. Check for `Chainloader startup complete` in `FM27-BepInEx/BepInEx/LogOutput.log`.
 
-Return to [Setup](#setup) to install the ZIP.
+Return to the [manual ZIP instructions](#manual-zip).
 
 ### Custom Steam library
 
-If you installed FM27 outside the default Steam folder, set `FM27_BEPINEX_DIR` in the same Terminal window before running the installer. Replace the example path with the folder that contains `core` and `interop`.
+For the manual ZIP or a source build outside the default Steam folder, set `FM27_BEPINEX_DIR` in the same Terminal window before running the installer. Replace the example path with the folder that contains `core` and `interop`.
 
 ```bash
 export FM27_BEPINEX_DIR="/Volumes/Games/steamapps/common/Football Manager 27/FM27-BepInEx/BepInEx"
@@ -71,12 +87,12 @@ export FM27_BEPINEX_DIR="/Volumes/Games/steamapps/common/Football Manager 27/FM2
 
 ## Update or disable the plugin
 
-- **Update** — Quit FM27 and [install the latest ZIP](#setup). To keep your season history, copy the old `scouting/seasons` folder into the new `scouting` folder before importing a save. The installer preserves your preferences and player caches.
+- **Update** — Quit FM27 and repeat [setup](#setup). The app keeps preferences, player caches and its own archive. If you switch from a manual install, copy the contents of the old `scouting/seasons` folder into the empty `~/Library/Application Support/FM27 Moneyball/seasons/` folder before your first import. For manual upgrades, copy the old `scouting/seasons` folder into the new `scouting` folder.
 - **Disable Moneyball** — Quit FM27 and move `FM27MoneyballButton.dll` out of `BepInEx/plugins/`. Restart FM27. Move the DLL back while FM27 is closed to enable it again.
 
 ## Build from source
 
-Skip this section if you installed the ZIP. To build the plugin yourself, install the .NET SDK (`brew install dotnet`) and Python 3.12 or later (`brew install python@3.14`). [Set up BepInEx](#set-up-bepinex-once) first.
+Skip this section if you used either download. See [installer build and tests](installer/macos/README.md) to package the app. To build the plugin yourself, install the .NET SDK (`brew install dotnet`) and Python 3.12 or later (`brew install python@3.14`). [Set up BepInEx](#set-up-bepinex-once) first.
 
 ```bash
 git clone https://github.com/chilliesdev/fm27-moneyball-mac.git
