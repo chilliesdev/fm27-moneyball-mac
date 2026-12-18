@@ -21,7 +21,7 @@ You need an Apple silicon Mac, FM27 on Steam, Python 3.12 or later and an intern
 
 **Keep the extracted folder in place.** FM27 uses the Python worker in that folder. If you move it, quit FM27 and run the installer again from the new location.
 
-[First scan and updates](#first-scan-and-updates) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Performance tests](PERFORMANCE.md)
+[Screenshots](#screenshots) · [First scan and updates](#first-scan-and-updates) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Performance tests](PERFORMANCE.md)
 
 ## Features
 
@@ -29,6 +29,18 @@ You need an Apple silicon Mac, FM27 on Steam, Python 3.12 or later and an intern
 - **Moneyball** in the player navigation bar shows role scores, per-90 metrics, a radar chart, league totals, comparisons and career history.
 - **Scouting tools** include filters, adjustable scoring, league projections, custom columns, saved views and CSV and PNG exports.
 - **League archive** uses [fmsave](https://github.com/rhiever/fmsave) to read existing saves. Historical snapshots stay on this Mac. The standalone dashboard remains optional.
+
+## Screenshots
+
+Moneyball 5.8.3 inside FM27 during a Hull City career. Select any screenshot to see it at full size.
+
+[![Moneyball report on Matteo Pérez Vinlöf’s FM27 profile with a radar chart, role scores and percentiles](docs/screenshots/5.8.3/player-report.jpg)](docs/screenshots/5.8.3/player-report.jpg)
+
+| First team | Player rankings |
+| --- | --- |
+| [![Hull City’s first team with the 900-minute filter applied](docs/screenshots/5.8.3/squad.jpg)](docs/screenshots/5.8.3/squad.jpg) | [![Moneyball rankings for 1,132 full-backs and wing-backs in playable leagues](docs/screenshots/5.8.3/rankings.jpg)](docs/screenshots/5.8.3/rankings.jpg) |
+| **Scatter graph** | **Player comparison** |
+| [![Expected assists and tackles per 90 minutes for the same 1,132 players](docs/screenshots/5.8.3/scatter.jpg)](docs/screenshots/5.8.3/scatter.jpg) | [![Matteo Pérez Vinlöf and Jorge Salinas compared in the attacking wing-back role](docs/screenshots/5.8.3/compare.jpg)](docs/screenshots/5.8.3/compare.jpg) |
 
 ## Set up BepInEx once
 
