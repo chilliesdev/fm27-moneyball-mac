@@ -584,7 +584,7 @@ def _check_f2(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
                 src_dir = tmp_root / "src"
                 out_dir = tmp_root / "out"
                 src_dir.mkdir(parents=True, exist_ok=True)
-                for fn in ("FM27MoneyballButton.csproj", "Plugin.cs", "moneyball-icon.png"):
+                for fn in ("FM27MoneyballButton.csproj", "moneyball-icon.png", *(f.name for f in MOD_DIR.glob("*.cs"))):
                     shutil.copy2(MOD_DIR / fn, src_dir / fn)
                 env = {**os.environ, "FM27_BEPINEX_DIR": str(DEFAULT_BEPINEX_DIR)}
                 proc = subprocess.run(
@@ -637,24 +637,26 @@ def _check_f3(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
             mrefs = set(build.get("member_refs", []))
             for req in (
                 "UnityEngine.UIElements.Button::.ctor",
-                "UnityEngine.UIElements.Image::.ctor",
-                "UnityEngine.UIElements.Image::set_image",
+                "SI.UI.Image::.ctor",
+                "SI.UI.Image::SetImage",
                 "UnityEngine.UIElements.VisualElement::Add",
             ):
                 assert req in mrefs, f"Missing MemberRef {req}"
-            return "IL embeds UIElements.Image inside Button"
+            return "Uses FM27 image controls and addressable assets"
 
         def t1_03() -> str:
             build = ctx.dll_info().get("build") or {}
             mrefs = set(build.get("member_refs", []))
             ustrs = set(build.get("user_strings", []))
             assert "UnityEngine.UIElements.VisualElement::set_tooltip" in mrefs, "Missing set_tooltip ref"
-            assert "UnityEngine.UIElements.TextElement::set_text" not in mrefs, "Unexpected TextElement::set_text"
-            assert "UnityEngine.UIElements.Button::set_text" not in mrefs, "Unexpected Button::set_text"
-            assert "Moneyball Scout" in ustrs, "Missing 'Moneyball Scout' tooltip string"
-            assert "moneyball-launch-btn" in ustrs, "Missing 'moneyball-launch-btn' string"
-            assert "Moneyball" not in ustrs, "Standalone 'Moneyball' label string still present"
-            return "Tooltip='Moneyball Scout', no standalone 'Moneyball' text"
+            assert "moneyball-launch-btn" not in ustrs, "Unexpected floating launcher"
+            assert {"moneyball-career-tab", "moneyball-player-tab", "PlayerReport", "PersonImage"} <= ustrs
+            assert "SI.Bindable.PanelManager::GetAllOpenPanels" in mrefs
+            assert {"IsPlayer", "Minutes", "CurrentGameDate", "Sync"} <= ustrs
+            assert "SI.Bindable.BindingUtils::Request" in mrefs
+            assert "UnityEngine.UIElements.Painter2D::LineTo" in mrefs
+            assert "UnityEngine.UIElements.Painter2D::Arc" in mrefs
+            return "Native career tab, world player bindings, and vector charts"
 
         def t1_04() -> str:
             build = ctx.dll_info().get("build") or {}
@@ -665,11 +667,9 @@ def _check_f3(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
                 "UnityEngine.UIElements.VisualElement::set_pickingMode",
             ):
                 assert req in mrefs, f"Missing MemberRef {req}"
-            cnt = build.get("update_ldc40_count", 0)
-            assert cnt >= 2, f"Expected >=2 ldc.r4 40.0f in Update() IL, got {cnt}"
-            src = PLUGIN_CS_PATH.read_text(encoding="utf-8")
-            assert "PickingMode.Ignore" in src and "PickingMode.Position" in src, "Missing PickingMode contract in Plugin.cs"
-            return f"40x40 sizing (ldc.r4 40f x{cnt}) & PickingMode verified"
+            assert "UnityEngine.UIElements.IStyle::set_unityFontDefinition" in mrefs
+            assert "UnityEngine.UIElements.ScrollView::.ctor" in mrefs
+            return "Native font, sizing and scrolling"
 
         def t1_05() -> str:
             info = ctx.dll_info()
@@ -683,10 +683,20 @@ def _check_f3(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
             assert DEPLOYED_CFG_PATH.is_file(), f"Missing {DEPLOYED_CFG_PATH}"
             cfg = ctx.moneyball_config()
             py_path = Path(cfg.get("python", ""))
-            srv_path = Path(cfg.get("server", ""))
+            srv_path = Path(cfg.get("worker", ""))
             assert py_path.is_file() and os.access(py_path, os.X_OK), f"Invalid python binary in config: {py_path}"
-            assert srv_path.is_file() and srv_path.name == "server.py", f"Invalid server script in config: {srv_path}"
+            assert srv_path.is_file() and srv_path.name == "live_scout.py", f"Invalid worker script in config: {srv_path}"
             return "moneyball.config.txt valid"
+
+        def t1_07() -> str:
+            build = ctx.dll_info()["build"]
+            strings = build["user_strings"]
+            assert "/usr/bin/open" not in strings, "Button still launches the external browser"
+            assert "MoneyballOverlay.dylib" not in strings and "MoneyballShow" not in strings
+            refs = set(build["member_refs"])
+            assert {"SI.Bindable.BindingUtils::Request", "FM.GamePlugin.GameDate::ToDateTime"} <= refs
+            assert not any("HttpClient" in ref or "WebView" in ref for ref in refs)
+            return "Reads live FM27 bindings with no web client"
 
         cases.extend([
             ("F3-T1-01", 1, t1_01),
@@ -695,6 +705,7 @@ def _check_f3(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
             ("F3-T1-04", 1, t1_04),
             ("F3-T1-05", 1, t1_05),
             ("F3-T1-06", 1, t1_06),
+            ("F3-T1-07", 1, t1_07),
         ])
 
     if tier in (0, 2):
@@ -725,7 +736,7 @@ def _check_f3(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
             raw_bytes = DEPLOYED_CFG_PATH.read_bytes()
             assert b"\r" not in raw_bytes, "CRLF detected in moneyball.config.txt"
             cfg = ctx.moneyball_config()
-            for key in ("python", "server"):
+            for key in ("python", "worker"):
                 val = cfg.get(key, "")
                 assert val and not val.startswith(('"', "'")) and not val.endswith(('"', "'")), f"Bad {key} value: {val!r}"
                 assert Path(val).is_absolute() and Path(val).exists(), f"Missing/relative {key}: {val!r}"
@@ -742,8 +753,8 @@ def _check_f3(ctx: M1Context, tier: int) -> list[tuple[str, int, Callable[[], st
             ustrs = set(build.get("user_strings", []))
             assert build.get("has_bepin_plugin_attr"), "Missing [BepInPlugin] attribute"
             assert build.get("bepin_plugin_guid") == "com.fm27.moneyball.button", f"GUID={build.get('bepin_plugin_guid')!r}"
-            assert any("http://127.0.0.1:8727/?auto_refresh=1" in s for s in ustrs), "Dashboard URL string missing"
-            return "BepInPlugin GUID & dashboard URL preserved"
+            assert not any("http://" in s or "https://" in s for s in ustrs), "Unexpected dashboard URL"
+            return "BepInPlugin GUID preserved, no URL dependency"
 
         cases.extend([
             ("F3-T2-01", 2, t2_01),

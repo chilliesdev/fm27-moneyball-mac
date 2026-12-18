@@ -28,6 +28,26 @@
       <HintPath>$(BepInExDir)/interop/Il2Cppmscorlib.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="SI.Bindable.Reference.Core"><HintPath>$(BepInExDir)/interop/SI.Bindable.Reference.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SI.Interop"><HintPath>$(BepInExDir)/interop/SI.Interop.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.InputSystem"><HintPath>$(BepInExDir)/interop/Unity.InputSystem.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SI.Input"><HintPath>$(BepInExDir)/interop/SI.Input.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="FM.UI"><HintPath>$(BepInExDir)/interop/FM.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="FM.GamePlugin"><HintPath>$(BepInExDir)/interop/FM.GamePlugin.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Addressables"><HintPath>$(BepInExDir)/interop/Unity.Addressables.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextCoreTextEngineModule"><HintPath>$(BepInExDir)/interop/UnityEngine.TextCoreTextEngineModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SI.Core">
+      <HintPath>$(BepInExDir)/interop/SI.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SI.UI">
+      <HintPath>$(BepInExDir)/interop/SI.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SI.Bindable">
+      <HintPath>$(BepInExDir)/interop/SI.Bindable.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>$(BepInExDir)/interop/UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>

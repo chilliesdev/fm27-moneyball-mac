@@ -1732,9 +1732,24 @@ function makeTests(baseUrl) {
   });
 
   add("F14-T1-04", "F14", 1, async (browser) => {
-    const { context, page, tracker } = await openApp(browser, baseUrl);
+    // A real archive can contain many seasons and career history from a single save.
+    const { context, page, tracker } = await openApp(browser, baseUrl, {
+      preInitHook: async (pg) => {
+        await pg.route("**/api/status", async (route) => {
+          const response = await route.fetch();
+          const status = await response.json();
+          status.seasons = status.seasons.filter((s) => s.season === status.latest_season);
+          await route.fulfill({ response, json: status });
+        });
+        await pg.route("**/data/meta.json", async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, json: { ...await response.json(), has_career_history: false } });
+        });
+      },
+    });
     try {
       const dlg = await openFirstProfileDialog(page);
+      await dlg.getByText(/^One season available \(/).waitFor({ state: "visible", timeout: 5000 });
       assert((await dlg.locator("canvas").count()) >= 1, "Radar <canvas> missing");
       const progHidden =
         (await dlg.locator("#dialog-progression-wrap").isHidden()) ||

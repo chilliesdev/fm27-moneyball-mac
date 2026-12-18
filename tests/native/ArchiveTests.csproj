@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Exe</OutputType>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../mod/FM27MoneyballButton/FrameBudget.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/ScoutState.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/ScoutWorker.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/WorldCache.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/FixtureIndex.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/FixtureCalendar.cs" />
+  </ItemGroup>
+</Project>

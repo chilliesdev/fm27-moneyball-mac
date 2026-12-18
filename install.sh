@@ -35,8 +35,7 @@ fi
 BEPINEX_DIR="${FM27_BEPINEX_DIR:-$HOME/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/BepInEx}"
 if [ -d "$BEPINEX_DIR/interop" ] && command -v dotnet >/dev/null 2>&1; then
   "$REPO_DIR/mod/FM27MoneyballButton/build.sh"
+  echo "Start FM27 through Steam, load a career and select MONEYBALL."
 else
   echo "Skipping mod build (run ./mod/FM27MoneyballButton/build.sh after FM27-BepInEx generates interop/ and dotnet is installed)."
 fi
-
-echo "Setup complete. Start dashboard with: $REPO_DIR/scouting/Launch_Scout.command"

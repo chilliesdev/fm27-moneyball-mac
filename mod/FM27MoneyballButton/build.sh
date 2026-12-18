@@ -13,8 +13,14 @@ fi
 
 FM27_BEPINEX_DIR="$BEPINEX_DIR" dotnet build "$SCRIPT_DIR/FM27MoneyballButton.csproj" -c Release
 
+OUTPUT="$SCRIPT_DIR/bin/Release/net6.0"
 mkdir -p "$BEPINEX_DIR/plugins"
-cp "$SCRIPT_DIR/bin/Release/net6.0/FM27MoneyballButton.dll" "$BEPINEX_DIR/plugins/"
+# A running game can still have the previous files mapped.
+for binary in FM27MoneyballButton.dll; do
+  target="$BEPINEX_DIR/plugins/$binary"
+  cp "$OUTPUT/$binary" "$target.new"
+  mv -f "$target.new" "$target"
+done
 
 if [ -x "$REPO_DIR/.venv/bin/python" ]; then
   PYTHON_BIN="$REPO_DIR/.venv/bin/python"
@@ -26,7 +32,7 @@ fi
 
 cat > "$BEPINEX_DIR/plugins/moneyball.config.txt" <<EOF
 python=$PYTHON_BIN
-server=$REPO_DIR/scouting/server.py
+worker=$REPO_DIR/scouting/live_scout.py
 EOF
 
 echo "Installed FM27MoneyballButton.dll and moneyball.config.txt into $BEPINEX_DIR/plugins/"

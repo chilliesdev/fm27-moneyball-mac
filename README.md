@@ -1,87 +1,176 @@
 # FM27 Moneyball Scout (macOS Apple Silicon)
 
-A Mustermann-inspired, stats-only **Moneyball scouting dashboard** and **in-game FM27 launch button** for macOS (Apple Silicon).
+**Plugin 5.8.3** adds a career tab and player reports to FM27 using Unity UI Toolkit. It reads current club statistics from the open career. A local Python process calculates the scores. You can scout inside FM27 without a browser, a web server or a saved archive.
 
-Reads your `.fm` save file directly via [`fmsave`](https://github.com/rhiever/fmsave) — **zero CA/PA or hidden attribute spoilers**, **progressive season-by-season archiving**, and **one-click refresh** from inside Football Manager 27.
-
----
+[Setup](#setup) · [First scan and updates](#first-scan-and-updates) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Performance tests](PERFORMANCE.md)
 
 ## Features
 
-- **In-Game FM27 Button (`FM27MoneyballButton.dll`)**: Injects an amber **Moneyball** button into FM27's UI (`UnityEngine.UIElements`) via BepInEx 6 IL2CPP. Clicking it starts the local server (if needed) and opens your live scouting dashboard.
-- **Direct `.fm` Save Pickup**: Automatically picks your newest non-backup `.fm` save in `~/Library/Application Support/Sports Interactive/Football Manager 27/games/` (or lets you switch saves in the top bar).
-- **Progressive Season Archive**: Saves each season under `scouting/seasons/<YYYY-YY>/` (e.g. `2027-28`, `2028-29`), so you can switch seasons and inspect **Season-by-Season Progression** inside player profiles.
-- **Mustermann-Style Analytics**:
-  - Aggregates `kind=league` stats across multi-club transfers and recomputes per-90 rates from raw totals.
-  - Filters to men's clubs (matching men's saves) with configurable minimum minutes (`900+` default), age, transfer value, weekly wage, contract expiry, and club reputation.
-  - Dynamic `0–100` peer-group percentiles and position-specific role scores (`GK`, `CB`, `FB/WB`, `DM`, `CM`, `AM`, `W`, `ST`).
-  - Interactive **Per-90 Scatter Plot**, **10-axis SVG Radar Chart** with current-club benchmark comparison, **Shortlist**, and **CSV Export** (compatible with Excel / Google Sheets / Numbers).
-
----
+- **Moneyball** on the top bar shows your current first team, position rankings, player search and shortlist.
+- **Moneyball** in the player navigation bar shows role scores, per-90 metrics, a radar chart, league totals, comparisons and career history.
+- **Scouting tools** include filters, adjustable scoring, league projections, custom columns, saved views and CSV and PNG exports.
+- **League archive** uses [fmsave](https://github.com/rhiever/fmsave) to read existing saves. Historical snapshots stay on this Mac. The standalone dashboard remains optional.
 
 ## Requirements
 
-- **macOS** on **Apple Silicon** (M1 or newer)
+- **Apple Silicon Mac** (M1 or newer) running a macOS version supported by the FM27 BepInEx package. Tested with macOS 27.2.1 and FM27 27.2.1.2536568.
 - **Football Manager 27** on **Steam**
 - **Python 3.12+** (e.g. `brew install python@3.14`)
-- **.NET SDK** (for building the BepInEx button plugin: `brew install dotnet`)
+- **.NET SDK** to build the BepInEx plugin (`brew install dotnet`)
 - **[FM27] BepInEx 6 IL2CPP for macOS** (`FM27-BepInEx`, available on Sortitoutsi)
 
 ---
 
 ## Setup
 
-### 1. Clone and install Python dependencies
+### 1. Set up BepInEx once
+
+Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 assemblies.
+
+1. Download **`[FM27] BepInEx 6 IL2CPP for macOS`** (by `sptndc` / `codexx01`) from Sortitoutsi.
+2. Unzip and place `FM27-BepInEx/` beside `fm.app` in your Steam FM27 directory. The default path is
+   `~/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/`
+3. Make the launcher executable. The command below uses the default Steam library.
+   ```bash
+   chmod +x "$HOME/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/run_fm27_bepinex.sh"
+   ```
+4. In **Steam → Football Manager 27 → Properties → General → Launch Options**, enter the full path in quotes followed by `%command%`. Replace `YOUR_USERNAME` with your Mac account name.
+   ```text
+   "/Users/YOUR_USERNAME/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/run_fm27_bepinex.sh" %command%
+   ```
+5. Start FM27 through Steam with internet access. The first launch can take several minutes. Wait for the main menu, then quit FM27. Check for `Chainloader startup complete` in `FM27-BepInEx/BepInEx/LogOutput.log`.
+
+### 2. Install Moneyball
+
+Start in the Moneyball source folder. If you need a copy, clone the repository first.
 
 ```bash
 git clone https://github.com/chilliesdev/fm27-moneyball-mac.git
 cd fm27-moneyball-mac
-./install.sh
 ```
 
-`install.sh` creates `.venv`, installs `fmsave`, builds your initial season snapshot from your newest FM27 save (if present), and builds/installs `FM27MoneyballButton.dll` if `FM27-BepInEx/BepInEx/interop` already exists.
+Check that `mod/FM27MoneyballButton/Plugin.cs` lists `5.8.3` in `BepInPlugin` and that `scouting/live_scout.py` exists. An older checkout with only the browser button cannot install these tabs.
 
-### 2. Install BepInEx 6 for FM27 (one-time)
+For a custom Steam library, set `FM27_BEPINEX_DIR` in your shell to the full path of the inner `BepInEx` folder that contains `core` and `interop`. Then run the installer from the repository root.
 
-1. Download **`[FM27] BepInEx 6 IL2CPP for macOS`** (by `sptndc` / `codexx01`) from Sortitoutsi.
-2. Unzip and place `FM27-BepInEx/` inside your Steam FM27 directory (beside `fm.app`):
-   `~/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/`
-3. Make the launcher executable:
-   ```bash
-   chmod +x "$HOME/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/run_fm27_bepinex.sh"
-   ```
-4. In **Steam → Football Manager 27 → Properties → General → Launch Options**, set:
-   ```text
-   "/Users/YOUR_USERNAME/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/run_fm27_bepinex.sh" %command%
-   ```
-5. Launch FM27 once through Steam until the main menu loads (this generates `FM27-BepInEx/BepInEx/interop/`).
+```bash
+./install.sh --skip-build
+```
 
-### 3. Build & install the in-game Moneyball button
+The installer creates `.venv`, installs `fmsave` and Pillow, then builds and installs the plugin if it finds `interop` and `dotnet`. **`--skip-build` skips only the optional season archive.** To import the most recently modified local save during installation, run `./install.sh` without the flag. You can also [choose a save in FM27](#season-archive) later.
+
+If the installer reports `Skipping mod build`, check the SDK and the BepInEx path. Once both are ready, run the plugin build from the repository root.
 
 ```bash
 ./mod/FM27MoneyballButton/build.sh
 ```
 
-This compiles `FM27MoneyballButton.dll` and writes `moneyball.config.txt` into `FM27-BepInEx/BepInEx/plugins/`.
+### 3. Open Moneyball
 
-Relaunch FM27 — an amber **Moneyball** button appears in the bottom-right corner.
+Start FM27 through Steam and load a career. Select **MONEYBALL** on the top bar to open your first team. For a player report, open a player in **Squad** and select **Moneyball** on the player's navigation bar.
 
----
+### Update or disable the plugin
+
+- **Update** — Quit FM27. From the updated source folder run `./install.sh --skip-build`, then restart through Steam. Keep the source folder in place. The installer writes absolute paths to Python and `scouting/live_scout.py` in `BepInEx/plugins/moneyball.config.txt`. Run the installer again if the folder moves.
+- **Disable Moneyball** — Quit FM27 and move only `FM27MoneyballButton.dll` out of `BepInEx/plugins/`. Restart FM27. Move the DLL back while FM27 is closed to enable it again. Keep your preferences and caches.
 
 ## Usage
 
-- **From inside FM27**: Save your game (`Cmd+S`), then click **Moneyball** to refresh from your current save and open `http://127.0.0.1:8727/`.
-- **Standalone (without launching FM27)**:
-  - Double-click `scouting/Launch_Scout.command`, or run:
-    ```bash
-    ./.venv/bin/python scouting/server.py
-    ```
-  - Rebuild a specific save from CLI:
-    ```bash
-    ./.venv/bin/python scouting/build_moneyball.py --pick
-    ```
+### First scan and updates
 
----
+You can play during the scan. Your first team and the open profile have priority. The initial **900+ minutes** filter can hide players early in the season. Remove the minutes chip to see them. Players without minutes have no score. A dash means unavailable. A zero is an observed zero.
+
+| What you see | What it means |
+| --- | --- |
+| **Finding players** or **Provisional** | The list or checks are incomplete. Rankings can change. A large career can take a long time to scan. |
+| **Cached** | Moneyball is checking saved rankings. Open a report to check that player first. |
+| **Live** | The player scan has finished. Match updates continue with the tab closed. |
+| **Match results** or **Retrying** | Moneyball is checking recent results or repeating incomplete reads. You can keep playing. |
+
+When you click **Continue**, Moneyball pauses new requests for two seconds. It waits while FM27 reports that it is processing. After the game clock settles, Moneyball checks teams due to play. It reads both lineups, removes duplicate players and checks minutes and appearances before requesting full statistics. It can check a roster if a lineup is missing or several days have passed. It checks teams without a scheduled fixture when the game date changes.
+
+Updated players arrive in batches. Your squad, the open report, visible players, shortlisted players and comparisons get priority. Open a report to check a transfer or a correction that did not change minutes or appearances. Player and fixture reads share a time limit. Moneyball reduces work after a slow frame.
+
+**On reload**, a matching player cache avoids a full scan. The first scouting screen or player profile can take longer to open because Moneyball loads archive details then. With a saved fixture calendar, it also updates the league filters then. A new career or a new season in July can trigger a full scan.
+
+In the [Hull City test](PERFORMANCE.md), 5.8.3 found 1,608 players in the first minute. On a normal restart it restored 171,442 cached players in 3.22 seconds. The test measured a small frame-time cost. It did not time a complete first scan.
+
+### Season archive
+
+Live rankings use all club competitions. The optional archive supplies league totals, history, market values, contracts and injuries where available. To update it, select **Actions → Update Archive** from the results table. Choose a local save and confirm **Replace the archive for this season?** The import runs in the background. Moneyball reads the save without writing to it.
+
+Each import replaces the snapshot for that season in `scouting/seasons/`, even if you choose another career. Other seasons remain available. Open **Current season** and select a dated archive. To return to live data, open the season menu and choose **Current season**.
+
+For live reports, Moneyball can store a compact `.profiles` file beside each position archive. It rebuilds that file when the archive changes or the file is unreadable. Dated season views use the full tables.
+
+Possession-adjusted rates use the same club's archived possession estimate. The two goalkeeper presets that require shots faced use league data on both axes. The chart shows the archive date.
+
+### Player filters and competitions
+
+- **Men** or **Women** starts with your managed squad’s gender and defaults to Men. Rankings, role scores, position ranks, percentiles and comparisons use the player’s own gender. A direct FM profile uses that player’s gender even if search is set to the other group. Older caches collect missing gender data once in the background.
+- **All leagues** includes your current league, the country of that league, playable leagues, Europe and outside Europe. **Europe · top 5** covers England, France, Germany, Italy and Spain. Choose their second divisions alone or both tiers together. **Europe · top divisions** and **Europe · second divisions** cover the wider region. Moneyball uses FM27’s division lists and promotion links. The highest-reputation league is the fallback for a nation without a list. Second tiers require a division entry or a promotion or relegation link.
+- **Edit Search → League** lists leagues in the selected group. Search by country or league. Tick several leagues, select **Done**, then choose clubs within those leagues. Removing the league restriction keeps selected clubs. Changing to a different league removes incompatible clubs. **Cancel** discards edits. **Add Condition** includes appearances, goals, assists and average rating.
+- **Project to** on a report, in the table or on the graph starts with the managed league. Choose another league to see the projected role score, change, average rating and non-penalty xG plus xA per 90. In your own league the model uses the managed club’s strength. In another league it uses average club strength. Changing the destination leaves the search population unchanged. A same-league projection keeps the current values. The model uses the matching men's archive and the current position and scoring settings. A dash means data is missing.
+- Selecting a role in **Role suitability** keeps the displayed position. Use the position buttons to switch positions.
+- **All competitions** shows live club totals. **League**, **Cup**, **Continental**, **International** and **Non-competitive** use the dated archive because FM27’s live competition rows lack minutes. Moneyball prepares the competition index in the background from a matching save. If the source file changed or the data is unavailable, use **Actions → Update Archive** and select a save from the current season at or before the current game date. If a cup search has no results, try **Any minutes**. No appearance in the selected competition means no grade.
+- The league archive excludes women’s clubs. Archived market details can be missing for women. League projections use the men's archive only.
+
+### Web app features in FM27
+
+See the [feature audit and checks](MONEYBALL_PARITY.md) for the scope, data differences and test coverage.
+
+| Task | In-game control |
+| --- | --- |
+| Use the web age, value, minutes and reputation limits | Select **Quick Filters → Web app defaults**. **Relax default caps** removes the age, value and reputation limits. |
+| Find a player outside the results | Type at least two characters. Suggestions below **Other profiles** are outside the current criteria. Use **Squad profiles** after choosing a club or league to see players without enough minutes. |
+| Choose who counts | **Edit Search** shows counts beside filter choices. Counts ignore the open condition. **Include my squad** caps the minimum minutes for your players at 300 and skips other numeric limits. Search terms, leagues, clubs and other selections still apply. **Exclude my squad** hides your players. Leave both off to apply all limits to everyone. |
+| Sort on several fields | Select the first column, enable **Multi-sort**, then select the next column. The numbers show priority. Disable Multi-sort and select a column to start over. |
+| See the graph and results together | Select **Scatter Graph → Table below**. Hover over a point for player details. Select **Actions → Expand table** to hide the filter rows. |
+| Change appearance or recover work | **Actions** has light and dark themes, keyboard help, last view, and undo for the latest shortlist change or deleted view. **Overview** saves views. Applied columns are stored by position. |
+| Change a formula | Select **Overall** or the active role. Search by metric name, filter by category, change direction and adjust weights in steps of 0.1. Use **Set** or Return after typing. Save under the same preset name to update the method and weights. |
+| Compare profiles | Open a report from the table to use **Prev** and **Next**. Use **Copy name** and **Pin compare** in the report. Pins follow the position. **Compare** shows a value and score per player. **Position radar** adds position defaults. **Global scores** changes only the role breakdown. |
+| Compare seasons | **Progression** shows two position metrics and the active score, or a chosen metric and the score. It compares the first other player. A dated position snapshot takes priority over basic career totals. Missing observations leave gaps. |
+| Export results | **Actions → Export table columns** follows the selected columns. **Export CSV** includes all scalar fields. Shortlist exports include notes. A saved snapshot cannot contribute to current grades. |
+| Check archive data | **Build archive** or **Newer save** opens the save picker when available. **Actions → Update Archive** runs the confirmed import in the background. Choose a dated season for the full league dataset, including metrics absent from the live feed. |
+
+Moneyball stores views, presets, notes, shortlist snapshots and appearance settings on this Mac under `BepInEx/plugins/moneyball.preferences.json`. Browser storage stays separate. FM27 handles player portraits, club badges and back/forward history.
+
+### Controls
+
+- Select a player's name or picture in the table to open their FM27 profile. Select the score or another data cell to open the Moneyball report. **View Profile** opens the FM27 profile from the report. Links need a matching player in the current career.
+- Use FM27's **Back** and **Forward** arrows to move between screens. Use the page numbers or Page Up and Page Down to move through results.
+- Press **?** for shortcuts. Press **⌘F** or **/** to search by player, club or nation. Suggestions appear after two characters. Select a suggestion to open a report or press Return to see results. Player Search uses name relevance by default. Select a column to sort. Use **Quick Filters** for presets or **Edit Search** for the position pitch, ranges, multi-select lists and additional conditions. Type an amount or use the dropdown. Your league appears first. Other leagues use FM nation coefficients, then reputation where available. Select **Apply** to keep edits or **Cancel** to discard them.
+- Select **Overview** to choose Attacking, Defending or Transfers, customise columns or manage saved searches. **Overall** opens role scoring, metric weights and league projections. **Projected** sorts by target-league score. **Percentiles** adds scores to supported columns.
+- Select the star to add a player to your Moneyball shortlist. Use **Save note** to keep a searchable scout note. Select the checkboxes for up to four players, then **Compare players**. Select **Clear selection** to start again.
+- Hover over the player wheel or comparison radar for values. One or two available metrics use separate score rings. A gap marks missing data. Initials appear when a portrait is unavailable.
+- In **Scatter Graph**, select the axes or a preset. Player Search and Shortlist start with minutes against Moneyball score. Squad starts with appearances. Players with the same appearance count align vertically. A position change resets both axes and zoom. Select **Benchmark** to highlight a player or select a legend item to hide a group. Lines show the filtered group averages. The four descriptions and counts use that group even when zoomed. Values equal to the mean go right or up. Scroll to zoom or select **Box zoom** and click two opposite corners. Use **Undo zoom** to go back one step. **Full range** includes distant outliers. Hover for values. Select a point to open the player's Moneyball report. **Export PNG** and **Actions → Export CSV** save files in `~/Documents/Moneyball Exports/`.
+
+## Troubleshooting
+
+Paths below start in `FM27-BepInEx/` inside the FM27 Steam folder.
+
+| Problem | Check |
+| --- | --- |
+| No Moneyball tab | Load a career. In `BepInEx/LogOutput.log`, look for `Loading [FM27 Moneyball 5.8.3]` and `Added Moneyball to FM27 career navigation.` If missing, check the Steam launch option and the DLL in `BepInEx/plugins/`. |
+| Tab opens but data does not load | Check the `python` and `worker` paths in `BepInEx/plugins/moneyball.config.txt`. If either is missing, rerun the installer and restart FM27. |
+| Scan starts again | Moneyball checks the career creation date, club, squad IDs and player indexes. It can reuse a cache up to seven game days old in the same season. It rejects future dates and withholds later results from the same day until verified. See the [log checks](MONEYBALL_PARITY.md#check-a-career-in-fm27). |
+| FM27 quit unexpectedly | The macOS window recovery prompt does not identify the cause. Check `launch.log`, `BepInEx/LogOutput.log` and the matching FM27 report in `~/Library/Logs/DiagnosticReports/`. To isolate Moneyball, [disable just the plugin](#update-or-disable-the-plugin) and retry the same launch. |
+
+To force a fresh scan, quit FM27 and move **only** `moneyball.world.gz` (players), `moneyball.fixtures` (calendar) and `moneyball.live` (statistics) out of `BepInEx/plugins/`. Keep `moneyball.preferences.json` to preserve views, notes and your shortlist. A fresh scan does not rebuild the season archive.
+
+## Optional standalone dashboard
+
+Double-click `scouting/Launch_Scout.command` to start the local server and open the dashboard. To start it manually, run the command below from the repository root and open [the local dashboard](http://127.0.0.1:8727/).
+
+```bash
+./.venv/bin/python scouting/server.py
+```
+
+To choose a save for the archive in Terminal, run the following command. The dashboard uses the saved archive. Live updates run inside FM27.
+
+```bash
+./.venv/bin/python scouting/build_moneyball.py --pick
+```
 
 ## Credits
 

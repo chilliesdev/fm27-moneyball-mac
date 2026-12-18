@@ -1,13 +1,17 @@
 [project]
 name = "fm27-moneyball-mac"
 version = "1.0.0"
-description = "Mustermann-style Moneyball scouting dashboard, progressive season archiver, and in-game FM27 button mod for macOS Apple Silicon."
+description = "In-game FM27 Moneyball scouting, live player reports and a season archive for macOS Apple Silicon."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 dependencies = [
     "fmsave>=0.18.2",
+    "Pillow>=11.3",
 ]
 
 [tool.setuptools.packages.find]
 include = ["scouting*"]
+
+[tool.setuptools.package-data]
+scouting = ["scatter_presets.json", "scout_guide.json"]

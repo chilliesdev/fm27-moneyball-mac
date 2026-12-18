@@ -3681,6 +3681,63 @@ def _fit_league_translation_model(
     }
 
 
+def _translation_anchors(records, baseline):
+    # Position score_overall (mu, sd) anchors for universal z2 translation
+    anchor_rows = [
+        r for r in records
+        if r.get("league_tier") == "loaded"
+        and int(r.get("minutes") or 0) >= MIN_TRANSLATION_MINUTES
+        and r.get("score_overall") is not None
+    ]
+    if len(anchor_rows) < 10:
+        anchor_rows = [r for r in baseline if r.get("score_overall") is not None]
+    if anchor_rows:
+        pool_scores = [float(r["score_overall"]) for r in anchor_rows]
+        mu_pool = sum(pool_scores) / len(pool_scores)
+        var_pool = sum((s - mu_pool) ** 2 for s in pool_scores) / len(pool_scores)
+        sd_pool = max(1.0, math.sqrt(var_pool))
+    else:
+        mu_pool, sd_pool = 50.0, 12.0
+
+    by_lg_scores: dict[str, list[float]] = defaultdict(list)
+    for r in anchor_rows:
+        if r.get("league_tier") == "loaded" and r.get("league"):
+            by_lg_scores[str(r["league"])].append(float(r["score_overall"]))
+    other_scores = [
+        float(r["score_overall"])
+        for r in records
+        if r.get("league_tier") == "other"
+        and int(r.get("minutes") or 0) >= MIN_TRANSLATION_MINUTES
+        and r.get("score_overall") is not None
+    ]
+
+    lg_anchors: dict[str, tuple[float, float]] = {}
+    for lg_name, scs in by_lg_scores.items():
+        n_l = len(scs)
+        if n_l >= 3:
+            mean_l = sum(scs) / n_l
+            var_l = sum((s - mean_l) ** 2 for s in scs) / n_l
+            mu_l = (n_l * mean_l + 5.0 * mu_pool) / (n_l + 5.0)
+            sd_l = max(1.0, math.sqrt((n_l * var_l + 5.0 * (sd_pool ** 2)) / (n_l + 5.0)))
+            lg_anchors[lg_name] = (mu_l, sd_l)
+
+    if len(other_scores) >= 3:
+        n_o = len(other_scores)
+        mean_o = sum(other_scores) / n_o
+        var_o = sum((s - mean_o) ** 2 for s in other_scores) / n_o
+        mu_oth = (n_o * mean_o + 10.0 * mu_pool) / (n_o + 10.0)
+        sd_oth = max(1.0, math.sqrt((n_o * var_o + 10.0 * (sd_pool ** 2)) / (n_o + 10.0)))
+        other_anchor = (mu_oth, sd_oth)
+    else:
+        other_anchor = (mu_pool, sd_pool)
+
+    return {
+        "pool": (mu_pool, sd_pool),
+        "by_league": lg_anchors,
+        "other": other_anchor,
+    }
+
+
 def _project_record_to_league(
     r: dict[str, Any],
     league_translation: Mapping[str, Any] | None,
@@ -3996,60 +4053,7 @@ def _score_groups(
                 ]
                 r["score_within_lg"] = round(sum(lg_pcts) / len(lg_pcts), 1) if lg_pcts else None
 
-        # Position score_overall (mu, sd) anchors for universal z2 translation
-        anchor_rows = [
-            r for r in records
-            if r.get("league_tier") == "loaded"
-            and int(r.get("minutes") or 0) >= MIN_TRANSLATION_MINUTES
-            and r.get("score_overall") is not None
-        ]
-        if len(anchor_rows) < 10:
-            anchor_rows = [r for r in baseline if r.get("score_overall") is not None]
-        if anchor_rows:
-            pool_scores = [float(r["score_overall"]) for r in anchor_rows]
-            mu_pool = sum(pool_scores) / len(pool_scores)
-            var_pool = sum((s - mu_pool) ** 2 for s in pool_scores) / len(pool_scores)
-            sd_pool = max(1.0, math.sqrt(var_pool))
-        else:
-            mu_pool, sd_pool = 50.0, 12.0
-
-        by_lg_scores: dict[str, list[float]] = defaultdict(list)
-        for r in anchor_rows:
-            if r.get("league_tier") == "loaded" and r.get("league"):
-                by_lg_scores[str(r["league"])].append(float(r["score_overall"]))
-        other_scores = [
-            float(r["score_overall"])
-            for r in records
-            if r.get("league_tier") == "other"
-            and int(r.get("minutes") or 0) >= MIN_TRANSLATION_MINUTES
-            and r.get("score_overall") is not None
-        ]
-
-        lg_anchors: dict[str, tuple[float, float]] = {}
-        for lg_name, scs in by_lg_scores.items():
-            n_l = len(scs)
-            if n_l >= 3:
-                mean_l = sum(scs) / n_l
-                var_l = sum((s - mean_l) ** 2 for s in scs) / n_l
-                mu_l = (n_l * mean_l + 5.0 * mu_pool) / (n_l + 5.0)
-                sd_l = max(1.0, math.sqrt((n_l * var_l + 5.0 * (sd_pool ** 2)) / (n_l + 5.0)))
-                lg_anchors[lg_name] = (mu_l, sd_l)
-
-        if len(other_scores) >= 3:
-            n_o = len(other_scores)
-            mean_o = sum(other_scores) / n_o
-            var_o = sum((s - mean_o) ** 2 for s in other_scores) / n_o
-            mu_oth = (n_o * mean_o + 10.0 * mu_pool) / (n_o + 10.0)
-            sd_oth = max(1.0, math.sqrt((n_o * var_o + 10.0 * (sd_pool ** 2)) / (n_o + 10.0)))
-            other_anchor = (mu_oth, sd_oth)
-        else:
-            other_anchor = (mu_pool, sd_pool)
-
-        group_anchors: dict[str, Any] = {
-            "pool": (mu_pool, sd_pool),
-            "by_league": lg_anchors,
-            "other": other_anchor,
-        }
+        group_anchors = _translation_anchors(records, baseline)
 
         # Median reputation for strength-adjusted score and regression defaults
         rep_vals = [
@@ -4215,6 +4219,59 @@ def _score_groups(
     return baselines
 
 
+ARCHIVE_FACTS = ("injuries_total injuries_match injuries_training clause_discount_pct "
+                 "home_rating away_rating big_game_rating rating_std cont_minutes cont_avg_rating "
+                 "intl_minutes intl_avg_rating cont_npxg_xa_p90 home_away_diff career_seasons "
+                 "avail_mins_pct yoy_rating_delta yoy_npxg_xa_delta").split()
+LIVE_METADATA = ("value_state tracking_reliable inferred_league league_rep_source club_league_size uid club_uid club_img_id height_cm second_nations foot traits accomplished hg_nations "
+            "club_rep league_avg_rep league_rep_proxy league_tier value wage contract contract_end on_loan "
+            "loan_parent squad_status injury_risk injuries_12m injuries_major last_injury suspended "
+            "release_clause release_clause_type relegation_clause non_promotion_clause club_option_ext "
+            "bargain_clause clause_active_trigger hg_managed_nation hg_managed_club club_league_pos "
+            "club_ppg club_join_date club_tenure_yrs club_est_poss_pct").split()+ARCHIVE_FACTS
+
+
+# The FM tab uses current statistics. Keep a compact projection next to each
+# archive so startup does not parse the full season tables. The complete JSON
+# remains authoritative for season browsing, scoring and progression.
+_PROFILE_FIELDS = tuple(dict.fromkeys(["img_id", "name", "league", *LIVE_METADATA,
+                                        "sot_faced_p90", "goals_allowed_p90", "xg_prev_per_sot", "gk_catch_pct"]))
+
+
+def _profile_version(source: Path) -> list[Any]:
+    stat = source.stat()
+    return [stat.st_ino, stat.st_mtime_ns, stat.st_size, list(_PROFILE_FIELDS)]
+
+
+def _write_profiles(source: Path, records: list[dict[str, Any]], version: list[Any]) -> None:
+    # Keep only fields actually present. An omitted property must not
+    # overwrite an existing search-index value with a synthetic null.
+    try:
+        fields = [key for key in _PROFILE_FIELDS if records and key in records[0]]
+        values = [[row[k] for k in fields] for row in records]
+        missing = set(_PROFILE_FIELDS).difference(fields)
+        if any(not missing.isdisjoint(row) for row in records):
+            return
+        _write_json_atomic(source.with_suffix(".profiles"), [version, fields, values])
+    except (KeyError, OSError, ValueError):
+        # Inconsistent legacy rows or a read-only archive can skip this cache.
+        return
+
+
+def live_profiles(source: Path) -> list[dict[str, Any]]:
+    version = _profile_version(source)
+    try:
+        saved, fields, values = json.loads(source.with_suffix(".profiles").read_bytes())
+        if saved == version and (fields == values == [] or
+                                 {"name", "uid", "img_id"}.issubset(fields) and set(fields).issubset(_PROFILE_FIELDS)):
+            return [dict(zip(fields, row, strict=True)) for row in values]
+    except (OSError, ValueError, TypeError):
+        pass
+    records = json.loads(source.read_bytes())["players"]
+    _write_profiles(source, records, version)
+    return records
+
+
 def _write_scored_groups(
     pool_records: dict[str, list[dict[str, Any]]],
     baselines: Mapping[str, list[dict[str, Any]]],
@@ -4252,7 +4309,9 @@ def _write_scored_groups(
             },
             "players": records,
         }
-        _write_json_atomic(data_dir / f"{group}.json", payload)
+        source = data_dir / f"{group}.json"
+        _write_json_atomic(source, payload)
+        _write_profiles(source, records, _profile_version(source))
         summary[group] = {
             "total_450": len(records),
             "baseline_900": len(baseline),
