@@ -8,8 +8,8 @@ Scout players, compare reports and track your shortlist inside FM27. The ZIP inc
 
 You need an Apple silicon Mac, FM27 on Steam, Python 3.12 or later and an internet connection for installation. If you use Homebrew, you can install Python with `brew install python@3.14`. The ZIP works without the .NET SDK.
 
-1. [Set up BepInEx once](#set-up-bepinex-once) if you haven't already. Quit FM27.
-2. Extract the ZIP. Move the whole `Moneyball-5.8.3-macOS` folder to your home folder. In Finder, press **⌘⇧H** to open it.
+1. If BepInEx is missing, [download FM27 BepInEx 6 for Apple silicon](https://sortitoutsi.net/media/3998550/download). Select **Slow Download** for the free ZIP. Follow the [one-time setup](#set-up-bepinex-once), then quit FM27.
+2. Extract the **Moneyball** ZIP. Move the whole `Moneyball-5.8.3-macOS` folder to your home folder. In Finder, press **⌘⇧H** to open it.
 3. Open Terminal and run these commands. For a custom Steam library, follow the [custom path instructions](#custom-steam-library) first.
 
    ```bash
@@ -46,7 +46,7 @@ Moneyball 5.8.3 inside FM27 during a Hull City career. Select any screenshot to 
 
 Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 assemblies.
 
-1. Download **`[FM27] BepInEx 6 IL2CPP for macOS`** (by `sptndc` / `codexx01`) from Sortitoutsi.
+1. [Download FM27 BepInEx 6 for Apple silicon](https://sortitoutsi.net/media/3998550/download) from Sortitoutsi. Select **Slow Download** for the free ZIP. [Publisher’s instructions](https://sortitoutsi.net/content/78080/fm27-bepinex-6-il2cpp-for-macos-apple-silicon-latest-macos-no-game-files-modified).
 2. Unzip and place `FM27-BepInEx/` beside `fm.app` in your Steam FM27 directory. The default path is
    `~/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/`
 3. Make the launcher executable. The command below uses the default Steam library.
