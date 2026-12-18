@@ -1,8 +1,27 @@
 # FM27 Moneyball Scout (macOS Apple Silicon)
 
-**Plugin 5.8.3** adds a career tab and player reports to FM27 using Unity UI Toolkit. It reads current club statistics from the open career. A local Python process calculates the scores. You can scout inside FM27 without a browser, a web server or a saved archive.
+[**Download Moneyball 5.8.3 for macOS (ZIP)**](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-macOS.zip) · [Latest release](https://github.com/chilliesdev/fm27-moneyball-mac/releases/latest)
 
-[Setup](#setup) · [First scan and updates](#first-scan-and-updates) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Performance tests](PERFORMANCE.md)
+Scout players, compare reports and track your shortlist inside FM27. The ZIP includes the compiled plugin, the Python worker and the installer. You can play while the player list updates.
+
+## Setup
+
+You need an Apple silicon Mac, FM27 on Steam, Python 3.12 or later and an internet connection for installation. If you use Homebrew, you can install Python with `brew install python@3.14`. The ZIP works without the .NET SDK.
+
+1. [Set up BepInEx once](#set-up-bepinex-once) if you haven't already. Quit FM27.
+2. Extract the ZIP. Move the whole `Moneyball-5.8.3-macOS` folder to your home folder. In Finder, press **⌘⇧H** to open it.
+3. Open Terminal and run these commands. For a custom Steam library, follow the [custom path instructions](#custom-steam-library) first.
+
+   ```bash
+   cd "$HOME/Moneyball-5.8.3-macOS"
+   bash ./install.sh
+   ```
+
+4. Wait for **Installed Moneyball 5.8.3**. Start FM27 through Steam, load a career and select **MONEYBALL** on the top bar. For a player report, open a player in **Squad** and select **Moneyball**.
+
+**Keep the extracted folder in place.** FM27 uses the Python worker in that folder. If you move it, quit FM27 and run the installer again from the new location.
+
+[First scan and updates](#first-scan-and-updates) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Performance tests](PERFORMANCE.md)
 
 ## Features
 
@@ -11,19 +30,7 @@
 - **Scouting tools** include filters, adjustable scoring, league projections, custom columns, saved views and CSV and PNG exports.
 - **League archive** uses [fmsave](https://github.com/rhiever/fmsave) to read existing saves. Historical snapshots stay on this Mac. The standalone dashboard remains optional.
 
-## Requirements
-
-- **Apple Silicon Mac** (M1 or newer) running a macOS version supported by the FM27 BepInEx package. Tested with macOS 27.2.1 and FM27 27.2.1.2536568.
-- **Football Manager 27** on **Steam**
-- **Python 3.12+** (e.g. `brew install python@3.14`)
-- **.NET SDK** to build the BepInEx plugin (`brew install dotnet`)
-- **[FM27] BepInEx 6 IL2CPP for macOS** (`FM27-BepInEx`, available on Sortitoutsi)
-
----
-
-## Setup
-
-### 1. Set up BepInEx once
+## Set up BepInEx once
 
 Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 assemblies.
 
@@ -40,20 +47,28 @@ Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 asse
    ```
 5. Start FM27 through Steam with internet access. The first launch can take several minutes. Wait for the main menu, then quit FM27. Check for `Chainloader startup complete` in `FM27-BepInEx/BepInEx/LogOutput.log`.
 
-### 2. Install Moneyball
+Return to [Setup](#setup) to install the ZIP.
 
-Start in the Moneyball source folder. If you need a copy, clone the repository first.
+### Custom Steam library
+
+If you installed FM27 outside the default Steam folder, set `FM27_BEPINEX_DIR` in the same Terminal window before running the installer. Replace the example path with the folder that contains `core` and `interop`.
+
+```bash
+export FM27_BEPINEX_DIR="/Volumes/Games/steamapps/common/Football Manager 27/FM27-BepInEx/BepInEx"
+```
+
+## Update or disable the plugin
+
+- **Update** — Quit FM27 and [install the latest ZIP](#setup). To keep your season history, copy the old `scouting/seasons` folder into the new `scouting` folder before importing a save. The installer preserves your preferences and player caches.
+- **Disable Moneyball** — Quit FM27 and move `FM27MoneyballButton.dll` out of `BepInEx/plugins/`. Restart FM27. Move the DLL back while FM27 is closed to enable it again.
+
+## Build from source
+
+Skip this section if you installed the ZIP. To build the plugin yourself, install the .NET SDK (`brew install dotnet`) and Python 3.12 or later (`brew install python@3.14`). [Set up BepInEx](#set-up-bepinex-once) first.
 
 ```bash
 git clone https://github.com/chilliesdev/fm27-moneyball-mac.git
 cd fm27-moneyball-mac
-```
-
-Check that `mod/FM27MoneyballButton/Plugin.cs` lists `5.8.3` in `BepInPlugin` and that `scouting/live_scout.py` exists. An older checkout with only the browser button cannot install these tabs.
-
-For a custom Steam library, set `FM27_BEPINEX_DIR` in your shell to the full path of the inner `BepInEx` folder that contains `core` and `interop`. Then run the installer from the repository root.
-
-```bash
 ./install.sh --skip-build
 ```
 
@@ -64,15 +79,6 @@ If the installer reports `Skipping mod build`, check the SDK and the BepInEx pat
 ```bash
 ./mod/FM27MoneyballButton/build.sh
 ```
-
-### 3. Open Moneyball
-
-Start FM27 through Steam and load a career. Select **MONEYBALL** on the top bar to open your first team. For a player report, open a player in **Squad** and select **Moneyball** on the player's navigation bar.
-
-### Update or disable the plugin
-
-- **Update** — Quit FM27. From the updated source folder run `./install.sh --skip-build`, then restart through Steam. Keep the source folder in place. The installer writes absolute paths to Python and `scouting/live_scout.py` in `BepInEx/plugins/moneyball.config.txt`. Run the installer again if the folder moves.
-- **Disable Moneyball** — Quit FM27 and move only `FM27MoneyballButton.dll` out of `BepInEx/plugins/`. Restart FM27. Move the DLL back while FM27 is closed to enable it again. Keep your preferences and caches.
 
 ## Usage
 
@@ -160,7 +166,7 @@ To force a fresh scan, quit FM27 and move **only** `moneyball.world.gz` (players
 
 ## Optional standalone dashboard
 
-Double-click `scouting/Launch_Scout.command` to start the local server and open the dashboard. To start it manually, run the command below from the repository root and open [the local dashboard](http://127.0.0.1:8727/).
+The dashboard requires the [source folder](#build-from-source). Double-click `scouting/Launch_Scout.command` to start the local server and open the dashboard. To start it manually, run the command below from the repository root and open [the local dashboard](http://127.0.0.1:8727/).
 
 ```bash
 ./.venv/bin/python scouting/server.py
