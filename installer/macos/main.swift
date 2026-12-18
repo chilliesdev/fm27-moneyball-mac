@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
@@ -32,10 +33,87 @@ func chooseGame() -> URL? {
     return panel.runModal() == .OK ? panel.url : nil
 }
 
-func install(_ setup: Installation) -> Bool {
+func getPackage(_ setup: Installation) -> URL? {
+    let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    if let found = setup.package(in: downloads) { return found }
+    let alert = NSAlert()
+    alert.messageText = "Get FM27 BepInEx"
+    alert.informativeText = "Select Download BepInEx, then select Slow Download on Sortitoutsi. Leave the ZIP in Downloads. Moneyball will find it and install both parts together.\n\nIf your browser unzips files, keep the original ZIP or download it with automatic extraction off."
+    alert.addButton(withTitle: "Download BepInEx")
+    alert.addButton(withTitle: "Choose ZIP…")
+    alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    while true {
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in
+            if app.modalWindow == alert.window, setup.package(in: downloads) != nil {
+                app.stopModal(withCode: .OK)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        let action = alert.runModal()
+        timer.invalidate()
+        switch action {
+        case .OK: return setup.package(in: downloads)
+        case .alertFirstButtonReturn:
+            workspace.open(URL(string: "https://sortitoutsi.net/media/3998550/download")!)
+            alert.messageText = "Waiting for the BepInEx ZIP"
+            alert.buttons[0].title = "Open Download Page"
+        case .alertSecondButtonReturn:
+            let panel = NSOpenPanel()
+            panel.directoryURL = downloads
+            panel.allowedContentTypes = [.zip]
+            panel.title = "Select \(Installation.packageName)"
+            if panel.runModal() == .OK { return panel.url }
+        default: return nil
+        }
+    }
+}
+
+func steamRunning() -> Bool {
+    workspace.runningApplications.contains {
+        $0.bundleIdentifier == "com.valvesoftware.steam" || $0.executableURL?.lastPathComponent == "steam_osx"
+    }
+}
+
+func copyOption(_ option: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(option, forType: .string)
+}
+
+func finish(_ setup: Installation, steam: URL) {
+    let title = "Moneyball \(version) installed"
+    let play = "Start FM27 through Steam. The first BepInEx launch can take several minutes. Load a career and select MONEYBALL."
+    var reason = "If BepInEx already works, select Done. Otherwise keep a copy of any existing options, then paste this option into Steam → Football Manager 27 → Properties → General → Launch Options."
+    if let settings = SteamSettings(steam: steam, option: setup.launchOption) {
+        if settings.configured {
+            _ = prompt(title, play, ["Done"])
+            return
+        }
+        let choice = prompt(title,
+            "Set the FM27 launch option automatically? Quit Steam first. Moneyball will back up your Steam settings and add this command to FM27 only.\n\n\(setup.launchOption)",
+            ["Set Launch Option", "Copy Instead", "Done"])
+        if choice == 1 {
+            copyOption(setup.launchOption)
+            _ = prompt("Launch option copied", "Paste it into Steam → Football Manager 27 → Properties → General → Launch Options.", ["Done"])
+            return
+        }
+        if choice != 0 { return }
+        do {
+            let backup = try settings.apply(steamRunning: steamRunning)
+            _ = prompt("Steam is set up", "\(play)\n\nBackup saved in \(backup.path)", ["Done"])
+            return
+        } catch {
+            reason = "\(error.localizedDescription)\n\nCopy the option into Steam → Football Manager 27 → Properties → General → Launch Options."
+        }
+    }
+    if prompt(title, "\(reason)\n\n\(setup.launchOption)", ["Done", "Copy Launch Option"]) == 1 {
+        copyOption(setup.launchOption)
+    }
+}
+
+func install(_ setup: Installation, package: URL?) -> Bool {
     let progress = NSAlert()
     progress.messageText = "Installing Moneyball \(version)"
-    progress.informativeText = "Preparing the private Python runtime and checking the scouting worker…"
+    progress.informativeText = "Checking BepInEx, the private Python runtime and the scouting worker…"
     if let icon { progress.icon = icon }
     let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 260, height: 14))
     bar.isIndeterminate = true
@@ -47,7 +125,7 @@ func install(_ setup: Installation) -> Bool {
     let failure = NSAlert()
     failure.messageText = "Installation failed"
     DispatchQueue.global(qos: .userInitiated).async {
-        let result = Result { try setup.install() }
+        let result = Result { try setup.install(package: package) }
         DispatchQueue.main.async {
             switch result {
             case .success: app.stopModal(withCode: .OK)
@@ -75,21 +153,15 @@ func start() {
             game = selected
             continue
         }
-        if !setup.hasLoader {
-            let choice = prompt("Set up FM27 BepInEx",
-                "Download the Apple silicon ZIP and select Slow Download for free access. Unzip it and put the FM27-BepInEx folder beside fm.app. Then select Check Again.",
-                ["Check Again", "Download BepInEx", "Show Game Folder", "Choose Folder…", "Cancel"])
-            switch choice {
-            case 1: workspace.open(URL(string: "https://sortitoutsi.net/media/3998550/download")!)
-            case 2: workspace.open(game)
-            case 3: if let selected = chooseGame() { game = selected }
-            case 0: break
-            default: return
-            }
-            continue
+        if !setup.hasLoader && setup.loaderExists {
+            if prompt("Incomplete FM27-BepInEx folder",
+                "Moneyball will not replace this folder. Back it up and move it out of the game folder before trying again.\n\n\(game.path)",
+                ["Show Game Folder", "Cancel"]) == 0 { workspace.open(game) }
+            return
         }
+        let components = setup.hasLoader ? "Keep your existing BepInEx installation." : "Set up FM27 BepInEx from the author’s ZIP."
         let action = prompt("Install Moneyball \(version)",
-            "Install the plugin and its private Python runtime for this Mac user. Existing Moneyball settings and saves stay in place.\n\n\(game.path)",
+            "\(components) Install the plugin and its private Python runtime. For automatic launch setup, quit Steam first.\n\n\(game.path)",
             ["Install", "Choose Folder…", "Cancel"])
         if action == 1 {
             if let selected = chooseGame() { game = selected }
@@ -101,13 +173,16 @@ func start() {
                          ["Try Again", "Cancel"]) == 0 else { return }
             continue
         }
-        guard install(setup) else { return }
-        if prompt("Moneyball \(version) installed",
-            "If you already use BepInEx, start FM27 through Steam and select MONEYBALL in a career.\n\nFor a new BepInEx setup, copy the launch option below. Paste it in Steam → Football Manager 27 → Properties → General → Launch Options before starting the game.\n\n\(setup.launchOption)",
-            ["Done", "Copy Launch Option"]) == 1 {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(setup.launchOption, forType: .string)
+        var package: URL?
+        if !setup.hasLoader {
+            guard let selected = getPackage(setup) else { return }
+            package = selected
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: Installation.gameID).isEmpty {
+                continue
+            }
         }
+        guard install(setup, package: package) else { return }
+        finish(setup, steam: support.appendingPathComponent("Steam"))
         return
     }
 }

@@ -8,13 +8,15 @@ Scout players, compare reports and track your shortlist inside FM27. You can pla
 
 ### Optional installer app
 
-For Apple silicon Macs with macOS 13 or later and FM27 on Steam. The app includes the plugin, Python and the scouting worker. You do not need Terminal or a separate Python installation.
+Use an Apple silicon Mac with FM27 on Steam. The installer needs macOS 13 or later. The [FM27 BepInEx author](https://sortitoutsi.net/content/78080/fm27-bepinex-6-il2cpp-for-macos-apple-silicon-latest-macos-no-game-files-modified) recommends the latest macOS. Python is included. No Terminal commands are needed.
 
-1. Quit FM27. [Download the installer ZIP](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-Installer-macOS.zip), unzip it and open **Moneyball Installer.app**.
-2. Check the game folder. For a custom Steam library, select **Choose Folder** and select the folder that contains `fm.app`.
-3. If prompted, [download FM27 BepInEx for Apple silicon](https://sortitoutsi.net/media/3998550/download). Select **Slow Download** for free access. Unzip it, select **Show Game Folder**, put `FM27-BepInEx` beside `fm.app` and select **Check Again**.
-4. Select **Install**. If BepInEx already works, select **Done**. For a new setup, select **Copy Launch Option** and paste it into **Steam → Football Manager 27 → Properties → General → Launch Options**.
+1. Quit FM27 and Steam. [Download the installer ZIP](https://github.com/chilliesdev/fm27-moneyball-mac/releases/download/v5.8.3/Moneyball-5.8.3-Installer-macOS.zip), unzip it and open **Moneyball Installer.app**.
+2. Check the game folder and select **Install**. For a custom Steam library, use **Choose Folder** to select the folder that contains `fm.app`.
+3. **If BepInEx is missing**, select [**Download BepInEx**](https://sortitoutsi.net/media/3998550/download) in the app, then **Slow Download** on Sortitoutsi. Leave the original ZIP in Downloads. Moneyball checks the file, unpacks it and installs both parts. If you saved it elsewhere, select **Choose ZIP**. Keep `FM27-BepInEx-macOS-arm64-20261202.zip` zipped, even if your browser offers to extract it.
+4. Select **Set Launch Option** if offered. This backs up Steam settings and adds the FM27 command. If BepInEx already works, select **Done**. For manual setup, copy the command into **Steam → Football Manager 27 → Properties → General → Launch Options**. Save any existing options first.
 5. Start FM27 through Steam. The first BepInEx launch needs internet access and can take several minutes. Load a career and select **MONEYBALL**.
+
+The installer keeps existing BepInEx files and other mods. Automatic Steam setup needs one Steam profile, an existing FM27 entry and an empty launch option. The app offers manual setup if it cannot safely update Steam.
 
 The app has an ad hoc signature and no Apple notarization. If macOS blocks it, use the manual ZIP below. You can delete the installer after setup. Keep `~/Library/Application Support/FM27 Moneyball/` in place.
 
@@ -58,7 +60,7 @@ Moneyball 5.8.3 inside FM27 during a Hull City career. Select any screenshot to 
 
 ## Set up BepInEx once
 
-These steps apply to the manual ZIP and source builds. The [installer app](#optional-installer-app) sets the launcher permissions and gives you the Steam launch option.
+These steps apply to the manual ZIP and source builds. The [installer app](#optional-installer-app) can install BepInEx and set the Steam launch option for you.
 
 Skip this step if `FM27-BepInEx/BepInEx/interop/` already contains the FM27 assemblies.
 

@@ -101,3 +101,117 @@ reject()
 let restored = try Data(contentsOf: config)
 precondition(restored == sentinel)
 print("PASS previous configuration restored after blocked DLL replacement")
+
+let steam = root.appendingPathComponent("Steam")
+let profile = steam.appendingPathComponent("userdata/123/config/localconfig.vdf")
+let vdf = """
+"UserLocalConfigStore"
+{
+    "Software"
+    {
+        "Valve"
+        {
+            "Steam"
+            {
+                "apps"
+                {
+                    "12345"
+                    {
+                        "LaunchOptions"  "preserve"
+                    }
+                    "4530370"
+                    {
+                        "LastPlayed"  "1"
+                        "cloud"
+                        {
+                            "last_sync_state" "2"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+try write(profile, Data(vdf.utf8))
+let settings = SteamSettings(steam: steam, option: setup.launchOption)!
+precondition(!settings.configured)
+do { _ = try settings.apply { true }; fatalError("Steam running") } catch {}
+let before = try Data(contentsOf: profile)
+precondition(before == settings.original)
+let changed = Data((vdf + "\n").utf8)
+try changed.write(to: profile)
+do { _ = try settings.apply { false }; fatalError("Stale Steam config") } catch {}
+let onDisk = try Data(contentsOf: profile)
+precondition(onDisk == changed)
+try before.write(to: profile)
+let backup = try settings.apply { false }
+let saved = try Data(contentsOf: backup)
+precondition(saved == before)
+let after = SteamSettings(steam: steam, option: setup.launchOption)!
+precondition(after.configured)
+let text = String(decoding: after.original, as: UTF8.self)
+precondition(text.contains("\"LaunchOptions\"  \"preserve\""))
+let newLine = text.components(separatedBy: "\n").first { $0.contains("%command%") }!
+precondition(text.replacingOccurrences(of: newLine + "\n", with: "") == vdf)
+precondition(SteamSettings.edit(text, option: "different") == nil)
+let empty = text.replacingOccurrences(of: newLine, with: "\"LaunchOptions\" \"\"")
+precondition(SteamSettings.edit(empty, option: setup.launchOption) == text)
+precondition(SteamSettings.edit(vdf.replacingOccurrences(of: "4530370", with: "0"), option: "a") == nil)
+precondition(SteamSettings.edit(vdf + vdf, option: "a") == nil)
+precondition(SteamSettings.edit(vdf + "\n{", option: "a") == nil)
+try fm.createDirectory(at: steam.appendingPathComponent("userdata/456"), withIntermediateDirectories: true)
+precondition(SteamSettings(steam: steam, option: setup.launchOption) == nil)
+print("PASS Steam backup, only FM27 changed, existing options and multiple accounts protected")
+
+let fresh = root.appendingPathComponent("New Game")
+let clean = Installation(game: fresh, support: support, resources: assets)
+try write(fresh.appendingPathComponent("fm.app/Contents/Info.plist"), info)
+let downloads = root.appendingPathComponent("Downloads")
+let package = downloads.appendingPathComponent(Installation.packageName)
+try write(package, sentinel)
+func rejectPackage(_ url: URL) {
+    do { try clean.install(package: url); fatalError("Accepted bad package") } catch {}
+    let contents = try! fm.contentsOfDirectory(atPath: fresh.path)
+    precondition(contents == ["fm.app"])
+}
+rejectPackage(package)
+let partial = fresh.appendingPathComponent("FM27-BepInEx")
+let existing = partial.appendingPathComponent("BepInEx/plugins/Other.dll")
+try write(existing, sentinel)
+do { try clean.install(package: package); fatalError("Replaced partial loader") } catch {}
+let retained = try Data(contentsOf: existing)
+precondition(retained == sentinel)
+try fm.removeItem(at: partial)
+print("PASS bad download and partial loader leave no changes")
+
+let source = CommandLine.arguments[2].isEmpty
+    ? assets.appendingPathComponent(Installation.packageName)
+    : URL(fileURLWithPath: CommandLine.arguments[2])
+if fm.fileExists(atPath: source.path) {
+    var data = try Data(contentsOf: source)
+    data[42] ^= 1
+    try data.write(to: package)
+    rejectPackage(package)
+    try fm.removeItem(at: package)
+    try fm.copyItem(at: source, to: package)
+    let found = clean.package(in: downloads)!
+    let expected = assets.appendingPathComponent(Installation.packageName)
+    precondition(found.path == (fm.fileExists(atPath: expected.path) ? expected.path : package.path))
+    let blocked = root.appendingPathComponent("blocked")
+    try write(blocked, sentinel)
+    let failed = Installation(game: fresh, support: blocked, resources: assets)
+    do { try failed.install(package: found); fatalError("Worker should fail") } catch {}
+    let afterFailure = try fm.contentsOfDirectory(atPath: fresh.path)
+    precondition(afterFailure == ["fm.app"])
+    print("PASS worker setup failure leaves no partial BepInEx folder")
+    try clean.install(package: found)
+    precondition(clean.hasLoader && fm.isExecutableFile(atPath: partial.appendingPathComponent("run_fm27_bepinex.sh").path))
+    try verify(partial.appendingPathComponent("BepInEx/plugins/" + Installation.plugin),
+               assets.appendingPathComponent(Installation.plugin))
+    try write(existing, sentinel)
+    try clean.install(package: other)
+    let kept = try Data(contentsOf: existing)
+    precondition(kept == sentinel)
+    print("PASS real BepInEx ZIP, tamper rejection, combined install and preservation of another mod")
+}

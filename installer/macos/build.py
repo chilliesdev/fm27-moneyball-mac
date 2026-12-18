@@ -81,7 +81,7 @@ def pack_runtime(cache, stage, output):
             tar.add(stage / name, arcname=name, filter=clean)
 
 
-def build(cache, output):
+def build(cache, output, bepinex=None):
     cache.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     dll = fetch(cache / PLUGIN,
@@ -100,14 +100,19 @@ def build(cache, output):
             CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION,
             LSMinimumSystemVersion="13.0", NSHighResolutionCapable=True)))
         run("swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0", "-O",
-            "-module-cache-path", cache / "modules", HERE / "Install.swift", HERE / "main.swift",
+            "-module-cache-path", cache / "modules", HERE / "Install.swift", HERE / "Steam.swift", HERE / "main.swift",
             "-o", contents / "MacOS/Installer")
+        if bepinex:
+            # Never source this from a game directory. Only the original ZIP is accepted.
+            if sha256(bepinex.read_bytes()).hexdigest() != "3e51b8a93d66991c13af2fe2d411b5cf6b7b4f43253fca0d9885b134d420d879":
+                raise ValueError("Unexpected FM27 BepInEx archive")
+            shutil.copyfile(bepinex, assets / "FM27-BepInEx-macOS-arm64-20261202.zip")
         shutil.copyfile(dll, assets / PLUGIN)
         shutil.copyfile(REPO / "mod/FM27MoneyballButton/moneyball-icon.png", assets / "moneyball-icon.png")
         pack_runtime(cache, temp / "payload", assets / "runtime.tar.gz")
         run("codesign", "--force", "--sign", "-", app)
         run("codesign", "--verify", "--deep", "--strict", app)
-        dest = output / (NAME + ".zip")
+        dest = output / (NAME + ("-LocalWithBepInEx.zip" if bepinex else ".zip"))
         run("ditto", "-c", "-k", "--norsrc", "--keepParent", app, dest)
         print(dest, sha256(dest.read_bytes()).hexdigest())
 
@@ -116,5 +121,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--bepinex", type=Path, help="Include the original FM27 BepInEx ZIP for private use")
     args = parser.parse_args()
-    build(args.cache.resolve(), args.output.resolve())
+    build(args.cache.resolve(), args.output.resolve(), args.bepinex)
