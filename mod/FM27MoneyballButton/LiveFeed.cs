@@ -46,6 +46,10 @@ internal sealed partial class LiveFeed
     internal string Club { get; private set; } = "";
     internal string[] Squad => _squad.Values.ToArray();
     internal readonly Dictionary<string,Dictionary<string,object>> Changes = new();
+    // A transiently empty FM binding after Continue does not confirm an old
+    // managed squad. Unmanaged careers have no roster to wait for.
+    internal bool ReadingProfiles => _jobs.Count>0 || _pending.Count>0 ||
+        (_squad.Count>0 && _lastSquadClock!=_clock);
     internal bool Changed;
     internal bool Ready => Date.Length > 0;
     internal bool Processing => _tree!=null &&
@@ -81,7 +85,7 @@ internal sealed partial class LiveFeed
 
     private sealed class Batch
     {
-        public int Index, Epoch, Replies, Division = -1;
+        public int Index, Epoch, Replies, StatReplies, Division = -1;
         public string Id;
         public float Start;
         public readonly Dictionary<string,object> Data = new();
@@ -154,11 +158,7 @@ internal sealed partial class LiveFeed
         var date = $"{dt.Year:D4}-{dt.Month:D2}-{dt.Day:D2}";
         _clock=date+"/"+Child(Child(root,"game"),"CurrentGameDate")?.Value?.AsString();
         bool newDay = date != Date || club != Club;
-        if (_clock != _lastSquadClock)
-        {
-            _lastSquadClock = _clock;
-            _nextRead = 0;
-        }
+        if (_clock != _lastSquadClock) _nextRead = 0;
         if (newDay)
         {
             _epoch++;
@@ -188,6 +188,7 @@ internal sealed partial class LiveFeed
             current[person.Index]=id;
         }
         if(current.Count==0) return;
+        _lastSquadClock=_clock;
         bool rosterChanged=current.Count!=_squad.Count || current.Any(x=>_squad.GetValueOrDefault(x.Key)!=x.Value);
         if(rosterChanged)
         {
@@ -252,9 +253,14 @@ internal sealed partial class LiveFeed
                     if(value?.AsString()==job.Id) job.Replies=1;
                     else job.Replies=-1;
                 }
-                else { job.Read(field,value); job.Replies++; }
+                else
+                {
+                    job.Read(field,value);
+                    job.Replies++;
+                    if(Array.IndexOf(Performance,field)>=0)job.StatReplies++;
+                }
             }
-            catch(Exception e){job.Replies=-1;Plugin.Logger.LogWarning("Moneyball field "+field+": "+e.Message);}
+            catch(Exception e){job.Epoch=-1;job.Replies=-1;Plugin.Logger.LogWarning("Moneyball field "+field+": "+e.Message);}
         };
         BindingUtils.Request(_tree,TypedValue.CreateFromBoxed(new PersonReference(job.Index)),field,
             PanelManager.Instance,receive);
@@ -278,7 +284,9 @@ internal sealed partial class LiveFeed
             if(job.Replies>=0 && job.Replies<Fields.Length+2 && age<5) continue;
             _jobs.RemoveAt(i);
             job.Epoch=-1;
-            if(job.Replies<2 || !job.Data.ContainsKey("Minutes")) continue;
+            // A late optional profile field is harmless. Never let partial
+            // statistics replace a complete world read after a timeout.
+            if(!PlayerDirectory.CompleteStats(job.Data,Performance.Length-job.StatReplies,job.Replies<2))continue;
             Dictionary<string,double?> league=null;
             if(job.Competitions?.TryGetValue(job.Division,out league)==true) job.Data["League"]=league;
             var signature=string.Join("|",job.Data.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value))+

@@ -4,6 +4,60 @@ using System.IO;
 using System.Text.Json;
 using FM27MoneyballButton;
 
+var cycle=new RefreshCycle();
+const string day1="2031-11-26",day2="2031-11-27",day3="2031-11-28";
+const string cachedDay1="Last updated   ·   26 Nov 2031";
+if(cycle.Observe(false,day1)!=null || cycle.Staging || cycle.BeginPublish(true,day1))
+    throw new Exception("First scan must stay progressive");
+cycle.Observe(true,day1);
+var retryBudget = new FrameBudget();
+var pendingRows = Enumerable.Range(1,14).ToDictionary(i=>i,i=>new PlayerRecord{Index=i,Described=true});
+var queue=new System.Collections.Generic.Queue<int>();
+foreach(var count in new[]{14,12,9,9,9,9,1})
+{
+    queue.Clear();
+    foreach(var row in pendingRows.Values)row.Complete=row.Index>count;
+    PlayerDirectory.QueueIncomplete(pendingRows,queue);
+    if(queue.Count!=count || retryBudget.RetryDelay(queue.Count,false)==0 ||
+       cycle.Observe(queue.Count==0,day2)!=cachedDay1 || !cycle.Staging || cycle.BeginPublish(queue.Count==0,day2))
+        throw new Exception("An incomplete pass replaced the last available data");
+}
+pendingRows[1].Complete=true;
+queue.Clear();
+PlayerDirectory.QueueIncomplete(pendingRows,queue);
+if(queue.Count!=0 || retryBudget.RetryDelay(queue.Count,false)!=0)
+    throw new Exception("Retry continued after the last successful read");
+if(cycle.BeginPublish(true,day2,readingProfiles:true) || !cycle.Staging)
+    throw new Exception("Delayed roster or profile reads must postpone publication");
+if(!cycle.BeginPublish(true,day2) || cycle.Observe(true,day2)!=cachedDay1)
+    throw new Exception("Must wait for worker publication");
+cycle.Finish(false);
+if(cycle.Observe(true,day2)!=cachedDay1 || !cycle.BeginPublish(true,day2))
+    throw new Exception("Publication failure lost the previous version or blocked retry");
+cycle.Observe(false,day3);
+cycle.Finish(true);
+if(cycle.Observe(false,day3)!="Last updated   ·   27 Nov 2031" || !cycle.BeginPublish(true,day3))
+    throw new Exception("Overlapping Continue lost the next pass");
+cycle.Finish(true);
+if(cycle.Observe(true,day3)!=null || cycle.BeginPublish(true,day3))
+    throw new Exception("A complete pass must publish only once");
+Console.WriteLine("PASS stable Continue date, repeated incomplete records, retry and overlapping updates");
+
+var statsRead=new System.Collections.Generic.Dictionary<string,object>{{"Minutes",900},{"Goals",null}};
+if(PlayerDirectory.CompleteStats(statsRead,1,false) || PlayerDirectory.CompleteStats(statsRead,0,true) ||
+   PlayerDirectory.CompleteStats(new(),0,false) || !PlayerDirectory.CompleteStats(statsRead,0,false))
+    throw new Exception("Timeout or field error accepted as complete statistics");
+Console.WriteLine("PASS incomplete statistic responses cannot overwrite the published row");
+
+var bio=new System.Collections.Generic.Dictionary<string,object>{{"Name","Player"}};
+if(!PlayerDirectory.MissingDivisionName(bio,1,true) || PlayerDirectory.MissingDivisionName(bio,1,false) ||
+   PlayerDirectory.MissingDivisionName(bio,2,true))
+    throw new Exception("Only a confirmed null division can explain a missing division name");
+bio["Division.Name"]=null;
+if(PlayerDirectory.MissingDivisionName(bio,1,true))
+    throw new Exception("Another missing field was mistaken for a missing division name");
+Console.WriteLine("PASS league name timeout requires explicit null division");
+
 var budget=new FrameBudget();
 double Smooth(int frames, double frame=1.0/30)
 {

@@ -400,6 +400,7 @@ class Scout:
         self._search_index = None
         self._withheld = {}
         self.pending = set()
+        self._staged = None
         self._choices = None
         self.coefficients = {}
         self.keeper_charts = {}
@@ -631,7 +632,7 @@ class Scout:
         groups = {g: set() for g in GROUPS}
         try:
             with gzip.open(path, "rb") as stream:
-                version, identity, count, columns = json.loads(next(stream))
+                version, identity, count, columns, *extra = json.loads(next(stream))
                 # Loading an earlier time on the same day may reuse the
                 # directory, but never display statistics from a later game.
                 rollback = False
@@ -641,6 +642,11 @@ class Scout:
                 if (version != SNAPSHOT_VERSION or not (rollback or compatible_snapshot(identity, key))
                         or tuple(columns) != SNAPSHOT_METRICS or not 0 < count <= 1_000_000):
                     return []
+                # Older snapshots contain player division IDs but no filter data.
+                catalog = extra[0] if extra and not rollback else {}
+                league_groups = catalog.get("groups", {})
+                division_names = {v["id"]: k for k, v in league_groups.items() if "id" in v}
+                coefficients = catalog.get("coefficients", {})
                 # A matched calendar can monitor results using the directory
                 # alone. Keep compact blocks until the first change
                 # or interactive view. Rollback always uses the full verifier.
@@ -684,6 +690,8 @@ class Scout:
             print(f"Ignoring incomplete player cache ({exc})", file=sys.stderr)
             return []
         self._deferred_rows = deferred
+        self.league_groups, self.division_names, self.coefficients = league_groups, division_names, coefficients
+        self._aliases_for = None
         self._division_samples = list(leagues.values())
         self._missing_gender = missing
         self._withheld = {}
@@ -701,7 +709,7 @@ class Scout:
         return entries
 
     def checkpoint(self, path, key, count):
-        if not key or not count or count != len(self.live) or self.pending:
+        if self._staged is not None or not key or not count or count != len(self.live) or self.pending:
             return
         if not self.snapshot_dirty and self.snapshot_key == key:
             return
@@ -713,7 +721,10 @@ class Scout:
                     def write(rows):
                         stream.write(json.dumps(rows, ensure_ascii=False, allow_nan=False,
                                                 separators=(",",":")).encode() + b"\n")
-                    write([SNAPSHOT_VERSION, key, count, SNAPSHOT_METRICS])
+                    header = [SNAPSHOT_VERSION, key, count, SNAPSHOT_METRICS]
+                    if self.league_groups:
+                        header.append(dict(groups=self.league_groups, coefficients=self.coefficients))
+                    write(header)
                     block = []
                     for image, row in self.live.items():
                         if not row.get("name") or "_clubIndex" not in row or image not in self.directory:
@@ -846,6 +857,8 @@ class Scout:
                 names[item["id"]]=label
                 mapped[label]=item
                 coefficients[label]=order.get(str(item["id"]),(None,None))
+        if self.league_groups!=mapped or self.coefficients!=coefficients:
+            self.snapshot_dirty=True
         self.league_groups=mapped
         self.coefficients=coefficients
         self.division_names=names
@@ -870,23 +883,28 @@ class Scout:
             self.reset_scores()
         return changed
 
+    def update_leagues(self, req):
+        groups=req.get("leagueGroups")
+        if not groups and not req.get("leagues"):
+            return False
+        if groups and "clubs" in next(iter(groups.values())):
+            self.index_divisions(groups,req.get("leagues") or {})
+        else:
+            if groups:
+                self.league_groups=groups
+            self.coefficients.update(req.get("leagues") or {})
+            self.snapshot_dirty=True
+        self._choices=None
+        self._search_pages.clear()
+        self._pages.clear()
+        self._results=None
+        return True
+
     def ingest(self, req):
         """Apply FM deltas even while the scouting page is closed or viewing history."""
         self.date, self.club = req["date"], req["club"]
         squad=set(req["squad"])
-        changed = self.squad!=squad
-        groups=req.get("leagueGroups")
-        if groups or req.get("leagues"):
-            if groups and "clubs" in next(iter(groups.values())):
-                changed|=self.index_divisions(groups,req.get("leagues") or {})
-            else:
-                if groups:
-                    self.league_groups=groups
-                self.coefficients.update(req.get("leagues") or {})
-            self._choices=None
-            self._search_pages.clear()
-            self._pages.clear()
-            self._results=None
+        changed = self.update_leagues(req) or self.squad!=squad
         self.squad=squad
         if changed: self._choices = None
         # A successful fingerprint check needs only an ID, no metric patch.
@@ -1724,20 +1742,105 @@ class Scout:
             self.trends.clear()
             self.save_check=0
 
+    def _stage(self, req):
+        # Retain deltas only. The plugin may send the final batch with Publish,
+        # or send no rows at all after a day with no matches.
+        if self._staged is None:
+            self._staged = dict(changes={}, removed=set())
+        batch = self._staged
+        for key in ("leagueGroups", "leagues"):
+            if req.get(key) is not None:
+                batch[key] = req[key]
+        for image in req.get("removed", ()):
+            batch["removed"].add(image)
+            batch["changes"].pop(image, None)
+        for image, patch in req["changes"].items():
+            changes = batch["changes"]
+            if image not in changes:
+                changes[image] = patch.copy()
+                continue
+            old = changes[image]
+            if "Minutes" in patch and "Minutes" in old:
+                # Each statistics read replaces the previous totals. Never
+                # carry a missing metric forward from an earlier clock tick.
+                keep = BIOGRAPHY_FIELDS | {"Index"}
+                if old["Minutes"] != patch["Minutes"]:
+                    keep.discard("League")
+                changes[image] = {k: v for k, v in old.items() if k in keep}
+            changes[image].update(patch)
+
+    def _publish(self, req):
+        self._stage(req)
+        batch = self._staged
+        batch.update(date=req["date"], club=req["club"], squad=req["squad"])
+        # ingest replaces rows rather than editing them. Copy the indexes, not
+        # the player data. If conversion fails, both the active version and the
+        # pending batch survive so a later correction can be retried.
+        if batch["changes"] or batch["removed"] or batch.get("leagueGroups") or batch.get("leagues"):
+            self._expand_rows()
+            candidate = Scout(self.folder)
+            candidate.live = self.live.copy()
+            candidate.directory = self.directory.copy()
+            candidate.by_position = {k: ids.copy() for k, ids in self.by_position.items()}
+            candidate.eligible = self.eligible.copy()
+            candidate.coefficients = self.coefficients.copy()
+            candidate.division_names = self.division_names
+            candidate.league_groups = self.league_groups
+            candidate.gender_available = self.gender_available
+            candidate.squad = self.squad
+            candidate.ingest(batch)
+            self.live, self.directory = candidate.live, candidate.directory
+            self.by_position, self.eligible = candidate.by_position, candidate.eligible
+            self.coefficients, self.division_names = candidate.coefficients, candidate.division_names
+            self.league_groups, self.gender_available = candidate.league_groups, candidate.gender_available
+            self.snapshot_dirty = True
+            self._aliases_for = self._choices = self._search_index = None
+            self.reset_scores()
+        elif (self.date, self.club, self.squad) != (req["date"], req["club"], set(req["squad"])):
+            self._choices = self._search_index = None
+            self.reset_scores()
+        self.date, self.club, self.squad = req["date"], req["club"], set(req["squad"])
+        self._staged = None
+        return dict(ack=True, published=True)
+
     def respond(self, req):
         if req.get("view") == "Restore":
+            self._staged = None
             path = Path(req["snapshot"])
             entries = self.restore(path, req["identity"], req.get("fingerprints", False), fixtures=req.get("fixtures", False))
             # Fixture mode starts with a complete same-career checkpoint.
             # A rollback must still withhold and verify every future row.
             if req.get("fixtures") and entries and not self._withheld:
                 self.pending.clear()
+                _, self.club, clock, roster = self.snapshot_key.split("|")
+                self.date = clock.split("/")[0]
+                self.squad = {pair.partition("=")[2] for pair in roster.split(",")}
             missing = self._missing_gender if entries else []
             if missing:
                 active_ids={self.directory[i] for i in self.eligible}
                 missing.sort(key=lambda idx:idx not in active_ids)
             return dict(ack=True, genderChecks=missing, directory=entries, previous=self.snapshot_key,rollback=bool(self._withheld),
                         fixtures=bool(entries and req.get("fixtures") and not self._withheld),divisionSamples=self._division_samples if entries else [])
+        if req.get("view") == "Publish":
+            return self._publish(req)
+        if req.get("stage"):
+            self._stage(req)
+            # Fill the missing catalogue on a legacy restore. Once populated,
+            # keep it paired with the visible players until the next Publish.
+            if (not self.league_groups and req.get("leagueGroups") and self.date
+                    and self.club == req["club"] and mb.season_key_for_date(date.fromisoformat(self.date))
+                    == mb.season_key_for_date(date.fromisoformat(req["date"]))):
+                self._expand_rows()
+                self.update_leagues(req)
+                if req["view"] == "Sync":
+                    return dict(ack=True, updated=True)
+            if req["view"] == "Sync":
+                return dict(ack=True)
+            # Every view, including suggestions, chart points and exports,
+            # must agree on the same date, roster and competition filters.
+            req = dict(req, date=self.date, club=self.club, squad=self.squad,
+                       changes={}, removed=[], verified=[], leagues=None, leagueGroups=None,
+                       synced=True, provisional=False)
         if self._deferred_rows:
             if (req.get("view") == "Warm" and req.get("date") and
                     not any(req.get(k) for k in ("changes","export","verified","removed","leagues","leagueGroups"))):
@@ -1745,6 +1848,8 @@ class Scout:
                 return dict(ack=True, ready=True, active=True, observed=len(self.directory), ranked=len(self.eligible))
             self._expand_rows()
         if req.get("view") == "Checkpoint":
+            if self._staged is not None:
+                return dict(ack=True, saved=False)
             self.checkpoint(Path(req["snapshot"]), req["identity"], req["count"])
             return dict(ack=True, saved=not self.snapshot_dirty and self.snapshot_key==req["identity"])
 
@@ -1813,9 +1918,11 @@ class Scout:
         self.roster_position=opts.get("rosterPosition") if opts.get("roster") else None
         self.exclude_squad=opts.get("exclude",False)
         self.league_filter=self.league_scope(opts.get("leagueGroup"))
+        league_pending = (not self.league_groups and self.league_filter is not None
+                          and opts.get("leagueGroup") != "Current league")
         names={v:k for k,v in self.league_aliases.items()} if self.active else {}
         targets=[names.get(k,k) for k in self.leagues]
-        if opts.get("reconcileClubs") and opts.get("club"):
+        if not league_pending and opts.get("reconcileClubs") and opts.get("club"):
             catalog=self.filter_catalog()
             available=set(catalog["choices"]["club"])
             opts=dict(opts,club=[club for club in opts["club"] if club in available])
@@ -1823,7 +1930,7 @@ class Scout:
         base = dict(selectedClubs=opts.get("club",[]),managedGender=managed,gender=self.gender,season=self.season, seasons=self.seasons, date=self.date if self.active else self.meta["in_game_date"],
                     archiveDate=self.meta["in_game_date"], club=self.meta["club_short_name"], active=self.active,
                     groups=GROUPS, labels=LABELS, defaults=DEFAULTS, profiles=mb.ROLE_PROFILES,
-                    homeLeague=self.home_league(),targetLeague=self.target_league(opts),
+                    homeLeague=self.home_league(),targetLeague=self.target_league(opts),leaguePending=league_pending,
                     targetReps={names.get(k,k):v for k,v in self.leagues.items()},
                     targets=self.order_leagues(targets) if self.gender=="Men" and (not self.active or self.compatible) else [],
                     bounds=BOUNDS, facets=FACETS, requests={}, rows=[],
@@ -2233,6 +2340,8 @@ class CheckpointWriter:
         self.last=None
 
     def submit(self, scout, request):
+        if scout._staged is not None:
+            return dict(ack=True, saved=False)
         key=request["identity"]
         count=request["count"]
         if scout._deferred_rows:
@@ -2249,6 +2358,8 @@ class CheckpointWriter:
         frozen=Scout(scout.folder)
         frozen.live=scout.live.copy()
         frozen.directory=scout.directory.copy()
+        frozen.league_groups=scout.league_groups.copy()
+        frozen.coefficients=scout.coefficients.copy()
         self.last=self.executor.submit(frozen.checkpoint,Path(request["snapshot"]),key,count)
         return dict(ack=True,queued=True)
 

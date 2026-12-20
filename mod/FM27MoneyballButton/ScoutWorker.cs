@@ -47,6 +47,15 @@ internal sealed class PlayerDirectory
 
     internal static float ReadInterval(float frame) => Math.Clamp(frame,0f,.1f);
 
+    // A null field is an observation. A missing callback is an unfinished read.
+    internal static bool CompleteStats(Dictionary<string,object> data,int outstanding,bool failed) =>
+        !failed && outstanding==0 && data.ContainsKey("Minutes");
+
+    // FM can omit the nested name when it explicitly returns no division.
+    // A timeout alone says nothing about a player's league.
+    internal static bool MissingDivisionName(Dictionary<string,object> data,int outstanding,bool noDivision) =>
+        noDivision && outstanding==1 && !data.ContainsKey("Division.Name");
+
     internal static void QueueIncomplete(Dictionary<int,PlayerRecord> records,Queue<int> repairs)
     {
         foreach(var (index,row) in records)

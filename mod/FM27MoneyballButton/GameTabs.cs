@@ -17,6 +17,8 @@ internal sealed partial class GameTabs : IDisposable
     private string _portrait="", _club="";
     private readonly LiveFeed _feed=new();
     private ScoutWorker _worker=new();
+    private RefreshCycle _cycle=new();
+    private float _publishRetry;
     private ScoutPage _page;
     private ScoutState _career=new();
     private bool _playerPage, _dirty, _warm;
@@ -68,10 +70,26 @@ internal sealed partial class GameTabs : IDisposable
             catch
             {
                 _worker.Dispose();_worker=new();_feed.Reset();
+                _cycle=new();_publishRetry=0;
                 _updates.Clear();_removed.Clear();_warm=_restoring=_firstResponse=false;
                 throw;
             }
-            if(received)
+            if(received && _cycle.Publishing)
+            {
+                bool success=data.Str("published")=="True";
+                _cycle.Finish(success);
+                if(!success)
+                {
+                    Plugin.Logger.LogWarning("Keeping previous scouting data. "+data.Str("error"));
+                    _publishRetry=Time.unscaledTime+4;
+                }
+                else
+                {
+                    _pendingRender=true;
+                    _nextRefresh=0;
+                }
+            }
+            else if(received)
             {
                 if(_firstResult>0)
                 {
@@ -83,7 +101,9 @@ internal sealed partial class GameTabs : IDisposable
                 if(_restoring)
                 {
                     _restoring=false;
-                    _feed.Begin(_worker.TakeDirectory());
+                    var directory=_worker.TakeDirectory();
+                    _feed.Begin(directory);
+                    if(directory?.Fixtures==true)_cycle.Observe(true,_feed.DirectoryDate);
                     if(data.Str("error")!="")Plugin.Logger.LogWarning(data.Str("error"));
                 }
                 if(!_firstResponse && data.Str("ready")=="True" && data.Str("active")=="True")
@@ -92,7 +112,11 @@ internal sealed partial class GameTabs : IDisposable
                     Plugin.Logger.LogInfo($"World ready · {data.Num("observed")??0:N0} players · {_feed.StartupSeconds:0.00}s");
                 }
                 if(data.Str("ready")=="True"&&data.Str("ack")!="True")_buildingArchive=data.Str("building")=="True";
-                if(data.Str("updated")=="True")_pendingRender=true;
+                if(data.Str("updated")=="True")
+                {
+                    _pendingRender=true;
+                    if(_cycle.Staging)_nextRefresh=0;
+                }
                 if(data.Str("saved")=="False")Plugin.Logger.LogWarning("Player cache incomplete. Will retry after the next check.");
                 if(_feed.Synced && data.Num("observed") is float observed && observed!=_lastCount)
                 {
@@ -116,6 +140,10 @@ internal sealed partial class GameTabs : IDisposable
                     if(data.Str("error")!="") Plugin.Logger.LogWarning(data.Str("error"));
                 }
             }
+            _page?.CheckImages();
+            var status=_cycle.Observe(_feed.Synced,_feed.Date) ?? _feed.Status;
+            _page?.Progress(status);
+            bool stage=_cycle.Staging;
             if(_feed.Changed)
             {
                 _feed.Changed=false;
@@ -128,13 +156,15 @@ internal sealed partial class GameTabs : IDisposable
                 }
                 // During validation, most players have not changed. Wait for
                 // the worker to confirm a delta before rebuilding the UI.
-                if(!_feed.Restored || _feed.PriorityChanged || _feed.Changes.Count==0)_pendingRender=true;
+                if(!stage && (!_feed.Restored || _feed.PriorityChanged || _feed.Changes.Count==0))_pendingRender=true;
                 _feed.Changes.Clear();
             }
-            _page?.CheckImages();
-            _page?.Progress(_feed.Status);
-            if(_feed.WorldChanged){_pendingRender=true;_feed.WorldChanged=false;_nextRefresh=0;}
-            if(_feed.PriorityChanged)
+            if(_feed.WorldChanged)
+            {
+                if(!stage){_pendingRender=true;_nextRefresh=0;}
+                _feed.WorldChanged=false;
+            }
+            if(_feed.PriorityChanged && !stage)
             {
                 _flush=0;
                 _feed.PriorityChanged=false;
@@ -151,11 +181,19 @@ internal sealed partial class GameTabs : IDisposable
                 }
                 return;
             }
+            // Publish even with the page closed and no final player delta.
+            // Let profile reads triggered by the last lineup finish first.
+            if(Time.unscaledTime>=_publishRetry && _cycle.BeginPublish(_feed.Synced,_feed.Date,_feed.ReadingProfiles))
+            {
+                _feed.PriorityChanged=false;
+                SendPublish();
+                return;
+            }
             if(!_dirty && _page?.TakePoint() is string idAtPoint)
             {
                 _sent=_revision;
                 var chart=_page.State;
-                _worker.Query(new {view="Point",point=idAtPoint,date=_feed.Date,squad=_feed.Squad,club=_feed.Club,
+                _worker.Query(new {stage,view="Point",point=idAtPoint,date=_feed.Date,squad=_feed.Squad,club=_feed.Club,
                     group=chart.Group,options=JsonSerializer.SerializeToElement(chart.Options),changes=new {}});
                 return;
             }
@@ -163,7 +201,7 @@ internal sealed partial class GameTabs : IDisposable
             {
                 _sent=_revision;
                 var search=_page.State;
-                _worker.Query(new {view="Suggest",text=term,date=_feed.Date,squad=_feed.Squad,club=_feed.Club,
+                _worker.Query(new {stage,view="Suggest",text=term,date=_feed.Date,squad=_feed.Squad,club=_feed.Club,
                     group=search.Group,options=JsonSerializer.SerializeToElement(search.Options),changes=new {}});
                 return;
             }
@@ -172,7 +210,7 @@ internal sealed partial class GameTabs : IDisposable
                 (_page!=null?!_page.Editing:_portrait!=""));
             if(!render && !_feed.LeagueOrderChanged && _updates.Count+_removed.Count+_feed.Verified.Count==0)
             {
-                if(_feed.CheckpointDue && _feed.Synced)
+                if(!stage && _feed.CheckpointDue && _feed.Synced)
                 {
                     _feed.CheckpointDue=false;
                     if(_feed.Identity is string identity)_worker.Checkpoint(identity,_feed.Players);
@@ -192,7 +230,7 @@ internal sealed partial class GameTabs : IDisposable
 
             _firstResult=_feed.FirstResultAt;
             _feed.FirstResultAt=0;
-            _worker.Query(new {date=_feed.Date, leagueGroups=_feed.LeagueOrderChanged?_feed.LeagueGroups():null, leagues=_feed.LeagueOrderChanged?_feed.LeagueOrder():null, squad=_feed.Squad, club=_feed.Club, changes=_updates,verified=_feed.Verified.ToArray(),removed=_removed,synced=_feed.Synced,provisional=_feed.Provisional,
+            _worker.Query(new {stage,date=_feed.Date, leagueGroups=_feed.LeagueOrderChanged?_feed.LeagueGroups():null, leagues=_feed.LeagueOrderChanged?_feed.LeagueOrder():null, squad=_feed.Squad, club=_feed.Club, changes=_updates,verified=_feed.Verified.ToArray(),removed=_removed,synced=_feed.Synced,provisional=_feed.Provisional,
                 view=!render?"Sync":state?.View??(_portrait.Length>0?"Score":"Warm"),group=state?.Group??"Squad",
                 image=_requestedImage, position=state?.Position??"", options=JsonSerializer.SerializeToElement(state?.Options??new()),
                 page=state?.Page??0, checkSave=state!=null, size=30, export=state?.Export??""});
@@ -205,6 +243,15 @@ internal sealed partial class GameTabs : IDisposable
             _retry=Time.unscaledTime+4;
             _page?.Message("Unable to read Moneyball data. Select Retry.");
         }
+    }
+
+    private void SendPublish()
+    {
+        _worker.Query(new {view="Publish",date=_feed.Date,club=_feed.Club,squad=_feed.Squad,
+            leagueGroups=_feed.LeagueOrderChanged?_feed.LeagueGroups():null,
+            leagues=_feed.LeagueOrderChanged?_feed.LeagueOrder():null,
+            changes=_updates,verified=_feed.Verified.ToArray(),removed=_removed});
+        _feed.Verified.Clear();_updates=new();_removed=new();
     }
 
     private void Scan()
@@ -235,6 +282,7 @@ internal sealed partial class GameTabs : IDisposable
                 _feed.Reset();
                 _worker.Dispose();
                 _worker=new();
+                _cycle=new();_publishRetry=0;
                 _updates.Clear();_removed.Clear();
                 _warm=_restoring=_pendingRender=_firstResponse=false;_lastCount=0;_priorityRefresh=0;
                 _portrait=_club="";
@@ -305,7 +353,7 @@ internal sealed partial class GameTabs : IDisposable
         var before=_feed.Date;
         var club=_feed.Club;
         _feed.Scan(title,id!=""?report:null,id,_club);
-        if(before!=_feed.Date || club!=_feed.Club){Refresh();}
+        if((!_cycle.HasPublished || _feed.Synced) && (before!=_feed.Date || club!=_feed.Club))Refresh();
     }
 
     private void Refresh(){_revision++;_dirty=true;}

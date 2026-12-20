@@ -242,7 +242,8 @@ internal sealed partial class ScoutPage
         tools=Row(host,0,true);
         tools.style.marginBottom=5;
         var count=_data.Num("count")??0;
-        Text(tools,count==1?"1   Player Found":$"{count:N0}   Players Found",16,White);
+        if(_data.Str("leaguePending")!="True")
+            Text(tools,count==1?"1   Player Found":$"{count:N0}   Players Found",16,White);
         if(State.List("club").Count>0||State.Get("search")!=""||State.List("league").Count>0)
             Add(tools,"Squad profiles",()=>{
                 Visit();

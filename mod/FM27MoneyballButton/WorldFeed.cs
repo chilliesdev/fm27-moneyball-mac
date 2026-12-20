@@ -23,7 +23,7 @@ internal sealed partial class LiveFeed
         internal Bindings.Key Key;
         internal int Club, Apps;
         internal double? Minutes,Rating;
-        internal bool Valid, Measured, Shared;
+        internal bool Valid, Measured, Shared, Failed, NoDivision;
     }
 
     private static readonly string[] Identify={"IsPlayer"};
@@ -128,6 +128,7 @@ internal sealed partial class LiveFeed
     internal bool WorldChanged;
     internal string Status {get;private set;}="";
     internal int Players=>_records.Count;
+    internal string DirectoryDate=>_directoryDate;
     internal bool Provisional=>_passes==0 || _incomplete>0;
     internal bool Synced=>!Provisional && !_checking && !_discovering && _passClock==_clock && _directoryDate==Date;
     internal readonly List<string> Removed=new();
@@ -226,6 +227,10 @@ internal sealed partial class LiveFeed
                     break;
                 case "Nation.Name": case "Team.Club.ShortName": case "Division.Name": case "Team.Club.UniqueId":
                     r.Row.Data[field.Replace("Team.","")]=value?.AsString();break;
+                case "Division":
+                    r.NoDivision=value!=null && value.IsNull;
+                    r.Row.Read(field,value);
+                    break;
                 default:
                     r.Row.Read(field,value);
                     // A null observation must also invalidate a previously non-null cache entry.
@@ -233,7 +238,7 @@ internal sealed partial class LiveFeed
                     break;
             }
         }
-        catch(Exception e){if(++_errors<=3)Plugin.Logger.LogWarning("World "+field+" "+e.Message);}
+        catch(Exception e){r.Failed=true;if(++_errors<=3)Plugin.Logger.LogWarning("World "+field+" "+e.Message);}
         _outstanding--;
         if(--r.Left==0)
         {
@@ -259,6 +264,11 @@ internal sealed partial class LiveFeed
     {
         if(r.Kind=="find")
         {
+            if(r.Failed)
+            {
+                if(_records.TryGetValue(r.Index,out var known))known.Complete=false;
+                return;
+            }
             if(r.Valid)_inspect.Enqueue(r.Index);
             else if(_records.Remove(r.Index,out var retired)){Removed.Add(retired.Id);Changed=true;}
             return;
@@ -269,7 +279,7 @@ internal sealed partial class LiveFeed
             if(p==null)return;
             // Recheck identity and club before accepting a changed player.
             // A stable player needs no biography or full statistics request.
-            if(r.Left!=0||!r.Measured||(_rollback&&r.Id!=p.Id))
+            if(r.Failed||r.Left!=0||!r.Measured||(_rollback&&r.Id!=p.Id))
             {
                 p.Complete=false;
                 if(_retryChecks.Add(r.Index))_repairs.Enqueue(r.Index);
@@ -291,7 +301,7 @@ internal sealed partial class LiveFeed
         }
         if(r.Kind=="check")
         {
-            if(!r.Valid){if(p!=null)p.Complete=false;return;}
+            if(!r.Valid || r.Failed){if(p!=null)p.Complete=false;return;}
             if(r.Club>0)
             {
                 _knownClubs.Add(r.Club);
@@ -310,6 +320,7 @@ internal sealed partial class LiveFeed
                 Verified.Add(p.Id);
             }
             p.Identified=true;
+            if(!r.Measured)p.Complete=false;
             if(p.Club!=r.Club||!p.Described)
             {
                 p.Club=r.Club;
@@ -320,7 +331,8 @@ internal sealed partial class LiveFeed
         if(p==null)return;
         if(r.Kind=="bio")
         {
-            p.Described=r.Row.Data.ContainsKey("Name");
+            p.Described=!r.Failed && r.Row.Data.ContainsKey("Name");
+            if(!p.Described)return;
             r.Row.Data["ClubIndex"]=p.Club;
             if(p.Club>0&&r.Row.Data.GetValueOrDefault("Division.Name") is string league&&
                 (r.Row.Division<0||_sampledLeagues.Add(r.Row.Division)))
@@ -334,7 +346,7 @@ internal sealed partial class LiveFeed
         if(r.Kind=="verify")
         {
             if(p.Urgent||!p.Pending)return;
-            if(r.Left==0 && _cache.TryRead(p.Id,p.Club,p.Apps,p.Minutes,r.Row.Data))
+            if(!r.Failed && r.Left==0 && _cache.TryRead(p.Id,p.Club,p.Apps,p.Minutes,r.Row.Data))
             {
                 _hits++;
                 p.Pending=false;p.Complete=true;
@@ -347,7 +359,7 @@ internal sealed partial class LiveFeed
         if(r.Kind=="stats")
         {
             p.Pending=false;p.Urgent=false;
-            if(!r.Row.Data.ContainsKey("Minutes") || r.Left!=0)
+            if(!PlayerDirectory.CompleteStats(r.Row.Data,r.Left,r.Failed))
             {
                 _errors++;p.Complete=false;
                 return;
@@ -433,6 +445,11 @@ internal sealed partial class LiveFeed
             if(r.Kind=="find")
             {
                 if(_records.TryGetValue(r.Index,out var cached))cached.Complete=false;
+            }
+            else if(r.Kind=="bio" && PlayerDirectory.MissingDivisionName(r.Row.Data,r.Left,r.NoDivision))
+            {
+                // Finish still requires a valid name and no field errors.
+                Finish(r);
             }
             else if(r.Kind=="check"||r.Kind=="bio")
             {

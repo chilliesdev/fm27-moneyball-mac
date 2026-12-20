@@ -194,6 +194,76 @@ class WorldTests(unittest.TestCase):
     def query(self, **kwargs):
         return self.scout.respond(dict(self.req, **kwargs))
 
+    def test_continue_keeps_all_views_on_the_same_version(self):
+        players = {str(i): dict(Index=i, ClubIndex=5, Name=f"Player {i}",
+                   BestPositionShortString="ST", Minutes=900, OverallGoals=i) for i in range(1, 5)}
+        before = self.query(changes=players)
+        ranking = self.scout._results
+        new = dict(date="2031-11-27", club="777", squad=["2"])
+        reading = dict(new, stage=True, provisional=True, synced=False)
+        self.query(**reading, view="Sync", changes={"1": dict(Index=1, Name="Leader", Minutes=990, OverallGoals=12)})
+        self.query(**reading, view="Sync", changes={"2": dict(Index=2, Minutes=990, OverallGoals=0)},
+                   removed=["3"], leagues={"New league": [1, 2]})
+        during = self.query(**reading)
+        self.assertIs(self.scout._results, ranking)
+        for key in ("date", "clubImage", "count", "rows", "provisional"):
+            self.assertEqual(during[key], before[key])
+        self.assertEqual(self.scout.squad, {"1"})
+        self.assertNotIn("New league", self.scout.coefficients)
+        self.assertEqual(self.query(**reading, view="Report", image="1")["player"]["goals"], 1)
+        self.assertEqual(self.query(**reading, view="Point", point="2")["player"]["goals"], 2)
+        self.assertFalse(self.query(**reading, view="Suggest", text="leader")["suggestions"])
+        self.assertTrue(self.query(**new, view="Publish", changes={"4": dict(Index=4, Minutes=940)})["published"])
+        after = self.query(**new)
+        self.assertEqual((after["date"], after["clubImage"], after["count"]), ("2031-11-27", "777", 3))
+        self.assertEqual(self.scout.squad, {"2"})
+        self.assertIn("New league", self.scout.coefficients)
+        self.assertEqual(after["rows"][0]["name"], "Leader")
+        self.assertEqual(self.query(**new, view="Report", image="2")["player"]["goals"], 0)
+        self.assertIsNone(self.scout.live["4"]["metrics"]["goals"])
+        self.assertTrue(self.query(**new, view="Suggest", text="leader")["suggestions"])
+
+    def test_publish_failure_preserves_cache_until_retry(self):
+        from scouting.live_scout import CheckpointWriter, PackedStats
+        path = Path(self.folder.name) / "snapshot.gz"
+        key = "2026|665|2031-11-26/GameDate|1=1"
+        self.query(view="Warm", changes={str(i): dict(Index=i, ClubIndex=5, Name=f"Player {i}",
+                   BestPositionShortString="ST", Minutes=900, OverallGoals=i) for i in range(1, 3)})
+        self.scout.checkpoint(path, key, 2)
+        saved = path.read_bytes()
+        self.query(view="Sync", stage=True, changes={"1": dict(Index=1, Minutes=990, OverallGoals=8)})
+        updated = dict(view="Publish", date="2031-11-27", changes={"2": dict(Index=2, Minutes=990, OverallGoals=4)})
+        with patch.object(PackedStats, "from_live", side_effect=[PackedStats.from_live(dict(Minutes=990)), ValueError]):
+            with self.assertRaises(ValueError):
+                self.query(**updated)
+        self.assertEqual(self.query(stage=True)["rows"][0]["goals"], 2)
+        self.assertEqual(self.scout.live["1"]["metrics"]["goals"], 1)
+        writer = CheckpointWriter()
+        self.addCleanup(writer.executor.shutdown)
+        newer = key.replace("11-26", "11-27")
+        self.assertFalse(writer.submit(self.scout, dict(snapshot=str(path), identity=newer, count=2))["saved"])
+        self.assertEqual(path.read_bytes(), saved)
+        self.query(view="Publish", date="2031-11-27")
+        self.assertEqual(self.scout.live["1"]["metrics"]["goals"], 8)
+        self.assertEqual(self.scout.live["2"]["metrics"]["goals"], 4)
+        self.scout.checkpoint(path, newer, 2)
+        self.scout = Scout(path.parent)
+        self.query(view="Restore", snapshot=str(path), identity=newer.replace("11-27", "11-28"),
+                   fixtures=True, fingerprints=True)
+        result = self.query(stage=True, date="2031-11-28")
+        self.assertEqual(result["date"], "2031-11-27")
+        self.assertEqual(result["rows"][0]["goals"], 8)
+        self.query(view="Publish", date="2031-11-28")
+        self.assertEqual(self.scout.date, "2031-11-28")
+
+    def test_overlapping_clocks_replace_totals_without_losing_biography(self):
+        self.query(view="Sync", changes={"1": dict(Index=1, ClubIndex=5, Name="Old", Minutes=900, OverallGoals=0)})
+        self.query(view="Sync", stage=True, changes={"1": dict(Index=1, Name="New", Minutes=990, OverallGoals=9)})
+        self.query(view="Sync", stage=True, changes={"1": dict(Index=1, Minutes=1020)})
+        self.query(view="Publish")
+        self.assertEqual(self.scout.live["1"]["name"], "New")
+        self.assertIsNone(self.scout.live["1"]["metrics"]["goals"])
+
     def test_background_feed_defers_archive_until_first_view(self):
         with patch.object(self.scout, "load", wraps=self.scout.load) as load:
             result = self.query(view="Warm", changes={"1":dict(Index=4, Name="One",
@@ -621,6 +691,51 @@ class PopulationTests(unittest.TestCase):
 
     def query(self,**params):
         return self.scout.respond(dict(self.req,**params))
+
+    def test_league_filters_during_restore_and_incomplete_player_refresh(self):
+        from scouting.live_scout import CheckpointWriter
+        path = self.scout.folder / "snapshot.gz"
+        key = "2026|665|2031-11-26/GameDate|1=1"
+        newer = key.replace("11-26", "12-03")
+        # Earlier checkpoints have player divisions but no league catalogue.
+        self.scout.league_groups.clear()
+        self.scout.coefficients.clear()
+        self.scout.checkpoint(path, key, 5)
+        def restore():
+            self.scout = Scout(path.parent)
+            self.query(view="Restore", snapshot=str(path), identity=newer, fixtures=True, fingerprints=True)
+        restore()
+        reading = dict(stage=True, date="2031-12-03", synced=False, provisional=True)
+        europe = dict(leagueGroup="Europe", bounds={"minutes":[900,None]})
+        self.assertTrue(self.query(**reading, group="ST", options=europe)["leaguePending"])
+        self.assertTrue(self.query(**reading, options=dict(europe, club=["Hull"], reconcileClubs=True))["selectedClubs"])
+        self.assertEqual(self.query(**reading, options=dict(leagueGroup="Current league"))["count"], 1)
+        groups = {"7":dict(id=7, name="First", clubs=[1], nation="England", level=1, europe=True, playable=True),
+                  "8":dict(id=8, name="Second", clubs=[2], nation="Brazil", level=1, europe=False, playable=False)}
+        update = self.query(**reading, view="Sync", leagueGroups=groups, leagues={"7":[1,100],"8":[2,90]},
+                            changes={"1":dict(Index=1, Minutes=990, OverallGoals=7)})
+        self.assertTrue(update["updated"])
+        for group in ("Search", "ST"):
+            for choice in ("Current nation","Playable leagues","Europe","Europe · top 5","Outside Europe"):
+                result = self.query(**reading, group=group, options=dict(europe,leagueGroup=choice))
+                self.assertFalse(result.get("leaguePending"))
+                self.assertEqual(result["date"], "2031-11-26")
+                self.assertEqual([p["name"] for p in result["rows"]], ["B" if choice=="Outside Europe" else "A"])
+        self.assertEqual(self.query(**reading, options=europe)["rows"][0]["goals"], 0)
+        self.assertEqual(self.query(**reading, view="Filters", options=europe)["choices"]["league"], ["First"])
+        # Once available the catalogue stays pinned until the next publication.
+        self.query(**reading, view="Sync", leagueGroups={**groups, "8":dict(groups["8"],europe=True)})
+        self.assertEqual(self.query(**reading, options=europe)["count"], 1)
+        self.query(view="Publish", date="2031-12-03")
+        self.assertEqual(self.query(date="2031-12-03", options=europe)["count"], 2)
+        writer = CheckpointWriter()
+        self.addCleanup(writer.executor.shutdown)
+        writer.submit(self.scout, dict(snapshot=str(path), identity=newer, count=5))
+        writer.last.result()
+        restore()
+        self.assertEqual(self.query(**reading, options=europe)["count"], 2)
+        self.assertEqual(self.scout.division_names[7], "First")
+        self.assertEqual(self.query(**reading, options=dict(europe,leagueGroup="Playable leagues"))["rows"][0]["goals"], 7)
 
     def test_gender_uses_squad_and_isolates_scores_reports_and_suggestions(self):
         self.assertEqual([p["name"] for p in self.query()["rows"]],["A","B"])

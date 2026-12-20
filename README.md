@@ -120,14 +120,17 @@ You can play during the scan. Your first team and the open profile have priority
 | --- | --- |
 | **Finding players** or **Provisional** | The list or checks are incomplete. Rankings can change. A large career can take a long time to scan. |
 | **Cached** | Moneyball is checking saved rankings. Open a report to check that player first. |
-| **Live** | The player scan has finished. Match updates continue with the tab closed. |
-| **Match results** or **Retrying** | Moneyball is checking recent results or repeating incomplete reads. You can keep playing. |
+| **Live** | The latest scan is complete. Match checks continue with the tab closed. |
+| **Last updated** | The date shows the last complete data. You can keep scouting while Moneyball checks for changes. |
+| **Match results** or **Retrying** | No complete data is available yet. Moneyball is checking recent results or repeating incomplete reads. |
 
 When you click **Continue**, Moneyball pauses new requests for two seconds. It waits while FM27 reports that it is processing. After the game clock settles, Moneyball checks teams due to play. It reads both lineups, removes duplicate players and checks minutes and appearances before requesting full statistics. It can check a roster if a lineup is missing or several days have passed. It checks teams without a scheduled fixture when the game date changes.
 
-Updated players arrive in batches. Your squad, the open report, visible players, shortlisted players and comparisons get priority. Open a report to check a transfer or a correction that did not change minutes or appearances. Player and fixture reads share a time limit. Moneyball reduces work after a slow frame.
+After **Continue**, rankings, reports, search and charts use the same complete data until all checks pass. Moneyball then updates all views together. If a check fails, the previous data stays available while Moneyball retries. The first scan still shows progress when there is no complete cache.
 
-**On reload**, a matching player cache avoids a full scan. The first scouting screen or player profile can take longer to open because Moneyball loads archive details then. With a saved fixture calendar, it also updates the league filters then. A new career or a new season in July can trigger a full scan.
+Your squad, the open report, visible players, shortlisted players and comparisons get priority. Open a report to check a transfer or a correction that did not change minutes or appearances. Player and fixture reads share a time limit. Moneyball reduces work after a slow frame.
+
+**On reload**, a matching player cache restores players and league filters together. If an older cache lacks league groups, Moneyball loads them from FM27 when you open scouting. You can use **All leagues** and **Current league** while the other filters load. The selected filter applies automatically when ready. A new career or a new season in July can trigger a full scan.
 
 In the [Hull City test](PERFORMANCE.md), 5.8.3 found 1,608 players in the first minute. On a normal restart it restored 171,442 cached players in 3.22 seconds. The test measured a small frame-time cost. It did not time a complete first scan.
 

@@ -503,7 +503,8 @@ internal sealed partial class ScoutPage : IDisposable
                 _navigation.Add(b);
             }
         }
-        if(Opt.Remove("reconcileClubs"))State.RestrictClubs(data.Items("selectedClubs").Select(x=>x.ToString()));
+        if(data.Str("leaguePending")!="True" && Opt.Remove("reconcileClubs"))
+            State.RestrictClubs(data.Items("selectedClubs").Select(x=>x.ToString()));
         if(State.View=="Filters")
         {
             Filters(_page);
@@ -618,7 +619,7 @@ internal sealed partial class ScoutPage : IDisposable
         _info=Text(foot,data.Str("file",_notice??note),13,Muted);
         _notice=null;
         Add(foot,"?",Help).tooltip="Keyboard shortcuts";
-        if(State.Image=="" && (State.View=="Rankings"||State.View=="Scatter"&&State.On("split")))
+        if(data.Str("leaguePending")!="True" && State.Image=="" && (State.View=="Rankings"||State.View=="Scatter"&&State.On("split")))
         {
             int count=(int)(data.Num("count")??0);
             Text(foot,$"{(count==0?0:State.Page*30+1)}–{Math.Min(count,(State.Page+1)*30)} of {count:N0}",14,Muted,162);
@@ -677,6 +678,11 @@ internal sealed partial class ScoutPage : IDisposable
     private void Rankings(VisualElement host)
     {
         Toolbar(host);
+        if(_data.Str("leaguePending")=="True")
+        {
+            Text(Row(host,68),"Loading league filters from FM27…",16,Muted);
+            return;
+        }
         if(State.View=="Scatter")
         {
             if(!State.On("split")){Scatter(host);return;}

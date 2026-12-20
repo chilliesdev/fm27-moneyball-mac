@@ -211,7 +211,7 @@ internal sealed partial class ScoutPage
         title.style.height=36;title.style.borderBottomWidth=2;title.style.borderBottomColor=new StyleColor(White);
         Population(top,Refresh,Capture);
         var leagueCount=_data.Field("choices").Items("league").Count();
-        Text(top,leagueCount==1?"1 league":$"{leagueCount:N0} leagues",14,Muted);
+        Text(top,_data.Str("leaguePending")=="True"?"Loading leagues…":leagueCount==1?"1 league":$"{leagueCount:N0} leagues",14,Muted);
         query=Input(top,State.Get("search"),Compact?190:248,"Player, club or nation");
         Add(top,"25 or younger · £15M · 900 mins",()=>{
             if(!Capture())return;

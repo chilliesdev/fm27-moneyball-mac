@@ -18,7 +18,8 @@ internal sealed partial class LiveFeed
     // Only integer team indexes, fixture dates and player indexes survive a reply.
     private enum Fetch { Teams, Men, Women, Next, Last, Home, Away, Roster, Division, PromotionDivision, RelegationDivision, Nation, Reputation, Continent, Gender, Name, IsPersonFemale }
     private readonly record struct RequestItem(Fetch Field,int Index,uint Stamp=0);
-    private readonly Queue<RequestItem> _schedule=new(), _results=new();
+    private readonly Queue<RequestItem> _schedule=new(), _results=new(), _leagueReads=new();
+    private bool _loadingLeagues;
     private readonly Dictionary<IntPtr,(RequestItem item,Bindings.Key key,float time,Il2CppSystem.Object source)> _waiting=new();
     private readonly Queue<(IntPtr id,float time)> _timeouts=new(),_dates=new();
     private readonly HashSet<int> _clubs=new(), _nations=new(), _continents=new();
@@ -98,6 +99,7 @@ internal sealed partial class LiveFeed
         _lineups.Clear();_reused=_leagueDetailsDeferred=false;_fixtures=new();_clubs.Clear();_nations.Clear();_continents.Clear();
         _clubByTeam.Clear();_leagueNation.Clear();_leagueNames.Clear();_leagueRep.Clear();_coefficients.Clear();
         _schedule.Clear();_results.Clear();_waiting.Clear();_timeouts.Clear();_dates.Clear();_sides.Clear();_touched.Clear();
+        _leagueReads.Clear();_loadingLeagues=false;
         _priming=_fixturePass=_catalogued=LeagueOrderChanged=false;
         _fixturesRead=_fallbacks=_fixtureErrors=0;
         _fixtureReply=null;
@@ -131,7 +133,8 @@ internal sealed partial class LiveFeed
     private void QueueDivisions()
     {
         foreach(var (person,name) in _leagueSamples)
-            if(!string.IsNullOrEmpty(name))_schedule.Enqueue(new(Fetch.Division,person));
+            if(!string.IsNullOrEmpty(name))_leagueReads.Enqueue(new(Fetch.Division,person));
+        _loadingLeagues=_leagueReads.Count>0;
     }
 
     private void AddClub(int club)
@@ -249,19 +252,19 @@ internal sealed partial class LiveFeed
                 _divisionClubs[division.Index]=new(){sample.Club};
                 _leagueNames[id]=_leagueSamples[id];
                 _division[id]=division.Index;
-                _schedule.Enqueue(new(Fetch.PromotionDivision,id,(uint)division.Index));
-                _schedule.Enqueue(new(Fetch.RelegationDivision,id,(uint)division.Index));
-                _schedule.Enqueue(new(Fetch.Gender,id,(uint)division.Index));
-                _schedule.Enqueue(new(Fetch.Nation,id,(uint)division.Index));
-                _schedule.Enqueue(new(Fetch.Reputation,id,(uint)division.Index));
+                _leagueReads.Enqueue(new(Fetch.PromotionDivision,id,(uint)division.Index));
+                _leagueReads.Enqueue(new(Fetch.RelegationDivision,id,(uint)division.Index));
+                _leagueReads.Enqueue(new(Fetch.Gender,id,(uint)division.Index));
+                _leagueReads.Enqueue(new(Fetch.Nation,id,(uint)division.Index));
+                _leagueReads.Enqueue(new(Fetch.Reputation,id,(uint)division.Index));
                 break;
             case Fetch.Nation:
                 var nation=obj?.TryCast<NationReference>();
                 if(nation==null||nation.Index<=0)break;
                 _leagueNation[id]=nation.Index;
                 if(!_nations.Add(nation.Index))break;
-                _schedule.Enqueue(new(Fetch.Continent,nation.Index));
-                _schedule.Enqueue(new(Fetch.Name,nation.Index));
+                _leagueReads.Enqueue(new(Fetch.Continent,nation.Index));
+                _leagueReads.Enqueue(new(Fetch.Name,nation.Index));
                 for(int gender=0;gender<=1;gender++)
                 {
                     ReadDivisions(nation,gender,"DivisionList");
@@ -302,7 +305,7 @@ internal sealed partial class LiveFeed
             {
                 if(list[i]?.Get()?.TryCast<CompReference>() is not { } league)continue;
                 bool added=path=="DivisionList"?_levels.TryAdd(league.Index,i+1):_playable.Add(league.Index);
-                if(added&&!_priming)LeagueOrderChanged=true;
+                if(added&&!_loadingLeagues)LeagueOrderChanged=true;
             }
         };
         BindingUtils.BuildRequest(_tree,TypedValue.CreateFromBoxed(nation))
@@ -325,7 +328,7 @@ internal sealed partial class LiveFeed
                     if(nation!=null&&Number(Get(entry,"TotalCoefficientThisSeason")) is double total)
                         _coefficients[nation.Index]=total;
                 }
-                if(!_priming)LeagueOrderChanged=true;
+                if(!_loadingLeagues)LeagueOrderChanged=true;
             }
             catch(Exception ex){Plugin.Logger.LogWarning("League order: "+ex.Message);}
         };
@@ -383,7 +386,15 @@ internal sealed partial class LiveFeed
         // Missing optional paths (no future fixture) do not produce a callback.
         // FM normally delivers valid dates within two frames.
         Expire(_dates,.50f);Expire(_timeouts,2);
-        if(_lineups.Count+_results.Count+_schedule.Count>0)
+        // The league catalogue can finish long before the match backlog.
+        // Wait for its own replies, including nation and promotion lookups.
+        if(_loadingLeagues && _leagueReads.Count==0 &&
+           !_waiting.Values.Any(p=>p.item.Field is >=Fetch.Division and <=Fetch.Name))
+        {
+            _loadingLeagues=false;
+            LeagueOrderChanged=WorldChanged=CheckpointDue=true;
+        }
+        if(_leagueReads.Count+_lineups.Count+_results.Count+_schedule.Count>0)
         {
             // A lineup reply can contain an entire team. Limit the number
             // that can arrive together even if issuing requests is cheap.
@@ -391,7 +402,7 @@ internal sealed partial class LiveFeed
             int teams=4;
             var today=Day(Date);
             while(max-->0&&teams>0&&_waiting.Count<1200&&System.Diagnostics.Stopwatch.GetTimestamp()<deadline
-                  &&(_lineups.TryDequeue(out var item)||_results.TryDequeue(out item)||_schedule.TryDequeue(out item)))
+                  &&(_leagueReads.TryDequeue(out var item)||_lineups.TryDequeue(out item)||_results.TryDequeue(out item)||_schedule.TryDequeue(out item)))
             {
                 if(item.Field==Fetch.Next&&_fixtures.Next.TryGetValue(item.Index,out var known)&&known>today)continue;
                 if(item.Field is Fetch.Home or Fetch.Away or Fetch.Roster)teams--;
@@ -406,7 +417,7 @@ internal sealed partial class LiveFeed
                 Plugin.Logger.LogWarning("No team schedules available. Retrying the calendar.");
                 _clubs.Clear();_catalogued=false;IndexTeams();return;
             }
-            LeagueOrderChanged=WorldChanged=CheckpointDue=true;
+            WorldChanged=CheckpointDue=true;
             if(!_reused)SaveCalendar();
             Plugin.Logger.LogInfo($"Leagues · {_europe.Count} European nations · {_women.Count} women’s divisions · {_playable.Count} playable");
             Plugin.Logger.LogInfo($"Fixture calendar · {_clubs.Count:N0} clubs · {_clubByTeam.Count:N0} teams · {_fixtures.Next.Count(p=>p.Value!=default):N0} scheduled · {_leagueNames.Count} leagues · {_coefficients.Count} coefficients · {_fixtureErrors} errors · {_now-_primeTime:0.0}s");
@@ -425,5 +436,5 @@ internal sealed partial class LiveFeed
             Plugin.Logger.LogInfo("Player gender checks complete.");
         }
     }
-    private bool FixturesPending=>_fixturePass&&(_waiting.Count>0||_schedule.Count>0||_results.Count>0||_lineups.Count>0);
+    private bool FixturesPending=>_fixturePass&&(_loadingLeagues||_waiting.Count>0||_schedule.Count>0||_results.Count>0||_lineups.Count>0);
 }
