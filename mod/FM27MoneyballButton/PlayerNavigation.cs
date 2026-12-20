@@ -157,9 +157,12 @@ internal sealed partial class GameTabs
     {
         if(e.button!=0)return;
         var target=e.target.TryCast<VisualElement>();
-        if(target==null || target.Pointer==_mainTab?.Pointer || target.Pointer==_playerTab?.Pointer ||
-            _page?.OwnsNavigation(target)==true)return;
+        if(target==null)return;
         bool Hit(VisualElement v)=>v!=null&&(v.Pointer==target.Pointer||v.Contains(target));
+        if(Hit(_mainTab)||Hit(_playerTab)||_page?.OwnsNavigation(target)==true)return;
+        // The title panel also receives clicks on the stretchable space
+        // between the club menu and Search. Leave history intact there.
+        if(!Hit(_back)&&!Hit(_next)&&!Hit(_continue)&&!IsTitleControl(target))return;
         if(Hit(_continue))
         {
             _resumeAt=Time.realtimeSinceStartup+2;
@@ -189,5 +192,17 @@ internal sealed partial class GameTabs
         _forward=null;
         _departing=_page!=null?CurrentPage():null;
         Close();
+    }
+
+    private bool IsTitleControl(VisualElement target)
+    {
+        for(var item=target;item!=null&&item.Pointer!=_title.Pointer;item=item.parent)
+        {
+            if(item.name is "MainNavigationBar" or "SecondaryNavigationBar" or
+                "ManagingClubButtons" or "RightAlignedContainer")break;
+            if(item.TryCast<Button>()!=null || item.name?.EndsWith("Button",StringComparison.Ordinal)==true ||
+                item.name is "ClubImage" or "PlayerName" || item.focusable)return true;
+        }
+        return false;
     }
 }

@@ -8,6 +8,11 @@ from scouting.live_scout import Pool, Scout, compatible_snapshot, label_position
 
 
 class LiveTests(unittest.TestCase):
+    def test_stat_guide_covers_every_metric(self):
+        from scouting.live_scout import LABELS, GUIDE
+        for key in (*LABELS, "score", "positionRank"):
+            self.assertTrue(GUIDE["tips"].get(key), key)
+
     def test_packed_stats_match_full_metrics(self):
         from scouting.live_scout import PackedStats
         for goals in (None,0,5):
@@ -645,7 +650,8 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(set(GUIDE["pairs"]),set(GROUPS))
         for pos,(a,b) in GUIDE["pairs"].items():
             self.assertIn(f'{pos}: ["{a}", "{b}"]',js.split("export const PROGRESSION_AXES = {")[1])
-        self.assertEqual(len(GUIDE["tips"]),len(re.findall(r'^  (\w+): "(.+)",$',js.split("export const METRIC_DESCRIPTIONS = {")[1].split("};")[0],re.M)))
+        descriptions=js.split("export const METRIC_DESCRIPTIONS = {")[1].split("};")[0]
+        self.assertEqual(GUIDE["tips"],dict(re.findall(r'^  (\w+): "(.+)",$',descriptions,re.M)))
 
 
     def test_legacy_archive_and_duplicate_player_ids(self):
@@ -692,6 +698,39 @@ class PopulationTests(unittest.TestCase):
     def query(self,**params):
         return self.scout.respond(dict(self.req,**params))
 
+    def test_compare_prioritises_club_then_shortlist_for_selected_position(self):
+        rows = {str(i): {"Index":i,"Name":name,"Minutes":900,"OverallGoals":i,
+                          "BestPositionShortString":position,"IsPersonFemale":"False",
+                          "Club.UniqueId":club,"Division.Name":"Second"}
+                for i,name,position,club in [(6,"Zed","ST","665"),(7,"Aaron","ST","777"),
+                                              (8,"Bea","ST","777"),(9,"Andy","GK","665")]}
+        result = self.query(view="Compare",image="2",changes=rows,
+                            options=dict(self.opts,shortlist=["6","8","9"],profileLeague="Current league"))
+        self.assertEqual(list(result["candidates"]), ["1","6","8","7"])
+        self.assertTrue(result["candidates"]["6"].startswith("My club"))
+        self.assertTrue(result["candidates"]["8"].startswith("Shortlist"))
+
+    def test_report_league_scope_changes_scores_not_search_or_raw_stats(self):
+        opts = dict(self.opts,leagueGroup="Playable leagues",compare=["1"])
+        report = self.query(view="Compare",image="2",options=opts)
+        self.assertEqual((report["peers"],report["positionCount"],report["estimatedRank"]), (1,2,True))
+        self.assertEqual(report["series"], [[50],[50]])
+        self.assertEqual(report["axisValues"], [[.2],[0]])
+        all_opts = dict(opts,profileLeague="All leagues")
+        other = self.query(view="Compare",image="2",options=all_opts)
+        self.assertEqual(other["series"], [[75],[25]])
+        self.assertEqual(other["positionRank"],1)
+        self.assertEqual(other["peers"],2)
+        self.assertEqual(self.query(options=all_opts)["count"],1)
+        empty = self.query(view="Report",image="2",options=dict(opts,profileLeague="Outside Europe"))
+        self.assertEqual(empty["peers"],0)
+        self.assertIsNone(empty["player"]["score"])
+        self.assertIsNone(empty["metrics"][0]["pct"])
+        self.assertEqual(empty["player"]["goals"],2)
+        self.assertNotIn("positionRank",empty)
+        self.assertTrue(all(value is None for value in empty["roles"].values()))
+        self.assertEqual(self.query(view="Statistics",image="2",options=opts)["player"]["score"],50)
+
     def test_league_filters_during_restore_and_incomplete_player_refresh(self):
         from scouting.live_scout import CheckpointWriter
         path = self.scout.folder / "snapshot.gz"
@@ -708,6 +747,10 @@ class PopulationTests(unittest.TestCase):
         reading = dict(stage=True, date="2031-12-03", synced=False, provisional=True)
         europe = dict(leagueGroup="Europe", bounds={"minutes":[900,None]})
         self.assertTrue(self.query(**reading, group="ST", options=europe)["leaguePending"])
+        waiting=self.query(**reading, view="Report", image="1", options=dict(self.opts,profileLeague="Europe"))
+        self.assertTrue(waiting["peerPending"])
+        self.assertEqual(waiting["peers"],0)
+        self.assertIsNone(waiting["player"]["score"])
         self.assertTrue(self.query(**reading, options=dict(europe, club=["Hull"], reconcileClubs=True))["selectedClubs"])
         self.assertEqual(self.query(**reading, options=dict(leagueGroup="Current league"))["count"], 1)
         groups = {"7":dict(id=7, name="First", clubs=[1], nation="England", level=1, europe=True, playable=True),
@@ -715,6 +758,10 @@ class PopulationTests(unittest.TestCase):
         update = self.query(**reading, view="Sync", leagueGroups=groups, leagues={"7":[1,100],"8":[2,90]},
                             changes={"1":dict(Index=1, Minutes=990, OverallGoals=7)})
         self.assertTrue(update["updated"])
+        scoped=self.query(**reading, view="Report", image="1", options=dict(self.opts,profileLeague="Europe"))
+        self.assertFalse(scoped["peerPending"])
+        self.assertEqual(scoped["peers"],1)
+        self.assertEqual(scoped["player"]["score"],50)
         for group in ("Search", "ST"):
             for choice in ("Current nation","Playable leagues","Europe","Europe · top 5","Outside Europe"):
                 result = self.query(**reading, group=group, options=dict(europe,leagueGroup=choice))
@@ -984,7 +1031,7 @@ class PopulationTests(unittest.TestCase):
         scout.has_archive=scout.compatible=True
         scout.seasons=["2030-31"]
         scout.history={"fields":["season","goals"],"by_uid":{"11":[["2029-30",0]],"12":[["2030-31",0]]}}
-        players=[dict(img_id=str(i),uid=str(i+10),goals=i,minutes=900) for i in (1,2)]
+        players=[dict(img_id=str(i),uid=str(i+10),goals=i,minutes=900,league=str(i)) for i in (1,2)]
         folder=scout.folder/"2030-31"/"data"
         folder.mkdir(parents=True)
         (folder/"ST.json").write_text(json.dumps({"players":players}))
@@ -993,6 +1040,9 @@ class PopulationTests(unittest.TestCase):
         self.assertEqual([row.get("goals") for row in data["comparisonHistory"]],[2,2,None])
         self.assertEqual(data["comparisonHistory"][1]["score"],75)
         self.assertNotIn("score",data["history"][2])
+        scoped=scout.progression(players,"ST",dict(weights={"goals":1},_peerLeagues=frozenset({"1"})))
+        self.assertEqual(scoped["comparisonHistory"][1]["score"],50)
+        self.assertEqual(scoped["history"][1]["goals"],1)
 
     def test_shrink_rates_adjusts_reference_values_too(self):
         rows=[dict(minutes=90,goals_p90=0),dict(minutes=3600,goals_p90=.1),dict(minutes=3600,goals_p90=1)]

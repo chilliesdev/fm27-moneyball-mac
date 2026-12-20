@@ -1848,11 +1848,27 @@ function makeTests(baseUrl) {
     const { context, page, tracker } = await openApp(browser, baseUrl);
     try {
       await findTabulator(page);
-      await page.locator("#f-search").fill("Pellegrino");
-      const dlg = await openFirstProfileDialog(page);
+      await selectSeasonWithManagedPlayers(page);
+      const managed = page.locator("#f-benchmark option").filter({ hasText: / ST\] / }).first();
+      const uid = await managed.getAttribute("value");
+      const name = (await managed.innerText()).replace(/^.*?\] /, "").replace(/ \(\d+m\)$/, "");
+      const star = page.locator(".tabulator-row:not(.is-hull) .row-star-btn").first();
+      const shortlisted = await star.getAttribute("data-uid");
+      await star.click();
+      await setRelaxedPoolFilters(page);
+      await page.locator("#f-max-age").selectOption("99");
+      await page.locator("#f-min-mins").selectOption("0");
+      await page.locator("#f-search").fill(name);
+      await page.locator(".tabulator-row.is-hull").getByText(name, { exact: true }).click();
+      const dlg = page.locator("#player-dialog[open]");
+      await dlg.locator("canvas").first().waitFor();
       assert((await dlg.locator("canvas").count()) >= 1, "Radar <canvas> missing");
-      const opts = await dlg.locator("#dialog-compare-select option").allTextContents();
-      assert(!opts.some((o) => /Pellegrino/i.test(o)), `Self-comparison leaked: ${opts}`);
+      const opts = await dlg.locator("#dialog-compare-select option").evaluateAll((items) =>
+        items.map((o) => ({ uid: o.value, group: o.closest("optgroup")?.label })));
+      assert(uid && !opts.some((o) => o.uid === uid), "Managed player can compare with himself");
+      const firstGroup = opts.find((o) => o.group);
+      assert(firstGroup?.group === "Shortlisted" && firstGroup.uid === shortlisted,
+        "Same-position shortlist should precede other positions");
       tracker.assertClean("F14-T2-03");
       return "Managed player self-comparison excluded";
     } finally {

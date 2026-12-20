@@ -100,6 +100,7 @@ internal sealed partial class ScoutPage
         dialog.style.paddingLeft=dialog.style.paddingRight=3;
         dialog.style.paddingTop=dialog.style.paddingBottom=3;
         _popup.Add(dialog);
+        FadeIn(dialog);
         if(confirmation)
         {
             var header=Row(dialog,42);
@@ -124,6 +125,7 @@ internal sealed partial class ScoutPage
             var caption=Text(b,label(v),15,White);
             caption.style.marginLeft=selected==null?4:10;
             b.tooltip=caption.text;
+            if(title is "Metric" or "Select or remove column" or "Add Condition" or "Career metric" or "X axis" or "Y axis")MetricHint(b,v);
             list.Add(b);
             return b;
         }
@@ -352,7 +354,7 @@ internal sealed partial class ScoutPage
             var column=Column();
             foreach(var k in keys)
             {
-                Caption(column,MetricName(k));
+                MetricHint(Text(Row(column,27),MetricName(k),16,White),k);
                 if(Facets.Contains(k))Choice(column,k,width);
                 else Range(column,k,width);
             }
@@ -370,7 +372,7 @@ internal sealed partial class ScoutPage
         foreach(var k in extra)
         {
             var line=Row(area,80);
-            Text(line,MetricName(k),15,White,215);
+            MetricHint(Text(line,MetricName(k),15,White,215),k);
             var limits=new VisualElement();line.Add(limits);Range(limits,k,325);
             Space(line);
             Add(line,"Remove",()=>{
@@ -511,7 +513,7 @@ internal sealed partial class ScoutPage
             if(list.contentContainer.childCount%2==1)row.style.backgroundColor=new StyleColor(Surface);
             bool present=available.Contains(key);
             var label=Text(row,MetricName(key)+(defaults.Contains(key)?"   ·   Default":""),15,present?White:Muted);
-            label.pickingMode=PickingMode.Position;label.tooltip=MetricTip(key,n<0);
+            MetricHint(label,key,n<0);
             if(!present)Text(row,"Unavailable",13,Muted,98);
             if(n==0){Add(row,"Add",()=>Change(key,1));continue;}
             Text(row,present&&total>0?(Math.Abs(n)/total).ToString("P1"):"—",14,Muted,68);
@@ -595,7 +597,7 @@ internal sealed partial class ScoutPage
         foreach(var k in cols)
         {
             if(k=="name"){Text(layout,"Player",15,White,68);continue;}
-            Add(layout,MetricName(k)+"   ×",()=>{cols.Remove(k);Opt["columns"]=cols;Show(_data);});
+            MetricHint(Add(layout,MetricName(k)+"   ×",()=>{cols.Remove(k);Opt["columns"]=cols;Show(_data);}),k);
         }
         Title(box,"Saved views");
         var list=Remember(box,State.View);

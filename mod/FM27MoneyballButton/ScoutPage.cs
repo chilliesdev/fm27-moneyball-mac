@@ -54,7 +54,7 @@ internal sealed partial class ScoutPage : IDisposable
     {
         if(_status!=null&&_status.text!=message)_status.text=message;
     }
-    internal bool Editing=>_popup!=null || State.View is "Filters" or "Scoring" or "Views" || _typing || Time.unscaledTime<_interactingUntil;
+    internal bool Editing=>_hintSource!=null || _popup!=null || State.View is "Filters" or "Scoring" or "Views" || _typing || Time.unscaledTime<_interactingUntil;
     private float _interactingUntil;
     private bool _typing;
 
@@ -112,6 +112,7 @@ internal sealed partial class ScoutPage : IDisposable
         _page.focusable=true;
         // Let the click finish before replacing a table with new live results.
         _page.RegisterCallback((EventCallback<PointerDownEvent>)(e=>{
+            HideHint();
             _interactingUntil=Time.unscaledTime+.6f;
             _shiftSort=e.shiftKey||UnityEngine.InputSystem.Keyboard.current?.shiftKey.isPressed==true;
             _menuPosition=e.localPosition;
@@ -224,10 +225,11 @@ internal sealed partial class ScoutPage : IDisposable
         host.Add(v);
         return v;
     }
-    private static void Title(VisualElement host,string title)
+    private static Label Title(VisualElement host,string title)
     {
         var label=Text(Row(host,31),title,16,Accent);
         if(_navSample!=null) label.style.unityFontDefinition=new StyleFontDefinition(_navSample.resolvedStyle.unityFontDefinition);
+        return label;
     }
     private static Button Button(string text,Action click,bool selected=false,float height=31,bool flat=false)
     {
@@ -286,11 +288,23 @@ internal sealed partial class ScoutPage : IDisposable
     internal static Button Nav(string label,Action click,bool main)
     {
         var b=Button(label,click,false,main?31:24,true);
-        b.style.alignSelf=Align.Center;
-        b.style.borderBottomColor=new StyleColor(White);
-        b.style.fontSize=14;
-        b.style.paddingLeft=b.style.paddingRight=8;
+        var s=b.style;
+        s.alignSelf=Align.Center;
+        Border(b,0,Clear,0);
+        // Reserve equal space above and below so the active underline
+        // never shifts the baseline relative to FM's own buttons.
+        s.borderTopWidth=s.borderBottomWidth=main?3:2;
+        s.fontSize=14;
+        s.marginTop=s.marginBottom=0;
+        s.marginLeft=s.marginRight=2;
+        s.paddingLeft=s.paddingRight=main?4:7;
+        if(!main)SecondaryStyle(b,false);
         return b;
+    }
+    internal static void SecondaryStyle(Button tab,bool selected)
+    {
+        tab.style.color=new StyleColor(selected?Color.white:new Color(.81f,.82f,.86f));
+        tab.style.borderBottomColor=new StyleColor(selected?Color.white:Clear);
     }
     internal static void MatchNav(Button tab,TextElement sample,bool active)
     {
@@ -298,8 +312,8 @@ internal sealed partial class ScoutPage : IDisposable
         var r=sample.resolvedStyle;
         tab.style.unityFontDefinition=new StyleFontDefinition(r.unityFontDefinition);
         tab.style.fontSize=r.fontSize;
-        tab.style.color=tab.style.borderBottomColor=new StyleColor(r.color);
-        tab.style.borderBottomWidth=active?3:0;
+        tab.style.color=new StyleColor(r.color);
+        tab.style.borderBottomColor=new StyleColor(active?r.color:Clear);
     }
     private static ScrollView Scroll(VisualElement host)
     {
@@ -360,6 +374,7 @@ internal sealed partial class ScoutPage : IDisposable
         _currencyFields.Clear();_inputs.Clear();_afterInput=null;_suggestions=null;_searchPending=false;
         _picker=null;_pickerRender=null;_search=null;_metricSearch=null;_filterMetrics=null;
         _info=_status=null;_pointRequest=null;_pointReady=null;
+        HideHint();_fades.Clear();
         _page.Clear();
         _navigation?.Clear();
         _popup=null;
@@ -465,7 +480,7 @@ internal sealed partial class ScoutPage : IDisposable
                 Opt.Remove("competition");
             }
         }
-        Opt.Remove("sequence");Opt.Remove("roster");Opt.Remove("rosterPosition");
+        Opt.Remove("profileLeague");Opt.Remove("sequence");Opt.Remove("roster");Opt.Remove("rosterPosition");
         State.Group=group;
         State.Page=0;
         State.Image=State.Position="";
@@ -498,8 +513,7 @@ internal sealed partial class ScoutPage : IDisposable
             foreach(var key in new[]{"Squad","Search"}.Concat(data.Items("groups").Select(v=>v.ToString())).Append("Shortlist"))
             {
                 var b=Nav(key=="Search"?"Player Search":key.Replace('_','/'),()=>Group(key),false);
-                b.style.color=new StyleColor(State.Group==key?Color.white:new Color(.75f,.76f,.8f));
-                b.style.borderBottomWidth=State.Group==key?2:0;
+                SecondaryStyle(b,State.Group==key);
                 _navigation.Add(b);
             }
         }
@@ -608,6 +622,9 @@ internal sealed partial class ScoutPage : IDisposable
         body.style.minHeight=0;
         body.style.marginTop=6;
         _page.Add(body);
+        string screen=State.Group+"|"+State.View+"|"+State.Image;
+        if(screen!=_lastScreen)FadeIn(body);
+        _lastScreen=screen;
         if(State.View=="Scoring") Scoring(body);
         else if(State.View=="Views") Views(body);
         else if(State.Image!="") Profile(body,player);
@@ -741,7 +758,8 @@ internal sealed partial class ScoutPage : IDisposable
             btn.style.color=new StyleColor(indicator!=""?Accent:Muted);
             btn.style.fontSize=12;
             if(index<0&&label.Length>12)Font(btn,_navSample);
-            btn.tooltip=MetricTip(key)+"   ·   Shift + click to add a sort column";
+            btn.tooltip=MetricName(key)+"   ·   Shift + click to add a sort column";
+            MetricHint(btn,key,extra:"\nShift + click to add a sort column.");
             Fit(btn,key); col.Add(btn);
         }
         var list=Scroll(box);

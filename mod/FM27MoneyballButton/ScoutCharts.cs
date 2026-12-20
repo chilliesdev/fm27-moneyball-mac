@@ -59,6 +59,7 @@ internal sealed partial class ScoutPage
         {
             var panel=new VisualElement();Grow(panel);panel.style.alignSelf=Align.Stretch;grid.Add(panel);
             var label=Text(Row(panel,28),axes[index].Str("label"),16,White);
+            MetricHint(label,axes[index].Str("key"));
             label.style.unityTextAlign=TextAnchor.MiddleCenter;
             var circle=new VisualElement();Grow(circle);panel.Add(circle);
             var primary=series[0][index];
@@ -103,6 +104,7 @@ internal sealed partial class ScoutPage
         Grow(plot);plot.style.minHeight=0;
         host.Add(plot);
         var labels=axes.Select(x=>PlotLabel(plot,x.Str("label"),Muted)).ToArray();
+        for(int i=0;i<labels.Length;i++)MetricHint(labels[i],axes[i].Str("key"));
         var vectors=axes.Select((_,i)=>{
             float t=i*2*MathF.PI/axes.Length;
             return new Vector2(MathF.Sin(t),-MathF.Cos(t));
@@ -338,6 +340,7 @@ internal sealed partial class ScoutPage
         var xlabel=Text(Row(box,28),MetricName(xKey),18,White);
         xlabel.style.unityTextAlign=TextAnchor.MiddleCenter;
         var ylabel=PlotLabel(plot,MetricName(yKey),White,18);
+        MetricHint(xlabel,xKey);MetricHint(ylabel,yKey);
         ylabel.style.rotate=new StyleRotate(new Rotate(Angle.Degrees(-90)));
         var tones=Light?new[]{DaySeries[4],DaySeries[2],DaySeries[0]}:new[]{new Color(1,.29f,.29f),new Color(1,.94f,.26f),new Color(.52f,.93f,.31f)};
         var corners=descriptions.Select((q,i)=>{

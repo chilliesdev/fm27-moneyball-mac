@@ -704,15 +704,15 @@ export function openPlayerDialog(player, dataset, season = state.season, loadPos
     els.dialogCompareSelect.innerHTML = [
       `<option value="">No comparison</option>`,
       ...hullPool.map((h) => fmtOpt(h, false)),
+      ...(shortlistCompare.length
+        ? [`<optgroup label="Shortlisted">${shortlistCompare.map((s) => fmtOpt(s)).join("")}</optgroup>`]
+        : []),
       ...(hullOther.length
         ? [`<optgroup label="Managed Squad (Other Pos)">${hullOther.map((h) => fmtOpt(h, false)).join("")}</optgroup>`]
         : []),
       ...(pinnedCmp ? [`<optgroup label="Pinned">${fmtOpt(pinnedCmp)}</optgroup>`] : []),
       ...(preservedExtra.length
         ? [`<optgroup label="Selected">${preservedExtra.map((e) => fmtOpt(e)).join("")}</optgroup>`]
-        : []),
-      ...(shortlistCompare.length
-        ? [`<optgroup label="Shortlisted">${shortlistCompare.map((s) => fmtOpt(s)).join("")}</optgroup>`]
         : []),
       ...(searchMatches.length
         ? [`<optgroup label="Search Matches">${searchMatches.map((m) => fmtOpt(m)).join("")}</optgroup>`]

@@ -346,7 +346,7 @@ internal sealed partial class GameTabs : IDisposable
             nav.Add(_playerTab);
         }
         if(nav==null && _playerTab!=null){_playerTab.RemoveFromHierarchy();_playerTab=null;}
-        if(_playerTab!=null) _playerTab.style.borderBottomWidth=_playerPage?2:0;
+        if(_playerTab!=null)ScoutPage.SecondaryStyle(_playerTab,_playerPage);
         TrackNavigation();
         var logo=title.Q<VisualElement>("ClubImage")?.TryCast<SI.UI.Image>()?.m_imageAddressableID;
         if(logo?.StartsWith("club_")==true) _club=logo[5..];

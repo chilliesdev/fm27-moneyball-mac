@@ -1098,10 +1098,12 @@ class Scout:
             return self.by_position[g] & (self.split_rows.keys() if self.competition else self.eligible)
         return self.groups[g]
 
-    def peers(self,g):
+    def peers(self,g,leagues=None):
         if self.gender is None and (self.gender_available or self.archive_genders or self.await_gender):
             return iter(())
-        return (i for i in self.members(g) if self.gender_of(i)==self.gender)
+        source = self.live if self.active else self.players
+        return (i for i in self.members(g) if self.gender_of(i)==self.gender
+                and (leagues is None or source[i].get("league") in leagues))
 
     def pool(self, g, options):
         # Ranking a table can call pool tens of thousands of times. Serialize
@@ -1112,12 +1114,13 @@ class Scout:
             if options.get("dynamic"):
                 config["bounds"]=options.get("bounds")
             self._pool_tokens[id(options)]=(options,json.dumps(config,sort_keys=True))
-        token = (g,self.gender,self.active,self._pool_tokens[id(options)][1])
+        leagues = options.get("_peerLeagues")
+        token = (g,self.gender,self.active,leagues,self._pool_tokens[id(options)][1])
         if token not in self.pools:
             if len(self.pools)>=24:
                 self.pools.pop(next(iter(self.pools)))
             rows=[]
-            candidates=[img for img in self.peers(g) if self.minutes(img)]
+            candidates=[img for img in self.peers(g,leagues) if self.minutes(img)]
             # Apply the same reference-population rules as Pool before
             # materialising rates. A common league needs only its regulars.
             if self.active and not options.get("dynamic"):
@@ -1555,6 +1558,12 @@ class Scout:
 
     def details(self, player, req):
         opts = req["options"]
+        # A report can benchmark a player outside the chosen leagues. Keep
+        # the player, comparison picker and search filters independent.
+        choice = opts.get("profileLeague", opts.get("leagueGroup", "All leagues"))
+        leagues = self.league_scope(choice)
+        if leagues is not None:
+            opts = dict(opts, _peerLeagues=frozenset(leagues))
         g = self.group_for(player, req["position"], opts)
         if g and opts.get("role","Overall") not in ("Overall","Custom",*mb.ROLE_PROFILES[g]):
             opts={k:v for k,v in opts.items() if k not in ("role","weights")}
@@ -1562,7 +1571,8 @@ class Scout:
             player.update(score=None,group=g)
             return dict(player=clean(player),metrics=[],roles={},history=[],compare=[],targets=[],rosterOnly=True)
         self.score(player,g,dict(opts,_detail=req["view"]!="Score"))
-        result = dict(player=clean(player), activeRole=opts.get("role","Overall"), metrics=[], roles={}, history=[], compare=[])
+        result = dict(player=clean(player), activeRole=opts.get("role","Overall"), metrics=[], roles={}, history=[], compare=[],
+                      profileLeague=choice, peerPending=leagues is not None and not self.league_groups and choice!="Current league")
         if not g:
             return result
         pool = self.pool(g,opts)
@@ -1591,10 +1601,12 @@ class Scout:
         result["roles"] = {role:role_pool.score(player,dict.fromkeys(items,1)) for role,items in pool.roles.items()}
         if player.get("score") is not None and req["view"] != "Score":
             if not hasattr(pool,"ordered"):
-                pool.ordered=sorted(value for image in self.peers(g) if (item:=self.score_input(image,pool))
+                pool.ordered=sorted(value for image in self.peers(g,leagues) if (item:=self.score_input(image,pool))
                                     and (value:=pool.score(item)) is not None)
             from bisect import bisect_right
-            result["positionCount"]=len(pool.ordered)
+            outside = leagues is not None and player.get("league") not in leagues
+            result["estimatedRank"]=outside
+            result["positionCount"]=len(pool.ordered)+int(outside)
             result["positionRank"]=len(pool.ordered)-bisect_right(pool.ordered,player["score"])+1
         for k in keys:
             result["metrics"].append(dict(key=k, label=LABELS.get(k,k), value=player.get(k), pct=pool.displayed(player,k),
@@ -1618,8 +1630,20 @@ class Scout:
             result["series"]=[[pool.displayed(p,k) for k in axes] for p in [player]+comparisons]
             result["axisValues"]=[[p.get(k) for k in axes] for p in [player]+comparisons]
         if req["view"]=="Compare":
-            result["candidates"]={i:f"{p['name']}   ·   {p.get('club') or '—'}"
-                for i in self.peers(g) if i!=player["img_id"] and (p:=self.row(i))}
+            shortlist = set(opts.get("shortlist", ()))
+            candidates = []
+            for i in self.peers(g):
+                if i == player["img_id"]:
+                    continue
+                p = self.row(i)
+                if not p:
+                    continue
+                club = p.get("managed") or (self.active and self.club and p.get("club_img_id")==self.club)
+                tier = 0 if club else 1 if i in shortlist else 2
+                label = f"{p['name']}   ·   {p.get('club') or '—'}"
+                candidates.append((tier, label.casefold(), i, label))
+            prefixes = ("My club   ·   ", "Shortlist   ·   ", "")
+            result["candidates"] = {i:prefixes[tier]+label for tier,_,i,label in sorted(candidates)}
         return result
 
     def progression(self, people, group, opts):
@@ -1637,7 +1661,9 @@ class Scout:
                     if item["season"]<current:
                         timeline[item["season"]]=item
             config={key:opts.get(key) for key in ("role","weights","dynamic","bounds","shrink","method","agePeer")}
-            signature=(current,group,tuple(p["img_id"] for p in people),json.dumps(config,sort_keys=True))
+            scope = opts.get("_peerLeagues")
+            leagues = None if scope is None else frozenset(self.archive_league(k) for k in scope)
+            signature=(current,group,leagues,tuple(p["img_id"] for p in people),json.dumps(config,sort_keys=True))
             if signature not in self.trends:
                 snapshots=[]
                 for season in self.seasons:
@@ -1658,7 +1684,8 @@ class Scout:
                             continue
                         found[image]=None if image in found else row
                     if found:
-                        pool=Pool([row for row in data if row.get("gender","Men")=="Men"],group,opts)
+                        pool=Pool([row for row in data if row.get("gender","Men")=="Men"
+                                   and (leagues is None or row.get("league") in leagues)],group,opts)
                         for image,item in found.items():
                             if item:
                                 snapshots.append((image,dict(clean(item),score=pool.score(item),season=season)))

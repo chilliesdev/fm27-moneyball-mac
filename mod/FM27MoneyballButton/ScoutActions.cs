@@ -116,12 +116,6 @@ internal sealed partial class ScoutPage
         }
         _page.Focus();
     }
-    private string MetricTip(string key,bool inverted=false)
-    {
-        bool lower=_data.Items("lower").Any(k=>k.ToString()==key)^inverted;
-        var tip=_data.Field("tips").Str(key,MetricName(key));
-        return tip+(_data.Field("labels").Str(key)==""?"":lower?"   ·   Lower is better":"   ·   Higher is better");
-    }
     private void Actions()
     {
         string theme=Light?"Use dark theme":"Use light theme";

@@ -35,6 +35,7 @@ internal sealed partial class ScoutPage
             var b=Add(r,axis+"    "+MetricName(name)+"  ⌄",()=>Pick(axis+" axis",keys.Where(k=>k!=(horizontal?y:x)),
                 k=>SetAxes(horizontal?k:x,horizontal?y:k),MetricName));
             b.style.maxWidth=Compact?193:252;
+            MetricHint(b,name);
         }
         Add(r,"Swap axes",()=>SetAxes(y,x));
         if(Opt.ContainsKey("x"))Add(r,"Reset",()=>{State.ResetChart();Refresh();});
@@ -78,39 +79,82 @@ internal sealed partial class ScoutPage
 
     private void Projection(VisualElement host,JsonElement p)
     {
-        var row=Row(host,0,true);
+        var row=Row(host,_data.Items("targets").Any()?62:32);
         row.style.backgroundColor=new StyleColor(Surface);
-        row.style.marginTop=3;
-        row.style.paddingTop=row.style.paddingBottom=4;
-        row.style.paddingLeft=6;
+        row.style.marginTop=4;
+        row.style.paddingLeft=row.style.paddingRight=10;
+        Border(row,1,Line,5);
         if(!_data.Items("targets").Any())
         {
-            Text(Row(row,28),"League projection unavailable for this player and season.",14,Muted,465);
+            Text(row,"Projection unavailable   ·   No target leagues for this player and season.",14,Muted);
             return;
         }
-        TargetLeague(row,Refresh);
+        var destination=new VisualElement();
+        row.Add(destination);
+        Text(Row(destination,20),"Current → projected",14,Muted,185);
+        TargetLeague(Row(destination,33),Refresh);
         if(p.Num("projection_step") is not float step)
         {
-            Text(row,"No projection   ·   Missing league strength or minutes",14,Muted,400);
+            var reason=p.Num("minutes") is null or <=0?"No minutes recorded":
+                _data.Str("targetLeague")==""?"Select a target league":"League strength unavailable";
+            Text(row,"No projection   ·   "+reason,14,Muted);
             return;
         }
+
+        void Estimate(string title,string key,string format,float weight=1)
+        {
+            Rule(row);
+            var column=new VisualElement();Grow(column,weight);row.Add(column);
+            var projected="proj_"+(key=="score"?"league_score":key);
+            MetricHint(Text(Row(column,21),title,14,Muted),projected);
+            var values=Row(column,29);
+            var current=p.Num(key)?.ToString(format)??"—";
+            Text(values,current+"  →",16,White,key=="npxg_xa_p90"?80:64);
+            if(key=="npxg_xa_p90")
+                Text(values,p.Num(projected)?.ToString(format)??"—",17,White);
+            else
+                GradeBadge(values,p.Num(projected),key=="avg_rating");
+        }
+        Estimate("Score / 100","score","0.#");
         Rule(row);
-        Text(row,"Projected score",15,White,142);
-        GradeBadge(row,p.Num("proj_league_score"));
+        var change=new VisualElement();row.Add(change);
+        MetricHint(Text(Row(change,21),"Change",14,Muted,76),"proj_league_delta");
         var delta=p.Num("proj_league_delta");
-        Text(row,delta?.ToString("+0.0;-0.0;0.0")??"—",15,delta>0?Bright:delta<0?Series[2]:Muted,55);
+        Text(Row(change,29),delta?.ToString("+0.0;-0.0;0.0")??"—",17,delta>0?Bright:delta<0?Series[2]:White,76);
+        Estimate("Rating / 10","avg_rating","0.00");
+        Estimate("np-xG + xA / 90","npxg_xa_p90","0.###",1.12f);
         Rule(row);
-        Text(row,"Projected rating",15,White,141);
-        GradeBadge(row,p.Num("proj_avg_rating"),true);
-        Rule(row);
-        Text(row,"np-xG + xA / 90",15,Muted,145);
-        Text(row,p.Display("npxg_xa_p90")+"  →  "+p.Display("proj_npxg_xa_p90"),15,White,135);
-        Space(row);
-        var context=Text(row,p.Str("verdict")+(step==0?"":"   "+step.ToString("+0;-0;0")),14,Muted,Compact?168:230);
-        context.style.unityTextAlign=TextAnchor.MiddleRight;
-        context.pickingMode=PickingMode.Position;
-        context.tooltip=(p.Str("projection_proxy")=="True"?"Estimated from "+p.Str("league_rep_source","club reputation")+"   ·   ":"")+
-            "Reputation "+p.Display("origin_rep")+" → "+p.Display("target_rep")+"   ·   "+p.Display("sample_transfers")+" transfers";
+        var context=new VisualElement();Grow(context,1.35f);row.Add(context);
+        bool proxy=p.Str("projection_proxy")=="True";
+        var strength=step==0?"Similar strength":step>0?"Stronger league":"Weaker league";
+        Text(Row(context,21),p.Str("verdict")=="Same league"?"Same league":strength,15,White);
+        var reps=p.Display("origin_rep")+" → "+p.Display("target_rep");
+        Text(Row(context,29),(proxy?"Est. rep ":"Reputation ")+reps,14,Muted);
+        Hint(context,"League strength",p.Display("league")+" → "+_data.Str("targetLeague")+
+            "\nLeague reputation "+reps+". Higher means stronger."+
+            (proxy?" Origin estimated from "+p.Str("league_rep_source","club reputation")+".":"")+
+            (p.Num("sample_transfers") is float n?$"\nModel sample · {n:N0} transfers.":""));
+    }
+
+    private void PeerSelector(VisualElement summary,JsonElement p)
+    {
+        var block=new VisualElement();
+        block.style.width=Compact?204:248;
+        block.style.flexShrink=0;
+        summary.Add(block);
+        var count=_data.Num("peers");
+        string label=_data.Str("peerPending")=="True"?"Loading leagues…":
+            count==0?"No peers · Change leagues":$"Score against · {count:N0} "+(count==1?"peer":"peers");
+        var caption=Text(Row(block,21),label,14,count==0?White:Muted);
+        Hint(caption,"Comparison group",_data.Str("gender")+" · "+p.Display("group")+
+            "\nLeague selection changes the reference players for scores and rank. Raw match stats stay the same. Each stat excludes missing values.");
+        var picker=LeaguePicker(Row(block,33),_data.Str("profileLeague","All leagues"),v=>{
+            Opt["profileLeague"]=v;
+            State.Position=p.Str("group");
+            Refresh();
+        });
+        picker.style.maxWidth=Compact?198:242;
+        Rule(summary);
     }
 
     private void Profile(VisualElement host,JsonElement p)
@@ -119,30 +163,31 @@ internal sealed partial class ScoutPage
         summary.style.backgroundColor=new StyleColor(Surface);
         summary.style.paddingLeft=12;
         Border(summary,1,Line,5);
-        void Number(string title,string value,Color color,float weight=1)
+        if(_data.Num("peers")!=null)PeerSelector(summary,p);
+        void Number(string key,string title,string value,Color color,float weight=1)
         {
             var box=new VisualElement();
             Grow(box,weight);
             summary.Add(box);
-            Text(Row(box,21),title,14,Muted);
+            MetricHint(Text(Row(box,21),title,14,Muted),key);
             var figure=Text(Row(box,29),value,20,color);
             Font(figure,_navSample);
         }
         var grade=new VisualElement();Grow(grade);summary.Add(grade);
-        Text(Row(grade,21),"Moneyball",14,Muted);
+        MetricHint(Text(Row(grade,21),"Moneyball",14,Muted),"score");
         var score=GradeBadge(Row(grade,29),p.Num("score"));
         score.style.height=25;score.style.width=65;score.style.fontSize=19;
         Font(score,_navSample);
         Rule(summary);
         string rank=_data.Num("positionRank") is float rankNo?$"{rankNo:N0} / {_data.Num("positionCount"):N0}":"—";
-        Number(p.Display("group")+" rank",rank,White,1.35f);
-        foreach(var (label,key) in new[]{("Appearances","apps"),("Minutes","minutes"),("Goals","goals"),
-            ("Assists","assists"),("Avg Rating","avg_rating"),("xG / 90","xg_p90"),("xA / 90","xa_p90")})
+        Number("positionRank",(_data.Str("estimatedRank")=="True"?"Est. ":"")+p.Display("group")+" rank",rank,White,1.35f);
+        foreach(var (label,key) in new[]{(Compact?"Apps":"Appearances","apps"),("Minutes","minutes"),("Goals","goals"),
+            ("Assists","assists"),(Compact?"Avg Rat":"Avg Rating","avg_rating"),("xG / 90","xg_p90"),("xA / 90","xa_p90")})
         {
             Rule(summary);
-            if(key!="avg_rating"){Number(label,p.Display(key),White);continue;}
+            if(key!="avg_rating"){Number(key,label,p.Display(key),White);continue;}
             var rating=new VisualElement();Grow(rating);summary.Add(rating);
-            Text(Row(rating,21),label,14,Muted);
+            MetricHint(Text(Row(rating,21),label,14,Muted),key);
             var chip=GradeBadge(Row(rating,29),p.Num(key),true);
             chip.style.height=25;chip.style.width=65;chip.style.fontSize=19;
             Font(chip,_navSample);
@@ -176,7 +221,8 @@ internal sealed partial class ScoutPage
             if(State.View=="Compare")
             {
                 var candidates=_data.Pairs("candidates").ToDictionary(p=>p.Name,p=>p.Value.GetString());
-                var available=candidates.Keys.Except(State.List("compare")).OrderBy(i=>candidates[i]);
+                var excluded=State.List("compare").Concat(comparisons.Select(row=>row.Str("img_id")));
+                var available=candidates.Keys.Except(excluded);
                 Add(left,"Add player  ⌄",()=>Pick("Compare with another "+p.Display("group"),available,
                     ToggleComparison,id=>candidates[id]));
             }
@@ -211,7 +257,7 @@ internal sealed partial class ScoutPage
             if(State.View=="Report")Add(left,comparisons.Count==0?"Compare with another player":"Compare statistics",()=>{Visit();Navigate("Compare");});
         }
         var stats=Box(body,1.35f);
-        Title(stats,"Role suitability");
+        Title(stats,State.On("globalRoles")?"Role suitability   ·   All leagues":"Role suitability");
         var roles=Row(stats,0,true);
         foreach(var role in _data.Pairs("roles"))
             Add(roles,role.Name+"   "+_data.Field("roles").Display(role.Name),()=>{
@@ -223,7 +269,7 @@ internal sealed partial class ScoutPage
             Switch(roles,"Position radar",State.On("positionRadar"),()=>{Opt["positionRadar"]=!State.On("positionRadar");Refresh();});
         var metrics=_data.Items("metrics").ToList();
         var heading=Row(stats,38);
-        var poolText=Text(heading,$"{State.Get("method","Percentile")}   ·   {_data.Num("peers"):N0} peers",16,Accent);
+        var poolText=Text(heading,State.Get("method","Percentile")+"   ·   "+_data.Str("profileLeague","All leagues"),16,Accent);
         Font(poolText,_navSample);
         string filter=State.View=="Report"?"Overview":State.Get("statistics","Available");
         if(State.View!="Report")
@@ -265,7 +311,7 @@ internal sealed partial class ScoutPage
             var key=m.Str("key");
             bool lower=_data.Items("lower").Any(k=>k.ToString()==key)^(m.Num("weight")<0);
             var label=Text(r,m.Str("label")+(lower?" ↓":""),15,White);
-            label.pickingMode=PickingMode.Position;label.tooltip=MetricTip(key,m.Num("weight")<0);
+            MetricHint(label,key,m.Num("weight")<0);
             float? pct=m.Num("pct");
             if(compare)
             {
@@ -320,7 +366,7 @@ internal sealed partial class ScoutPage
                     foreach(var item in items)
                     {
                         var line=Row(section,31);
-                        Text(line,item.Str("label"),14,White);
+                        MetricHint(Text(line,item.Str("label"),14,White),item.Str("key"),item.Num("weight")<0);
                         GradeBadge(line,item.Num("pct"));
                     }
                 }
@@ -332,8 +378,16 @@ internal sealed partial class ScoutPage
             Title(stats,"League   ·   "+p.Str("league"));
             var r=Row(stats,30);
             foreach(var (label,key) in new[]{("Apps","Appearances"),("Goals","Goals"),("Asts","Assists"),("xG","ExpectedGoals"),("xA","ExpectedAssists"),("Avg Rat","AverageRating")})
-                if(key=="AverageRating"){Text(r,label,14,Muted,63);GradeBadge(r,league.Num(key),true);}
-                else Text(r,label+"  "+(league.Num(key)?.ToString("0.##")??"—"),14,White);
+            {
+                var metric=key switch{"Appearances"=>"apps","Goals"=>"goals","Assists"=>"assists",
+                    "ExpectedGoals"=>"xg","ExpectedAssists"=>"xa",_=>"avg_rating"};
+                if(key=="AverageRating")
+                {
+                    MetricHint(Text(r,label,14,Muted,63),metric);
+                    GradeBadge(r,league.Num(key),true);
+                }
+                else MetricHint(Text(r,label+"  "+(league.Num(key)?.ToString("0.##")??"—"),14,White),metric);
+            }
         }
     }
     private void Progression(VisualElement host)
@@ -345,7 +399,9 @@ internal sealed partial class ScoutPage
         string Label(string k)=>k=="pair"?"Position pair":MetricName(k);
         var choice=_data.Pairs("labels").Select(p=>p.Name).OrderBy(MetricName).Prepend("score").Prepend("pair");
         var controls=Row(box,40);
-        Add(controls,Label(measure)+"  ⌄",()=>Pick("Career metric",choice,k=>{Opt["progress"]=k;Refresh();},Label,k=>k==measure));
+        MetricHint(Add(controls,Label(measure)+"  ⌄",()=>Pick("Career metric",choice,k=>{
+            Opt["progress"]=k;Refresh();
+        },Label,k=>k==measure)),measure);
         Text(controls,_data.Field("player").Str("name"),16,Series[0],215);
         if(other.Length>0)
         {
@@ -362,7 +418,7 @@ internal sealed partial class ScoutPage
             foreach(var key in fields)
             {
                 var area=Box(plots);
-                Title(area,MetricName(key)+(_data.Items("lower").Any(k=>k.ToString()==key)?"   ↓":"")+(key=="score"?"   ·   "+_data.Str("activeRole"):""));
+                MetricHint(Title(area,MetricName(key)+(_data.Items("lower").Any(k=>k.ToString()==key)?"   ↓":"")+(key=="score"?"   ·   "+_data.Str("activeRole"):"")),key);
                 Trend(area,Enumerable.Reverse(rows).ToArray(),Enumerable.Reverse(other).ToArray(),key);
             }
         }
@@ -372,7 +428,7 @@ internal sealed partial class ScoutPage
         foreach(var k in keys)
         {
             var label=Text(header,MetricName(k),14,Muted);
-            label.pickingMode=PickingMode.Position;label.tooltip=MetricTip(k);
+            MetricHint(label,k);
         }
         var list=Scroll(box);
         for(int i=0;i<rows.Length;i++)
@@ -402,7 +458,7 @@ internal sealed partial class ScoutPage
                 if(p.Display(key)=="—")continue;
                 var row=Row(list,32);
                 if(count++%2==0)row.style.backgroundColor=new StyleColor(Surface);
-                Text(row,MetricName(key),14,Muted,Compact?165:235);
+                MetricHint(Text(row,MetricName(key),14,Muted,Compact?165:235),key);
                 var value=p.Display(key);
                 if(key=="height_cm"&&p.Num(key) is float cm)
                 {

@@ -33,6 +33,7 @@ internal sealed partial class ScoutPage
     }
     internal void PollInput()
     {
+        PollEffects();
         var deferred=_afterInput;_afterInput=null;
         if(deferred!=null){deferred();return;}
         if(!_typing)return;
@@ -146,12 +147,18 @@ internal sealed partial class ScoutPage
         }
         var gender=State.Get("gender",_data.Str("managedGender"));
         Add(tools,gender+"  ⌄",()=>Pick("Gender",new[]{"Men","Women"},v=>{if(v!=gender)Set("gender",v,_data.Str("managedGender"));},selected:v=>v==gender));
-        var leagues=State.Get("leagueGroup",LeagueGroups[0]);
+        LeaguePicker(tools,State.Get("leagueGroup",LeagueGroups[0]),v=>Set("leagueGroup",v,LeagueGroups[0]));
+    }
+
+    private Button LeaguePicker(VisualElement tools,string leagues,Action<string> select)
+    {
         if(leagues=="Top 5 leagues")leagues="Europe · top 5";
-        Add(tools,leagues+"  ⌄",()=>Pick("Leagues",LeagueGroups,v=>{
-            if(v!=leagues)Set("leagueGroup",v,LeagueGroups[0]);
+        var button=Add(tools,leagues+"  ⌄",()=>Pick("Leagues",LeagueGroups,v=>{
+            if(v!=leagues)select(v);
         },v=>v=="Current league"&&_data.Str("homeLeague")!=""?v+"   ·   "+_data.Str("homeLeague"):v,
-            v=>v==leagues)).tooltip="Top 5 covers England, France, Germany, Italy and Spain";
+            v=>v==leagues));
+        button.tooltip="Top 5 covers England, France, Germany, Italy and Spain";
+        return button;
     }
 
     private void QuickFilters()
