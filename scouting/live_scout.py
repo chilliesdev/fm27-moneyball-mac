@@ -21,9 +21,9 @@ from datetime import date
 from pathlib import Path
 
 if __package__:
-    from . import build_moneyball as mb, competition_data as splits
+    from . import auto_archive, build_moneyball as mb, competition_data as splits
 else:
-    import build_moneyball as mb, competition_data as splits
+    import auto_archive, build_moneyball as mb, competition_data as splits
 
 
 def read(path):
@@ -91,6 +91,19 @@ SOURCES = {
 }
 
 
+def club_counts(stats, player):
+    # Older checkpoints and split tables contain rates only. Fresh
+    # observations preserve the exact totals before per-90 rounding.
+    if "_totals" in player:
+        return dict(player["_totals"], goals=stats.get("goals"))
+    factor = stats["minutes"] / 90
+    counts = {"goals": stats.get("goals")}
+    for name, rate in (("npxg", "npxg_p90"), ("xa", "xa_p90"), ("passes", "passes_cmp_p90")):
+        value = stats.get(rate)
+        counts[name] = value * factor if value is not None else None
+    return counts
+
+
 def live_metrics(stats):
     raw = {key: number(stats.get(source)) for source, key in SOURCES.items()}
     mins = raw["minutes"]
@@ -101,9 +114,11 @@ def live_metrics(stats):
                 raw[key] = round(rate * mins / 90)
     values = mb._compute_metrics(raw)
     rating = number(stats.get("OverallAverageRating"))
-    values["avg_rating"] = round(rating, 2) if rating is not None else None
+    values["avg_rating"] = round(rating, 2) if rating is not None and rating > 0 else None
     if stats.get("IsGoalkeeper") == "True":
-        values["save_pct"] = number(stats.get("TotalSavePercentage"))
+        pct = number(stats.get("TotalSavePercentage"))
+        # A zero percentage without a recorded save or shot count is ambiguous.
+        values["save_pct"] = pct if pct else None
     return values
 
 
@@ -195,6 +210,18 @@ def matches(p, params):
     return True
 
 
+ADJUSTED = {"adj_npxg_xa_p90": "npxg_xa_p90", "adj_def_actions_p90": "def_actions_p90"}
+CONTEXT_SCORES = ("score_within_lg", "age_peer_score", "strength_adj_score")
+POSITION_FIELDS = set(ADJUSTED).union(CONTEXT_SCORES)
+
+
+def needs_position(options):
+    return (options.get("_detail") or options.get("_project") or
+            not POSITION_FIELDS.isdisjoint((options.get("sort"), options.get("x"), options.get("y"),
+                                            *options.get("columns", ()), *options.get("bounds", {}),
+                                            *(k.lstrip("+-") for k in options.get("then", ())))))
+
+
 class Pool:
     def __init__(self, rows, group, options):
         self.g = group
@@ -218,6 +245,22 @@ class Pool:
         self.priors = {}
         self.dists = {}
         self.score_cache = {}
+        self.context = None
+        self.means = {}
+
+    def value(self, row, key):
+        # The same row can play multiple positions. Never write position
+        # estimates into the shared player or the live snapshot.
+        if self.context is not None:
+            if key in ADJUSTED:
+                source = ADJUSTED[key]
+                if source not in self.means:
+                    data = [r[source] for r in self.base if r.get(source) is not None]
+                    self.means[source] = statistics.fmean(data) if data else None
+                return mb.adjusted_rate(row.get(source), self.means[source], row.get("minutes"))
+            if key in CONTEXT_SCORES:
+                return self.context().get(row.get("img_id"), {}).get(key)
+        return row.get(key)
 
     def player_score(self,p):
         image=p["img_id"]
@@ -247,7 +290,7 @@ class Pool:
         return value
 
     def metric(self, p, key):
-        v = number(p.get(key))
+        v = number(self.value(p, key))
         if v is None:
             return None
         age = p.get("age") if self.options.get("agePeer") else None
@@ -270,7 +313,8 @@ class Pool:
         pair = (age, key)
         if pair not in self.dists:
             peers = self.groups.get(age, self.base)
-            dist = tuple(sorted(adjusted(x,x[key]) for x in peers if number(x.get(key)) is not None))
+            dist = tuple(sorted(adjusted(x, raw) for x in peers
+                                if (raw := number(self.value(x, key))) is not None))
             std = statistics.pstdev(dist) if dist and self.options.get("method") == "Z-score" else None
             self.dists[pair] = dist, statistics.fmean(dist) if dist else None, std
         dist, mean, std = self.dists[pair]
@@ -325,6 +369,12 @@ class PackedStats(Mapping):
         if not isinstance(values, list) or len(values) != len(SNAPSHOT_METRICS):
             raise ValueError("Invalid player statistics")
         self.data = values
+
+    @classmethod
+    def restore(cls, values):
+        packed = cls(values)
+        row = mb.clear_undefined_ratios(packed.copy())
+        return cls([row[key] for key in SNAPSHOT_METRICS])
 
     def __len__(self):
         return len(self.data)
@@ -422,7 +472,7 @@ def squad_loans(stream, identity, key):
             if players.get(image) != index:
                 continue
             if "metrics" in row:
-                row["metrics"] = PackedStats(row["metrics"])
+                row["metrics"] = PackedStats.restore(row["metrics"])
             if sample := loan_sample(row, index, club, day):
                 found[image] = sample
     return found
@@ -439,6 +489,7 @@ class Scout:
         self.club = ""
         self.history = None
         self.archive_job=None
+        self.watcher = auto_archive.SaveWatcher()
         self.archive_note=""
         self.save_check=0
         self.newer_save=False
@@ -476,6 +527,9 @@ class Scout:
         self._pool_tokens = {}
         self._search_pages = {}
         self._pooled_rows = {}
+        self._position_scores = {}
+        self._clubs = None
+        self.live_context = {}
 
     def home_league(self):
         home = self.meta.get("club_league")
@@ -573,6 +627,8 @@ class Scout:
         self._pages.clear()
         self._search_pages.clear()
         self._pooled_rows.clear()
+        self._position_scores.clear()
+        self._clubs = None
         self.pools.clear()
 
     def prepare_splits(self, competition):
@@ -676,7 +732,7 @@ class Scout:
         for line in self._deferred_rows:
             for _, row in marshal.loads(line):
                 if "metrics" in row:
-                    row["metrics"] = PackedStats(row["metrics"])
+                    row["metrics"] = PackedStats.restore(row["metrics"])
                 live[row["img_id"]] = row
         self.live = live
         self._deferred_rows.clear()
@@ -728,7 +784,7 @@ class Scout:
                             row.pop("_loan", None)
                             row.pop("_statsDate", None)
                         if "metrics" in row:
-                            row["metrics"] = PackedStats(row["metrics"])
+                            row["metrics"] = PackedStats.restore(row["metrics"])
                         if not compact:
                             live[image] = row
                         directory[image] = index
@@ -837,6 +893,16 @@ class Scout:
         self._choices=self._search_index=None
         self.path = self.folder / selected / "data"
         self.meta = read(self.path / "meta.json")
+        self.live_context = {}
+        context_path = self.path / "live_context.json"
+        if self.latest and context_path.is_file():
+            try:
+                context = read(context_path)
+                if (context["date"] == self.meta["in_game_date"] and context["club"] == self.meta["club_img_id"]
+                        and context["save_mtime"] == self.meta["save_mtime"]):
+                    self.live_context = context["players"]
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                print(f"Ignoring unreadable live context ({exc})", file=sys.stderr)
         self.players = {}
         self.keeper_charts.clear()
         self.groups = {g: [] for g in GROUPS}
@@ -870,7 +936,7 @@ class Scout:
                     if group=="GK":
                         self.keeper_charts[image] = {k:row.get(k) for k in KEEPER_FIELDS}
                 else:
-                    p.update(clean(row))
+                    p.update(clean(mb.clear_undefined_ratios(row)))
                 self.groups[group].append(image)
                 if row.get("league") and row.get("league_avg_rep"):
                     self.leagues[row["league"]] = row["league_avg_rep"]
@@ -1021,7 +1087,10 @@ class Scout:
             # by the time the background scan reaches that player.
             has_totals = "Minutes" in patch and not patch.get("NoGames")
             metrics = PackedStats.from_live(patch) if has_totals else None
-            if ("Minutes" in patch and row.get("source") == "Live"
+            totals = {name: number(patch.get(field)) for name, field in
+                      (("npxg", "NonPenaltyExpectedGoals"), ("xa", "ExpectedAssists"),
+                       ("passes", "PassCompleted"))} if has_totals else None
+            if ("Minutes" in patch and row.get("source") == "Live" and totals == row.get("_totals")
                     and self.directory.get(image) == patch.get("Index")
                     and not patch.keys() & BIOGRAPHY_FIELDS):
                 prior = row.get("metrics")
@@ -1089,6 +1158,7 @@ class Scout:
                 self.pending.discard(image)
                 if patch.get("NoGames"):
                     row.pop("metrics", None)
+                    row.pop("_totals", None)
                     self.eligible.discard(image)
                     row["leagueStats"] = None
                 else:
@@ -1098,6 +1168,7 @@ class Scout:
                         self.eligible.discard(image)
                     before=row.get("metrics",{}).get("minutes")
                     row["metrics"] = metrics
+                    row["_totals"] = totals
                     if "League" in patch or before!=patch.get("Minutes"):
                         row["leagueStats"] = patch.get("League")
                 row["source"] = "Live"
@@ -1126,6 +1197,62 @@ class Scout:
             return {}
         return old
 
+    def team_key(self, image):
+        player = self.live.get(image, {})
+        club = player.get("club_img_id")
+        if not club or club in ("0", "-1") or self.competition == "International":
+            return None
+        return self.gender_of(image), player.get("league"), club
+
+    def team_context(self):
+        # Sum the selected competition once per refresh, before any user
+        # filters. A missing observation invalidates only its own total.
+        teams = {}
+        for image in self.split_rows if self.competition else self.eligible:
+            key = self.team_key(image)
+            if key is None:
+                continue
+            stats = self.stats(image)
+            minutes = stats.get("minutes")
+            if not minutes or minutes <= 0:
+                continue
+            totals = teams.setdefault(key, dict(players=0, minutes=0, goals=0, npxg=0, xa=0, passes=0))
+            totals["players"] += 1
+            totals["minutes"] += minutes
+            for field, value in club_counts(stats, self.live[image] if not self.competition else {}).items():
+                if totals[field] is not None:
+                    totals[field] = totals[field] + value if value is not None else None
+        leagues = defaultdict(list)
+        for key, totals in teams.items():
+            if (key[1] and totals["players"] >= mb.MIN_CLUB_SQUAD_PLAYERS
+                    and totals["minutes"] >= mb.MIN_CLUB_SQUAD_MINUTES and totals["passes"]):
+                totals["ppm"] = totals["passes"] * 990 / totals["minutes"]
+                leagues[key[:2]].append(totals["ppm"])
+        medians = {k: statistics.median(v) for k,v in leagues.items()
+                   if len(v) >= mb.MIN_LEAGUE_CLUBS_FOR_POSS}
+        for key, totals in teams.items():
+            median = medians.get(key[:2])
+            ppm = totals.get("ppm")
+            if median and ppm:
+                totals["possession"] = round(max(30, min(70, 100 * ppm / (ppm + median))), 1)
+        return teams
+
+    def add_team_metrics(self, row, image):
+        if not row.get("minutes") or not (key := self.team_key(image)):
+            return
+        if self._clubs is None:
+            self._clubs = self.team_context()
+        team = self._clubs.get(key)
+        if not team or team["players"] < mb.MIN_CLUB_SQUAD_PLAYERS:
+            return
+        row["team_goal_share_pct"] = mb._safe_pct(row.get("goals"), team["goals"])
+        if team["minutes"] >= mb.MIN_CLUB_SQUAD_MINUTES:
+            counts = club_counts(row, self.live[image] if not self.competition else {})
+            row["team_xg_share_pct"] = mb._safe_pct(counts["npxg"], team["npxg"])
+            row["team_xa_share_pct"] = mb._safe_pct(counts["xa"], team["xa"])
+            if row.get("club_est_poss_pct") is None and "possession" in team:
+                row["club_est_poss_pct"] = team["possession"]
+
     def current_row(self, image):
         current = self.live.get(image)
         if not current or not current.get("name"):
@@ -1133,7 +1260,10 @@ class Scout:
         old = self.archive_metadata(image,current)
         # Archive-only context is dated separately from live totals.
         row = {k:old[k] for k in METADATA if k in old}
-        if self.meta.get("in_game_date","")>self.date or (self.date and getattr(self,"has_archive",False) and self.season!=mb.season_key_for_date(date.fromisoformat(self.date))):
+        dated = self.compatible and (not self.has_archive or (
+            self.meta["in_game_date"] <= self.date
+            and self.season == mb.season_key_for_date(date.fromisoformat(self.date))))
+        if not dated:
             for key in ARCHIVE_FACTS:
                 row.pop(key,None)
         row.update(current)
@@ -1162,7 +1292,38 @@ class Scout:
             row["club_uid"]=row.get("club_img_id")
             row.pop("club_rep",None)
             row.pop("club_est_poss_pct",None)
-        # Use only the same club's archived possession estimate with live rates.
+            row.pop("club_ppg", None)
+            row.pop("avail_mins_pct", None)
+        if not dated:
+            row.pop("club_est_poss_pct", None)
+            row.pop("club_ppg", None)
+        facts = self.live_context.get(image) if dated and image not in self.ambiguous else None
+        if facts and facts["club_img_id"] == current.get("club_img_id"):
+            for key, value in facts.items():
+                if key in ("club_ppg", "club_est_poss_pct") or (key in ARCHIVE_FACTS and not self.competition):
+                    row[key] = value
+            if self.competition == "League":
+                row["avail_mins_pct"] = facts.get("avail_mins_pct")
+            # Only reuse Overall (Club) counts while the live goalkeeper
+            # still has the exact same sample. Never mix in league totals.
+            keeper = facts.get("keeper")
+            if keeper and not self.competition and all(
+                    keeper[k] is not None and keeper[k] == row.get(k)
+                    for k in ("minutes", "saves_p90", "goals_allowed_p90")):
+                faced = keeper["sot_faced_p90"]
+                if faced and faced >= row["saves_p90"]:
+                    row["sot_faced_p90"] = faced
+                    row["xg_prev_per_sot"] = keeper["xg_prev_per_sot"]
+                    if row["saves_p90"] == 0:
+                        row["save_pct"] = 0
+                elif faced == row["saves_p90"] == row["goals_allowed_p90"] == 0:
+                    row["sot_faced_p90"] = 0
+                    row["save_pct"] = None
+        if row.get("save_pct") == 0 and not row.get("sot_faced_p90"):
+            row["save_pct"] = None
+        if self.competition == "International":
+            row.pop("club_est_poss_pct", None)
+        self.add_team_metrics(row, image)
         possession = number(row.get("club_est_poss_pct"))
         if possession is not None and 0 <= possession < 100 and row.get("club_img_id"):
             for source,target in (("tackles_cmp_p90","padj_tackles_p90"),
@@ -1170,14 +1331,15 @@ class Scout:
                                   ("def_actions_p90","padj_def_actions_p90")):
                 if number(row.get(source)) is not None:
                     row[target]=round(row[source]*50/(100-possession),3)
-        if row.get("league") in self.leagues:
-            row["league_avg_rep"]=self.leagues[row["league"]]
+        league = self.archive_league(row.get("league"))
+        if league in self.leagues:
+            row["league_avg_rep"] = self.leagues[league]
         # Display only in All competitions. Never credit the home club with
         # away minutes, include them in its peer pool or overwrite live totals.
         loan = current.get("_loan")
         if (loan and not self.competition and row["managed"] and self.date
                 and valid_loan(loan, row, self.directory.get(image), self.club, self.date)):
-            row.update(PackedStats(loan["values"]))
+            row.update(PackedStats.restore(loan["values"]))
             row.update(source=f'{loan["club"]} · {loan["date"]}', _statsLeague=loan["league"])
             row.pop("leagueStats", None)
             row.update(on_loan=False, loan_parent="")
@@ -1234,28 +1396,52 @@ class Scout:
                     if img in self._pooled_rows:
                         rows.append(self._pooled_rows[img])
                         continue
-                    current=self.live[img]
-                    old=self.archive_metadata(img,current)
-                    # Keep metric dictionaries shared across positions. Profiles,
-                    # search strings and status labels do not affect grades.
-                    row=self.stats(img).copy()
-                    row["age"]=current.get("age")
-                    row["league_tier"]=old.get("league_tier")
-                    row["managed"]=img in self.squad
-                    for key in ("club_rep","value","wage","league_rep_proxy"):
-                        row[key]=old.get(key)
-                    if current.get("club_img_id")!=old.get("club_img_id"):
-                        row["club_rep"]=None
-                    row["league_avg_rep"]=self.leagues.get(current.get("league"))
-                    if old.get("club_est_poss_pct") is not None or any(k in old for k in ARCHIVE_FACTS):
-                        row=self.row(img)
+                    # Match the report exactly, including club shares, keeper
+                    # counts and context for players outside the league export.
+                    row = self.row(img)
                     self._pooled_rows[img]=row
                 else:
                     row=self.row(img)
                 if row:
                     rows.append(row)
             self.pools[token]=Pool(rows,g,options)
+            if self.active:
+                self.pools[token].context = lambda: self.position_scores(g)
         return self.pools[token]
+
+    def position_scores(self, group):
+        # These describe the standard overall grade. Using the active custom
+        # formula here would let a score depend on itself.
+        key = (self.gender, group)
+        if key not in self._position_scores:
+            pool = self.pool(group, {})
+            records = []
+            for image in self.peers(group):
+                if not self.minutes(image):
+                    continue
+                source = self._pooled_rows.get(image) or self.row(image)
+                # Never mutate a row shared by other position pools.
+                row = {k:source.get(k) for k in (*DEFAULTS[group], "age", "minutes", "img_id",
+                       "league", "league_tier", "league_avg_rep", "league_rep_proxy", "club_ppg", "club_rep")}
+                league = self.archive_league(row.get("league"))
+                if league in self.leagues or self.league_groups.get(row.get("league"), {}).get("playable"):
+                    row["league_tier"] = "loaded"
+                row["score_overall"] = pool.player_score(source)
+                records.append(row)
+            mb._within_league_scores(records, mb.POSITION_METRICS[group])
+            mb._age_peer_scores(records)
+            anchor = self.meta.get("loaded_median_rep") if self.compatible else None
+            if not anchor:
+                reps = [r.get("league_avg_rep") or r.get("league_rep_proxy") for r in pool.base]
+                reps = [v for v in reps if v and v > 0]
+                anchor = statistics.median(reps) if reps else None
+            result = {}
+            for row in records:
+                rep = row.get("league_avg_rep") or row.get("league_rep_proxy")
+                row["strength_adj_score"] = mb._strength_score(row, row["score_overall"], rep, anchor)
+                result[row["img_id"]] = {k: row.get(k) for k in CONTEXT_SCORES}
+            self._position_scores[key] = result
+        return self._position_scores[key]
 
     def score(self, p, g, options):
         if not g:
@@ -1263,6 +1449,9 @@ class Scout:
             return p
         pool = self.pool(g, options)
         p["group"] = g
+        if self.active:
+            for key in (POSITION_FIELDS if needs_position(options) else pool.weights.keys() & POSITION_FIELDS):
+                p[key] = pool.value(p, key)
         p["score"] = p["score_overall"] = pool.player_score(p)
         extra_sorts=[k.lstrip("+-") for k in options.get("then",[])]
         if self.active and p["score"] is not None and (options.get("_detail") or
@@ -1281,7 +1470,7 @@ class Scout:
         return self._managed_league if target in (None,"","Home league") else target
 
     def score_input(self, image, pool):
-        if (self.active and not pool.options.get("agePeer")
+        if (self.active and pool.g != "GK" and not pool.options.get("agePeer")
                 and pool.weights.keys() <= self.stats(image).keys()):
             return self.stats(image)
         return self.row(image)
@@ -1476,7 +1665,7 @@ class Scout:
                     else:
                         if more:
                             candidate=self.row(i)
-                            if "score" in bounds:
+                            if "score" in bounds or not POSITION_FIELDS.isdisjoint(bounds):
                                 self.score_row(candidate,group,opts)
                             if not matches(candidate,opts):
                                 continue
@@ -1529,7 +1718,7 @@ class Scout:
                     continue
             if filtered:
                 candidate=self.row(i)
-                if "score" in opts.get("bounds",{}):
+                if not (POSITION_FIELDS | {"score"}).isdisjoint(opts.get("bounds",{})):
                     self.score_row(candidate,group,opts)
                 if not matches(candidate,criteria):
                     continue
@@ -1563,7 +1752,7 @@ class Scout:
         ignored = {"compare", "percentiles", "names", "zoom", "panX", "panY", "progress",
                    "fullRange", "portraits", "benchmark", "zoomHistory", "hiddenSeries"}
         for key in ("x","y"):
-            if req["options"].get(key) not in ("value_efficiency","wage_efficiency","proj_league_score","proj_avg_rating","proj_npxg_xa_p90","proj_league_delta"):
+            if req["options"].get(key) not in (*POSITION_FIELDS,"value_efficiency","wage_efficiency","proj_league_score","proj_avg_rating","proj_npxg_xa_p90","proj_league_delta"):
                 ignored.add(key)
         if req["group"] != "Shortlist":
             ignored.update(("shortlist","shortPosition","notes","snapshots"))
@@ -1627,10 +1816,11 @@ class Scout:
             p = self.row(image)
             if not p:
                 continue
-            if not prefiltered and "score" not in opts.get("bounds",{}) and not matches(p,opts):
+            score_first = not (POSITION_FIELDS | {"score"}).isdisjoint(opts.get("bounds",{}))
+            if not prefiltered and not score_first and not matches(p,opts):
                 continue
             self.score_row(p,g,opts)
-            if prefiltered or "score" not in opts.get("bounds",{}) or matches(p,opts):
+            if prefiltered or not score_first or matches(p,opts):
                 rows.append(p)
         if g=="Search" and "sort" not in opts:
             if not prefiltered:
@@ -1692,7 +1882,7 @@ class Scout:
         for i in others:
             other = self.row(i)
             if other and i != player["img_id"] and self.gender_of(i)==self.gender:
-                comparisons.append(self.score(other,g,opts))
+                comparisons.append(self.score(other,g,dict(opts,_detail=True)))
         comparisons=comparisons[:4]
         result["compare"] = [clean(x) for x in comparisons]
         role_pool=self.pool(g,{}) if opts.get("globalRoles") else pool
@@ -1775,6 +1965,7 @@ class Scout:
                     wanted={p["img_id"]:p for p in people}
                     found={}
                     for row in data:
+                        mb.clear_undefined_ratios(row)
                         image=row.get("img_id")
                         if image not in wanted or str(row.get("uid"))!=str(wanted[image].get("uid")):
                             continue
@@ -1825,7 +2016,7 @@ class Scout:
                 continue
             pool=self.pool(group,opts)
             if image not in pool.score_cache:
-                if pool.options.get("agePeer") or any(k.startswith("padj_") for k in pool.weights):
+                if pool.options.get("agePeer") or not pool.weights.keys() <= stats.keys() or group == "GK":
                     pool.player_score(self.row(image))
                 else:
                     pool.score_cache[image]=pool.score(stats)
@@ -1838,6 +2029,8 @@ class Scout:
             return rows,self.competition+" · "+self.meta["in_game_date"]
         if not self.active or {opts["x"],opts["y"]} not in KEEPER_PAIRS:
             return rows, ""
+        if any(r.get("sot_faced_p90") is not None for r in rows):
+            return rows, "All competitions · matched goalkeeper totals"
         day = self.meta.get("in_game_date")
         if not (self.compatible and self.keeper_charts and day and day <= self.date
                 and self.season == mb.season_key_for_date(date.fromisoformat(self.date))):
@@ -1852,6 +2045,13 @@ class Scout:
         return [dict(p, **{k:values.get(k) for k in (opts["x"],opts["y"])})
                 for p in rows for values in (pair(p),)], "League archive · " + day
 
+    def invalidate_archive(self):
+        self.season = None
+        self.trends.clear()
+        self._aliases_for = None
+        self.save_check = 0
+        self.newer_save = False
+
     def archive_status(self):
         if self.archive_job is None:
             return
@@ -1859,13 +2059,15 @@ class Scout:
         if code is None:
             return
         self.archive_job=None
+        if self.watcher.running is not None:
+            self.watcher.finished(code)
+            if code in (auto_archive.SKIPPED, auto_archive.BUSY, auto_archive.FUTURE):
+                return
         if code:
             self.archive_note="Archive update failed. Check the save and retry."
         else:
             self.archive_note="League archive updated from "+self.archive_name
-            self.season=None
-            self.trends.clear()
-            self.save_check=0
+            self.invalidate_archive()
 
     def _stage(self, req):
         # Retain deltas only. The plugin may send the final batch with Publish,
@@ -2008,7 +2210,7 @@ class Scout:
             save_info={s["name"]:s for s in mb.list_fm_saves()}
             saves = {name:s["path"] for name,s in save_info.items()}
         if action.startswith("archive:"):
-            # Only the optional, explicit archive action reads a new save.
+            # Manual imports still require an explicit selection from the save picker.
             target = Path(saves[action.removeprefix("archive:")]).resolve()
             if target.parent != mb.DEFAULT_GAMES_DIR.resolve() or target.suffix != ".fm":
                 raise ValueError("Invalid archive source")
@@ -2125,6 +2327,9 @@ class Scout:
             pool=self.pool(group,opts)
             base["available"] = sorted({key for row in pool.base for key,v in row.items()
                                         if key in LABELS and v is not None})
+            if self.active:
+                present = {k for k in POSITION_FIELDS if any(pool.value(r, k) is not None for r in pool.base)}
+                base["available"] = sorted(set(base["available"]) | present)
             base["peers"]=len(pool.base)
             if opts.get("weights")=={}:
                 return base
@@ -2215,7 +2420,7 @@ class Scout:
 
 
 def clean(p):
-    return {k:v for k,v in p.items() if not k.startswith(("_","pct_","score_"))}
+    return {k:v for k,v in p.items() if k == "score_within_lg" or not k.startswith(("_","pct_","score_"))}
 
 
 def destination(suffix):
@@ -2494,6 +2699,34 @@ class CheckpointWriter:
         return dict(ack=True,queued=True)
 
 
+def worker_requests(stream, scout):
+    # FM can leave its pipe open without sending a request for an entire
+    # match. Only this thread touches the scout or starts an importer.
+    from queue import Queue, Empty
+    from threading import Thread
+
+    lines = Queue(maxsize=2)
+
+    def read_requests():
+        try:
+            for line in stream:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    Thread(target=read_requests, daemon=True, name="FM requests").start()
+    while True:
+        try:
+            line = lines.get(timeout=auto_archive.POLL_SECONDS)
+        except Empty:
+            scout.watcher.poll(scout)
+            continue
+        if line is None:
+            return
+        yield line
+        scout.watcher.poll(scout)
+
+
 if __name__ == "__main__":
     import traceback
     # Let FM win scheduler contention, including during a large restore.
@@ -2508,7 +2741,7 @@ if __name__ == "__main__":
     gc.set_threshold(100_000, 10, 10)
     scout=Scout()
     writer=CheckpointWriter()
-    for line in sys.stdin:
+    for line in worker_requests(sys.stdin, scout):
         try:
             request=json.loads(line)
             response=writer.submit(scout,request) if request.get("view")=="Checkpoint" else scout.respond(request)

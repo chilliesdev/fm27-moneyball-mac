@@ -77,9 +77,9 @@ class BuildMoneyballUnitTests(unittest.TestCase):
 
         empty: dict[str, float] = defaultdict(float)
         z = build_moneyball._compute_metrics(empty)
-        self.assertEqual(z["goals_p90"], 0.0)
-        self.assertEqual(z["pass_pct"], 0.0)
-        self.assertEqual(z["avg_rating"], 0.0)
+        self.assertIsNone(z["goals_p90"])
+        self.assertIsNone(z["pass_pct"])
+        self.assertIsNone(z["avg_rating"])
 
     def test_compute_metrics_preserves_none_vs_real_zero_vs_nonzero(self) -> None:
         def make_raw(pressures_completed: float | None, **extra: float | None) -> dict[str, float | None]:
@@ -123,7 +123,9 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         self.assertEqual(m_zero["pressures_att_p90"], 0.0)
         self.assertEqual(m_zero["pressures_cmp_p90"], 0.0)
         self.assertIsNotNone(m_zero["pressures_cmp_p90"])
-        self.assertEqual(m_zero["xg_per_shot"], 0.0)
+        self.assertIsNone(m_zero["xg_per_shot"])
+        attempted = build_moneyball._compute_metrics(make_raw(0.0, shots=1))
+        self.assertEqual(attempted["xg_per_shot"], 0.0)
 
         m_nonzero = build_moneyball._compute_metrics(make_raw(45.0))
         self.assertEqual(m_nonzero["pressures_att_p90"], 9.0)
@@ -1191,27 +1193,20 @@ class BuildMoneyballUnitTests(unittest.TestCase):
         base_zero.update({"minutes": 900.0, "starts": 10.0, "substitute_appearances": 0.0, "_rating_sum": 70.0, "_rating_apps": 10.0})
 
         m_zero = build_moneyball._compute_metrics(dict(base_zero))
-        for key in (
-            "npxg_xa_p90",
-            "npg_minus_npxg_p90",
-            "a_minus_xa_p90",
-            "npxg_per_shot",
-            "box_shot_pct",
-            "xa_per_key_pass",
-            "op_key_pass_pct",
-            "op_cross_share_pct",
-            "prog_pass_pct",
-            "net_poss_p90",
-            "poss_win_pct",
-            "def_actions_p90",
-            "pressure_pct",
-            "clean_tackle_pct",
-            "net_fouls_p90",
-            "gk_catch_pct",
-            "xg_prev_per_sot",
-        ):
-            self.assertEqual(m_zero[key], 0.0, f"Expected real 0.0 for {key}")
-            self.assertIsNotNone(m_zero[key])
+        for key in ("npxg_xa_p90", "npg_minus_npxg_p90", "a_minus_xa_p90",
+                    "net_poss_p90", "def_actions_p90", "net_fouls_p90"):
+            self.assertEqual(m_zero[key], 0.0, key)
+        attempted = build_moneyball._compute_metrics(dict(
+            base_zero, shots=2, shots_outside_box=2, key_passes=1, crosses_attempted=1,
+            passes_completed=1, possession_lost=1, pressures_attempted=1, fouls_made=1,
+            saves_parried=1, shots_on_target_faced=1, penalties_taken=1,
+        ))
+        for key in ("npxg_per_shot", "box_shot_pct", "xa_per_key_pass", "op_key_pass_pct",
+                    "op_cross_share_pct", "prog_pass_pct", "poss_win_pct", "pressure_pct",
+                    "clean_tackle_pct", "gk_catch_pct", "xg_prev_per_sot", "penalty_pct",
+                    "cross_pct", "conversion_pct", "xg_per_shot"):
+            self.assertIsNone(m_zero[key], key)
+            self.assertEqual(attempted[key], 0.0, key)
         self.assertEqual(m_zero["start_pct"], 100.0)
         self.assertEqual(m_zero["mins_per_app"], 90.0)
 

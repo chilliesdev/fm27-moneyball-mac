@@ -75,7 +75,8 @@ class Table:
         end=pos+self.mask_size
         mask=int.from_bytes(self.data[pos:end],"little")
         values=self.numbers.unpack_from(self.data,end)
-        return {k:(values[i] if mask & (1<<i) else None) for i,k in enumerate(self.fields)}
+        return mb.clear_undefined_ratios({k: (values[i] if mask & (1<<i) else None)
+                                          for i, k in enumerate(self.fields)})
 
 
 def build(folder):
@@ -90,41 +91,44 @@ def build(folder):
     with fmsave.open(path) as save:
         if save.info.game_date.isoformat() != meta["in_game_date"]:
             raise ValueError("Archive date changed")
-        clubs = {c.uid:getattr(c.gender,"raw",None) for c in save.clubs()}
-        ids, genders, duplicates, seen = {}, {}, set(), set()
-        for p in save.players():
-            if not p.unique_id:
-                continue
-            image = str(p.unique_id)
-            if image in seen:
-                duplicates.add(image)
-            seen.add(image)
-            ids[p.uid] = image
-            gender = clubs.get(p.club_uid)
-            if gender in (0,1):
-                genders[image] = ("Men","Women")[gender]
-        for image in duplicates:
-            genders.pop(image,None)
-        rows = {kind:{} for kind in KINDS.values()}
-        for item in save.player_season_stats():
-            image = ids.get(item.player_uid)
-            if not image or image in duplicates or item.kind not in rows:
-                continue
-            group = rows[item.kind]
-            bucket = group.setdefault(image, {"_rating_sum":0., "_rating_apps":0.})
-            mb._accumulate_stat_row(bucket,item)
-    if path.stat().st_mtime != meta["save_mtime"]:
-        raise ValueError("Save changed during import")
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        def write(name, value):
-            with gzip.open(Path(tmp)/(name+".gz"), "wt", compresslevel=1) as stream:
-                json.dump(value, stream, allow_nan=False, separators=(",",":"))
-        write("gender", genders)
-        for name, group in rows.items():
-            print(name,len(group),flush=True)
-            pack(Path(tmp)/name,group)
-        if not target.exists():
-            os.rename(tmp,target)
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            write_tables(Path(tmp), save.clubs(), save.players(), save.player_season_stats())
+            if path.stat().st_mtime != meta["save_mtime"]:
+                raise ValueError("Save changed during import")
+            if not target.exists():
+                os.rename(tmp, target)
+
+
+def write_tables(folder, clubs, players, season_stats):
+    clubs = {c.uid:getattr(c.gender,"raw",None) for c in clubs}
+    ids, genders, duplicates, seen = {}, {}, set(), set()
+    for p in players:
+        if not p.unique_id:
+            continue
+        image = str(p.unique_id)
+        if image in seen:
+            duplicates.add(image)
+        seen.add(image)
+        ids[p.uid] = image
+        gender = clubs.get(p.club_uid)
+        if gender in (0,1):
+            genders[image] = ("Men","Women")[gender]
+    for image in duplicates:
+        genders.pop(image,None)
+    rows = {kind:{} for kind in KINDS.values()}
+    for item in season_stats:
+        image = ids.get(item.player_uid)
+        if not image or image in duplicates or item.kind not in rows:
+            continue
+        group = rows[item.kind]
+        bucket = group.setdefault(image, {"_rating_sum":0., "_rating_apps":0.})
+        mb._accumulate_stat_row(bucket,item)
+    def write(name, value):
+        with gzip.open(folder/(name+".gz"), "wt", compresslevel=1) as stream:
+            json.dump(value, stream, allow_nan=False, separators=(",",":"))
+    write("gender", genders)
+    for name, group in rows.items():
+        pack(folder/name,group)
 
 
 if __name__ == "__main__":

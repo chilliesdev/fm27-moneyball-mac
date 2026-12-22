@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import bisect
 import csv
+import fcntl
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -587,9 +589,15 @@ def list_fm_saves(games_dir: Path = DEFAULT_GAMES_DIR) -> list[dict[str, Any]]:
     saves: list[dict[str, Any]] = []
     for path in games_dir.glob("*.fm"):
         name_lower = path.name.lower()
-        if "last save overwrite backup" in name_lower or name_lower.startswith("._"):
+        if "last save overwrite backup" in name_lower or name_lower.startswith(".") or path.is_symlink():
             continue
-        stat = path.stat()
+        try:
+            if not path.is_file():
+                continue
+            stat = path.stat()
+        except OSError:
+            # FM replaces the file while saving.
+            continue
         saves.append(
             {
                 "name": path.name,
@@ -1100,14 +1108,14 @@ def _resolve_scheduled_club_leagues(
 
 
 def _raw_num(raw: Mapping[str, float | None], key: str) -> float | None:
-    val = raw[key] if isinstance(raw, defaultdict) else raw.get(key)
+    val = raw.get(key)
     return None if val is None else float(val)
 
 
 def _safe_pct(num: float | None, den: float | None) -> float | None:
-    if num is None or den is None:
+    if num is None or den is None or den <= 0:
         return None
-    return round((num / den) * 100.0, 2) if den > 0 else 0.0
+    return round((num / den) * 100.0, 2)
 
 
 def _season_totals(raw: Mapping[str, float | None]) -> dict[str, Any]:
@@ -1118,12 +1126,7 @@ def _season_totals(raw: Mapping[str, float | None]) -> dict[str, Any]:
     assists = _raw_num(raw, "assists")
     rating_sum = _raw_num(raw, "_rating_sum")
     rating_apps = _raw_num(raw, "_rating_apps")
-    if rating_sum is None or rating_apps is None:
-        avg_rating: float | None = None
-    elif rating_apps > 0:
-        avg_rating = round(rating_sum / rating_apps, 2)
-    else:
-        avg_rating = 0.0
+    avg_rating = round(rating_sum / rating_apps, 2) if rating_sum is not None and rating_apps and rating_apps > 0 else None
     return {
         "minutes": int(round(mins)) if mins is not None else None,
         "starts": int(round(starts)) if starts is not None else None,
@@ -1143,7 +1146,7 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
         if mins is None or src_val is None:
             m[out_key] = None
         else:
-            m[out_key] = round(src_val / nineties, 3) if nineties > 0 else 0.0
+            m[out_key] = round(src_val / nineties, 3) if nineties > 0 else None
 
     aerial_att = _raw_num(raw, "aerial_challenges_attempted")
     headers_won = _raw_num(raw, "headers_won")
@@ -1151,7 +1154,7 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
         m["headers_lost_p90"] = None
     else:
         headers_lost = max(0.0, aerial_att - headers_won)
-        m["headers_lost_p90"] = round(headers_lost / nineties, 3) if nineties > 0 else 0.0
+        m["headers_lost_p90"] = round(headers_lost / nineties, 3) if nineties > 0 else None
 
     saves_held = _raw_num(raw, "saves_held")
     saves_parried = _raw_num(raw, "saves_parried")
@@ -1164,7 +1167,7 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if mins is None or saves_total is None:
         m["saves_p90"] = None
     else:
-        m["saves_p90"] = round(saves_total / nineties, 3) if nineties > 0 else 0.0
+        m["saves_p90"] = round(saves_total / nineties, 3) if nineties > 0 else None
 
     shots = _raw_num(raw, "shots")
     shots_outside_box = _raw_num(raw, "shots_outside_box")
@@ -1201,12 +1204,12 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if expected_goals is None or shots is None:
         m["xg_per_shot"] = None
     else:
-        m["xg_per_shot"] = round(expected_goals / shots, 3) if shots > 0 else 0.0
+        m["xg_per_shot"] = round(expected_goals / shots, 3) if shots > 0 else None
     if npxg is None or shots is None or pen_taken is None:
         m["npxg_per_shot"] = None
     else:
         np_shots = max(0.0, shots - pen_taken)
-        m["npxg_per_shot"] = round(npxg / np_shots, 3) if np_shots > 0 else 0.0
+        m["npxg_per_shot"] = round(npxg / np_shots, 3) if np_shots > 0 else None
     if shots is None or shots_outside_box is None:
         m["box_shot_pct"] = None
     else:
@@ -1215,19 +1218,19 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if mins is None or npxg is None or xa is None:
         m["npxg_xa_p90"] = None
     else:
-        m["npxg_xa_p90"] = round((npxg + xa) / nineties, 3) if nineties > 0 else 0.0
+        m["npxg_xa_p90"] = round((npxg + xa) / nineties, 3) if nineties > 0 else None
     if mins is None or goals is None or pen_scored is None or npxg is None:
         m["npg_minus_npxg_p90"] = None
     else:
-        m["npg_minus_npxg_p90"] = round(((goals - pen_scored) - npxg) / nineties, 3) if nineties > 0 else 0.0
+        m["npg_minus_npxg_p90"] = round(((goals - pen_scored) - npxg) / nineties, 3) if nineties > 0 else None
     if mins is None or assists is None or xa is None:
         m["a_minus_xa_p90"] = None
     else:
-        m["a_minus_xa_p90"] = round((assists - xa) / nineties, 3) if nineties > 0 else 0.0
+        m["a_minus_xa_p90"] = round((assists - xa) / nineties, 3) if nineties > 0 else None
     if xa is None or key_passes is None:
         m["xa_per_key_pass"] = None
     else:
-        m["xa_per_key_pass"] = round(xa / key_passes, 3) if key_passes > 0 else 0.0
+        m["xa_per_key_pass"] = round(xa / key_passes, 3) if key_passes > 0 else None
 
     m["op_key_pass_pct"] = _safe_pct(op_key_passes, key_passes)
     m["op_cross_share_pct"] = _safe_pct(op_crosses_att, crosses_att)
@@ -1240,7 +1243,7 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if mins is None or poss_won is None or poss_lost is None:
         m["net_poss_p90"] = None
     else:
-        m["net_poss_p90"] = round((poss_won - poss_lost) / nineties, 3) if nineties > 0 else 0.0
+        m["net_poss_p90"] = round((poss_won - poss_lost) / nineties, 3) if nineties > 0 else None
     m["poss_win_pct"] = _safe_pct(
         poss_won,
         (poss_won + poss_lost) if (poss_won is not None and poss_lost is not None) else None,
@@ -1248,7 +1251,7 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if mins is None or tackles_cmp is None or interceptions is None or blocks is None:
         m["def_actions_p90"] = None
     else:
-        m["def_actions_p90"] = round((tackles_cmp + interceptions + blocks) / nineties, 3) if nineties > 0 else 0.0
+        m["def_actions_p90"] = round((tackles_cmp + interceptions + blocks) / nineties, 3) if nineties > 0 else None
     m["pressure_pct"] = _safe_pct(pressures_cmp, pressures_att)
     m["clean_tackle_pct"] = _safe_pct(
         tackles_cmp,
@@ -1257,14 +1260,14 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if mins is None or fouls_against is None or fouls_made is None:
         m["net_fouls_p90"] = None
     else:
-        m["net_fouls_p90"] = round((fouls_against - fouls_made) / nineties, 3) if nineties > 0 else 0.0
+        m["net_fouls_p90"] = round((fouls_against - fouls_made) / nineties, 3) if nineties > 0 else None
 
     m["save_pct"] = _safe_pct(saves_total, sot_faced)
     m["gk_catch_pct"] = _safe_pct(saves_held, saves_total)
     if xg_prev is None or sot_faced is None:
         m["xg_prev_per_sot"] = None
     else:
-        m["xg_prev_per_sot"] = round(xg_prev / sot_faced, 3) if sot_faced > 0 else 0.0
+        m["xg_prev_per_sot"] = round(xg_prev / sot_faced, 3) if sot_faced > 0 else None
 
     starts = _raw_num(raw, "starts")
     subs = _raw_num(raw, "substitute_appearances")
@@ -1274,8 +1277,38 @@ def _compute_metrics(raw: Mapping[str, float | None]) -> dict[str, Any]:
     if mins is None or apps_total is None:
         m["mins_per_app"] = None
     else:
-        m["mins_per_app"] = round(mins / apps_total, 1) if apps_total > 0 else 0.0
+        m["mins_per_app"] = round(mins / apps_total, 1) if apps_total > 0 else None
     return m
+
+
+# Migrate pre-fix archives, split tables and live checkpoints in memory.
+_RATIO_BASES = {
+    "shots_p90": ("conversion_pct", "box_shot_pct", "sot_pct", "xg_per_shot", "npxg_per_shot"),
+    "key_passes_p90": ("xa_per_key_pass", "op_key_pass_pct"),
+    "passes_att_p90": ("pass_pct",), "passes_cmp_p90": ("prog_pass_pct",),
+    "penalties_taken_p90": ("penalty_pct",), "crosses_att_p90": ("cross_pct", "op_cross_share_pct"),
+    "op_crosses_att_p90": ("op_cross_pct",), "aerial_att_p90": ("headers_won_pct",),
+    "pressures_att_p90": ("pressure_pct",), "tackles_att_p90": ("tackle_pct",),
+    "saves_p90": ("gk_catch_pct",), "sot_faced_p90": ("xg_prev_per_sot", "save_pct"),
+    "apps": ("start_pct", "clean_sheet_pct", "mins_per_app"),
+}
+
+
+def clear_undefined_ratios(row):
+    for base, keys in _RATIO_BASES.items():
+        if row.get(base) == 0:
+            for key in keys:
+                if key in row:
+                    row[key] = None
+    if row.get("shots_p90") == row.get("penalties_taken_p90") and row.get("shots_p90") is not None:
+        row["npxg_per_shot"] = None
+    if row.get("poss_won_p90") == row.get("poss_lost_p90") == 0:
+        row["poss_win_pct"] = None
+    if row.get("tackles_cmp_p90") == row.get("fouls_made_p90") == 0:
+        row["clean_tackle_pct"] = None
+    if row.get("avg_rating") == 0:
+        row["avg_rating"] = None
+    return row
 
 
 def _materialize_all_metrics(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1659,6 +1692,7 @@ def _extract_league_table_context(
     tables: Iterable[Any],
     clubs_by_uid: Mapping[int, Any],
     comp_rules: Iterable[Any] = (),
+    *, women: bool = False,
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     """Return domestic league table context keyed by club_uid (senior) and team_id."""
     rules_by_comp = _build_comp_rules_map(comp_rules)
@@ -1681,7 +1715,7 @@ def _extract_league_table_context(
             if row.team_slot == 0:
                 slot0_count += 1
             club = clubs_by_uid.get(row.club_uid) if row.club_uid is not None else None
-            if club is not None and not _is_women_club(club) and club.nation_id is not None:
+            if club is not None and _is_women_club(club) == women and club.nation_id is not None:
                 nat_counts[club.nation_id] += 1
         if not nat_counts:
             continue
@@ -1701,7 +1735,7 @@ def _extract_league_table_context(
             if row.club_uid is None:
                 continue
             club = clubs_by_uid.get(row.club_uid)
-            if club is None or _is_women_club(club) or club.nation_id != dom_nat:
+            if club is None or _is_women_club(club) != women or club.nation_id != dom_nat:
                 continue
             played = int(getattr(row, "played", None) or 0)
             points = getattr(row, "points", None)
@@ -2554,6 +2588,7 @@ def _compute_club_squad_context(
                 "players": 0,
                 "minutes": 0.0,
                 "goals": 0.0,
+                "goals_valid": True,
                 "npxg": 0.0,
                 "npxg_valid": True,
                 "xa": 0.0,
@@ -2566,7 +2601,9 @@ def _compute_club_squad_context(
         b["players"] += 1
         b["minutes"] += mins
         g = _raw_num(raw, "goals")
-        if g is not None:
+        if g is None:
+            b["goals_valid"] = False
+        else:
             b["goals"] += g
         npxg = _raw_num(raw, "non_penalty_expected_goals")
         if npxg is None:
@@ -2622,10 +2659,54 @@ def _compute_club_squad_context(
     return squad_totals, league_avg_rep
 
 
+def _live_context(players, clubs, stats, tables, team_tables, consistency, possession):
+    """Keep dated facts even for players outside the 450-minute league export."""
+    images = Counter(str(p.unique_id) for p in players.values() if getattr(p, "unique_id", None))
+    keepers = {}
+    league_minutes = defaultdict(int)
+    for item in stats:
+        player = players.get(item.player_uid)
+        if not player or not item.minutes or item.club_uid != _player_effective_club_uid(player):
+            continue
+        if getattr(player, "team_id", None) is not None and getattr(item, "team_id", None) != player.team_id:
+            continue
+        kind = getattr(item.kind, "value", item.kind)
+        if kind == "league":
+            league_minutes[item.player_uid] += item.minutes
+        if kind == "overall" and getattr(item, "shots_on_target_faced", None) is not None:
+            keeper = _compute_metrics({key: getattr(item, key, None) for key in SUM_COUNT_FIELDS})
+            keepers[item.player_uid] = {key: keeper[key] for key in
+                ("minutes", "saves_p90", "goals_allowed_p90", "sot_faced_p90", "xg_prev_per_sot")}
+    result = {}
+    for uid, player in players.items():
+        image = str(getattr(player, "unique_id", None))
+        if images[image] != 1:
+            continue
+        club = _player_effective_club_uid(player)
+        team = getattr(player, "team_id", None)
+        table = team_tables.get(team)
+        if table is None and not getattr(player, "team_slot", None):
+            table = tables.get(club)
+        fields = dict(consistency.get(uid, {}))
+        if table and table["played"]:
+            fields["club_ppg"] = table["ppg"]
+            if uid in league_minutes:
+                fields["avail_mins_pct"] = round(min(100, league_minutes[uid] / (90 * table["played"]) * 100), 1)
+        if team in possession:
+            fields["club_est_poss_pct"] = possession[team]
+        if uid in keepers:
+            fields["keeper"] = keepers[uid]
+        club_image = getattr(clubs.get(club), "unique_id", None)
+        if fields and club_image:
+            result[image] = dict(fields, club_img_id=str(club_image))
+    return result
+
+
 def _load_save_snapshot(
     save_path: Path,
     comp_names: dict[int, str],
     nation_names: dict[int, str],
+    *, include_splits: bool = False,
 ) -> dict[str, Any]:
     with fmsave.open(save_path, competition_names=comp_names or None) as career_save:
         info = career_save.info
@@ -2716,8 +2797,12 @@ def _load_save_snapshot(
             league_tables, clubs_by_uid, comp_rules
         )
 
+        women_tables, women_teams = _extract_league_table_context(
+            league_tables, clubs_by_uid, comp_rules, women=True
+        )
         players_by_uid: dict[int, Any] = {}
-        for pl in career_save.players():
+        all_players = {pl.uid: pl for pl in career_save.players()}
+        for pl in all_players.values():
             team_club_uid = getattr(pl, "team_club_uid", None)
             if _is_women_club(clubs_by_uid.get(pl.club_uid)) or (
                 team_club_uid is not None and _is_women_club(clubs_by_uid.get(team_club_uid))
@@ -2774,7 +2859,7 @@ def _load_save_snapshot(
             try:
                 match_rows = list(match_fn())
                 match_consistency = _aggregate_match_consistency(
-                    match_rows, players_by_uid, club_reps, club_table_ctx, fixtures_list
+                    match_rows, all_players, club_reps, club_table_ctx | women_tables, fixtures_list
                 )
             except Exception:
                 match_consistency = {}
@@ -2818,6 +2903,9 @@ def _load_save_snapshot(
         "career_history": career_history,
         "has_injuries_data": has_injuries_data,
         "injuries_by_uid": injuries_by_uid,
+        "split_sources": (clubs_by_uid, all_players, season_stats) if include_splits else None,
+        "live_context": _live_context(all_players, clubs_by_uid, season_stats, club_table_ctx | women_tables,
+                                      team_table_ctx | women_teams, match_consistency, team_match_poss),
         "match_consistency": match_consistency,
         "team_match_poss": team_match_poss,
     }
@@ -3215,7 +3303,7 @@ def _build_player_records(
                 # Club squad share & PAdj defending
                 sq = squad_totals.get(club_uid_str)
                 club_gf = table_ctx["gf"] if (table_ctx and table_ctx.get("gf") is not None) else None
-                sq_goals = sq["goals"] if (sq and sq["players"] >= MIN_CLUB_SQUAD_PLAYERS) else None
+                sq_goals = sq["goals"] if (sq and sq["goals_valid"] and sq["players"] >= MIN_CLUB_SQUAD_PLAYERS) else None
                 team_goals_den = club_gf if club_gf is not None else sq_goals
                 base_record["team_goal_share_pct"] = _safe_pct(_raw_num(raw_stats, "goals"), team_goals_den)
                 if sq and sq["players"] >= MIN_CLUB_SQUAD_PLAYERS and sq["minutes"] >= MIN_CLUB_SQUAD_MINUTES:
@@ -3939,6 +4027,88 @@ def _fit_ridge_ols(
     return intercept, weights
 
 
+def adjusted_rate(raw, prior, minutes):
+    if raw is None or prior is None or not minutes or minutes <= 0:
+        return None
+    return round((raw * minutes + prior * SHRINKAGE_PRIOR_MINUTES) / (minutes + SHRINKAGE_PRIOR_MINUTES), 3)
+
+
+def _within_league_scores(records, metric_defs):
+    # Within-league role-score percentiles for loaded leagues
+    loaded_by_lg: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in records:
+        if r.get("league_tier") == "loaded" and r.get("league"):
+            loaded_by_lg[str(r["league"])].append(r)
+    for lg_recs in loaded_by_lg.values():
+        lg_900 = [x for x in lg_recs if int(x.get("minutes") or 0) >= MIN_MINUTES_BASELINE]
+        lg_450 = [x for x in lg_recs if int(x.get("minutes") or 0) >= MIN_MINUTES_DATASET]
+        lg_base = lg_900 if len(lg_900) >= 15 else lg_450
+        if len(lg_base) < 5:
+            continue
+        lg_sorted_dist = {
+            key: sorted(float(x[key]) for x in lg_base if x.get(key) is not None)
+            for key, _, _ in metric_defs
+        }
+        for r in lg_recs:
+            lg_pcts = [
+                _percentile_score(lg_sorted_dist[key], float(r[key]), higher)
+                for key, _, higher in metric_defs
+                if r.get(key) is not None and lg_sorted_dist[key]
+            ]
+            r["score_within_lg"] = round(sum(lg_pcts) / len(lg_pcts), 1) if lg_pcts else None
+
+
+def _age_peer_scores(records):
+    # Age-peer score: percentile of score_overall within similar-age peers in this position
+    age_scores: list[tuple[int, float]] = [
+        (int(r["age"]), float(r["score_overall"]))
+        for r in records
+        if r.get("age") is not None and r.get("score_overall") is not None
+    ]
+    age_bucket_cache: dict[int, list[float]] = {}
+
+    for r in records:
+        sc, age = r.get("score_overall"), r.get("age")
+        if sc is not None and age is not None:
+            age_int = int(age)
+            bucket_key = 21 if age_int <= 21 else age_int
+            if bucket_key not in age_bucket_cache:
+                if age_int <= 21:
+                    peers = sorted(s for a, s in age_scores if a <= 21)
+                else:
+                    peers = sorted(s for a, s in age_scores if abs(a - age_int) <= 1)
+                age_bucket_cache[bucket_key] = peers
+            peers = age_bucket_cache[bucket_key]
+            r["age_peer_score"] = (
+                _percentile_score(peers, float(sc), True) if len(peers) >= MIN_AGE_PEERS else None
+            )
+        else:
+            r["age_peer_score"] = None
+
+
+def _strength_score(r, sc, eff_rep, anchor_rep):
+    if sc is not None and eff_rep is not None and float(eff_rep) > 0 and anchor_rep is not None:
+        ppg = r.get("club_ppg")
+        ppg_adj = 0.0
+        if ppg is not None:
+            ppg_f = float(ppg)
+            if ppg_f < 1.35:
+                ppg_adj = min(4.0, (1.35 - ppg_f) * 4.0)
+            elif ppg_f > 2.1:
+                ppg_adj = max(-3.0, (2.1 - ppg_f) * 3.0)
+        c_rep_val = r.get("club_rep")
+        c_rel = (
+            _clamp((float(c_rep_val) - float(eff_rep)) / 1000.0, -2.5, 2.5)
+            if (c_rep_val is not None and float(c_rep_val) > 0)
+            else 0.0
+        )
+        lg_adj = _clamp(((float(eff_rep) - anchor_rep) / 1000.0) * 3.5, -10.0, 10.0)
+        club_adj = _clamp(1.5 * c_rel + ppg_adj, -3.0, 4.0)
+        return round(_clamp(float(sc) + lg_adj + club_adj, 0.0, 100.0), 1)
+    else:
+        return None
+
+
 def _score_groups(
     pool_records: dict[str, list[dict[str, Any]]],
     squad_records: list[dict[str, Any]] | None = None,
@@ -3982,14 +4152,7 @@ def _score_groups(
             for dst_key, src_key in (("adj_npxg_xa_p90", "npxg_xa_p90"), ("adj_def_actions_p90", "def_actions_p90")):
                 raw_v = r.get(src_key)
                 prior = prior_means.get(src_key)
-                if raw_v is None or prior is None or mins_val is None or float(mins_val) <= 0:
-                    r[dst_key] = None
-                else:
-                    m_f = float(mins_val)
-                    r[dst_key] = round(
-                        (float(raw_v) * m_f + prior * SHRINKAGE_PRIOR_MINUTES) / (m_f + SHRINKAGE_PRIOR_MINUTES),
-                        3,
-                    )
+                r[dst_key] = adjusted_rate(raw_v, prior, mins_val)
 
         sorted_dist: dict[str, list[float]] = {
             key: sorted(float(r[key]) for r in baseline if r.get(key) is not None)
@@ -4030,28 +4193,7 @@ def _score_groups(
             r["score_overall"] = round(sum(avail_all) / len(avail_all), 1) if avail_all else None
             r["score_within_lg"] = None
 
-        # Within-league role-score percentiles for loaded leagues
-        loaded_by_lg: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for r in records:
-            if r.get("league_tier") == "loaded" and r.get("league"):
-                loaded_by_lg[str(r["league"])].append(r)
-        for lg_recs in loaded_by_lg.values():
-            lg_900 = [x for x in lg_recs if int(x.get("minutes") or 0) >= MIN_MINUTES_BASELINE]
-            lg_450 = [x for x in lg_recs if int(x.get("minutes") or 0) >= MIN_MINUTES_DATASET]
-            lg_base = lg_900 if len(lg_900) >= 15 else lg_450
-            if len(lg_base) < 5:
-                continue
-            lg_sorted_dist = {
-                key: sorted(float(x[key]) for x in lg_base if x.get(key) is not None)
-                for key, _, _ in metric_defs
-            }
-            for r in lg_recs:
-                lg_pcts = [
-                    _percentile_score(lg_sorted_dist[key], float(r[key]), higher)
-                    for key, _, higher in metric_defs
-                    if r.get(key) is not None and lg_sorted_dist[key]
-                ]
-                r["score_within_lg"] = round(sum(lg_pcts) / len(lg_pcts), 1) if lg_pcts else None
+        _within_league_scores(records, metric_defs)
 
         group_anchors = _translation_anchors(records, baseline)
 
@@ -4077,13 +4219,7 @@ def _score_groups(
         age_vals = [float(r["age"]) for r in baseline if r.get("age") is not None]
         mean_age = (sum(age_vals) / len(age_vals)) if age_vals else 24.0
 
-        # Age-peer score: percentile of score_overall within similar-age peers in this position
-        age_scores: list[tuple[int, float]] = [
-            (int(r["age"]), float(r["score_overall"]))
-            for r in records
-            if r.get("age") is not None and r.get("score_overall") is not None
-        ]
-        age_bucket_cache: dict[int, list[float]] = {}
+        _age_peer_scores(records)
 
         # Multi-factor Market Inefficiency: OLS residual of score_overall vs (log10(cost), age, league_rep)
         val_feats: list[tuple[float, ...]] = []
@@ -4117,48 +4253,13 @@ def _score_groups(
         for r in records:
             sc = r.get("score_overall")
             age = r.get("age")
-            if sc is not None and age is not None:
-                age_int = int(age)
-                bucket_key = 21 if age_int <= 21 else age_int
-                if bucket_key not in age_bucket_cache:
-                    if age_int <= 21:
-                        peers = sorted(s for a, s in age_scores if a <= 21)
-                    else:
-                        peers = sorted(s for a, s in age_scores if abs(a - age_int) <= 1)
-                    age_bucket_cache[bucket_key] = peers
-                peers = age_bucket_cache[bucket_key]
-                r["age_peer_score"] = (
-                    _percentile_score(peers, float(sc), True) if len(peers) >= MIN_AGE_PEERS else None
-                )
-            else:
-                r["age_peer_score"] = None
-
             # Re-anchored strength-adjusted score (league tier/proxy + club relative strength + PPG)
             eff_rep = (
                 r.get("league_avg_rep")
                 if r.get("league_avg_rep") is not None
                 else r.get("league_rep_proxy")
             )
-            if sc is not None and eff_rep is not None and float(eff_rep) > 0 and anchor_rep is not None:
-                ppg = r.get("club_ppg")
-                ppg_adj = 0.0
-                if ppg is not None:
-                    ppg_f = float(ppg)
-                    if ppg_f < 1.35:
-                        ppg_adj = min(4.0, (1.35 - ppg_f) * 4.0)
-                    elif ppg_f > 2.1:
-                        ppg_adj = max(-3.0, (2.1 - ppg_f) * 3.0)
-                c_rep_val = r.get("club_rep")
-                c_rel = (
-                    _clamp((float(c_rep_val) - float(eff_rep)) / 1000.0, -2.5, 2.5)
-                    if (c_rep_val is not None and float(c_rep_val) > 0)
-                    else 0.0
-                )
-                lg_adj = _clamp(((float(eff_rep) - anchor_rep) / 1000.0) * 3.5, -10.0, 10.0)
-                club_adj = _clamp(1.5 * c_rel + ppg_adj, -3.0, 4.0)
-                r["strength_adj_score"] = round(_clamp(float(sc) + lg_adj + club_adj, 0.0, 100.0), 1)
-            else:
-                r["strength_adj_score"] = None
+            r["strength_adj_score"] = _strength_score(r, sc, eff_rep, anchor_rep)
 
             r_age = float(age) if age is not None else mean_age
             r_rep_scaled = float(eff_rep if (eff_rep is not None and float(eff_rep) > 0) else default_rep) / 1000.0
@@ -4358,24 +4459,39 @@ def _update_seasons_index(
     _write_json_atomic(SEASONS_DIR / "index.json", {"latest_season": season_key, "seasons": entries}, indent=2)
 
 
+@contextmanager
+def archive_lock(*, wait=True):
+    """Serialize the in-game worker, command line and dashboard importers."""
+    SEASONS_DIR.mkdir(parents=True, exist_ok=True)
+    with (SEASONS_DIR / ".import.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        yield
+
+
 def build_from_save(save_path: Path) -> dict[str, Any]:
     """Read a .fm save directly, archive its season snapshot, and update latest app data."""
     save_path = Path(save_path).expanduser().resolve()
     if not save_path.exists():
         raise FileNotFoundError(f"Save file not found: {save_path}")
 
-    save_stat = save_path.stat()
-    warnings.simplefilter("ignore")
-    comp_names, nation_names = load_fm27_names()
-    snapshot = _load_save_snapshot(save_path, comp_names, nation_names)
-    season_key = snapshot["season_key"]
+    with archive_lock():
+        save_stat = save_path.stat()
+        warnings.simplefilter("ignore")
+        snapshot = _load_save_snapshot(save_path, *load_fm27_names())
+        meta = write_archive(save_path, save_stat, snapshot,
+                             SEASONS_DIR / snapshot["season_key"], APP_DATA_DIR)
+        _update_seasons_index(save_path, save_stat, snapshot)
+        return meta
 
-    season_dir = SEASONS_DIR / season_key
+
+def write_archive(save_path, save_stat, snapshot, season_dir, app_dir):
+    """Render one complete archive. Publication is the caller's responsibility."""
+    season_key = snapshot["season_key"]
     csv_dir = season_dir / "csv"
     data_dir = season_dir / "data"
     csv_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
-    APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    app_dir.mkdir(parents=True, exist_ok=True)
 
     pool_records, squad_records, search_rows, club_catalog = _build_player_records(snapshot)
     baselines = _score_groups(
@@ -4413,7 +4529,7 @@ def build_from_save(save_path: Path) -> dict[str, Any]:
     career_filename = "career_history.json"
     career_payload = {"fields": list(_CAREER_HISTORY_FIELDS), "by_uid": compact_career_rows}
     _write_json_atomic(data_dir / career_filename, career_payload)
-    _write_json_atomic(APP_DATA_DIR / career_filename, career_payload)
+    _write_json_atomic(app_dir / career_filename, career_payload)
 
     squad_records.sort(key=lambda r: int(r["minutes"]), reverse=True)
     squad_fieldnames: list[str] = []
@@ -4462,15 +4578,18 @@ def build_from_save(save_path: Path) -> dict[str, Any]:
         ensure_ascii=False,
     )
     _write_text_atomic(data_dir / search_filename, search_payload)
-    _write_text_atomic(APP_DATA_DIR / search_filename, search_payload)
+    _write_text_atomic(app_dir / search_filename, search_payload)
+    _write_json_atomic(data_dir / "live_context.json", {
+        "date": meta["in_game_date"], "club": meta["club_img_id"], "save_mtime": meta["save_mtime"],
+        "players": snapshot.get("live_context", {}),
+    })
     _write_json_atomic(data_dir / "meta.json", meta)
 
     # Sync latest season to app/data/ fallback
     for json_file in data_dir.glob("*.json"):
         if json_file.name not in (search_filename, career_filename):
-            shutil.copy2(json_file, APP_DATA_DIR / json_file.name)
+            shutil.copy2(json_file, app_dir / json_file.name)
 
-    _update_seasons_index(save_path, save_stat, snapshot)
     return meta
 
 

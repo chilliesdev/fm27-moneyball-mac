@@ -17,7 +17,7 @@ NAME = f"Moneyball-{VERSION}-Installer-macOS"
 PYTHON = ("https://github.com/astral-sh/python-build-standalone/releases/download/"
           "20261215/cpython-3.14.11%2B20261215-aarch64-apple-darwin-")
 WHEELS = {
-    "fmsave-0.18.2-py3-none-any.whl": "fe7eb5fa5b2515dc976a62766df65bc90def4b1e525fe0d142f80d2c18044faa",
+    "fmsave-0.21.0-py3-none-any.whl": "6dde712eaaed32b2cfdc034beac23dffd46342e8e2c44fbb6e93afc4fdd8ca64",
     "pillow-13.0.0-cp314-cp314-macosx_11_0_arm64.whl": "d9b0a2bee3f3e03e9f29057aedb807dbf1e1d96ee1b9d0f422d9db6c8583271d",
 }
 
@@ -51,7 +51,7 @@ def pack_runtime(cache, stage, output):
     wheels = cache / "wheels"
     if not all((wheels / w).exists() for w in WHEELS):
         run(sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--no-deps",
-            "--dest", wheels, "fmsave==0.18.2", "Pillow==13.0.0")
+            "--dest", wheels, "fmsave==0.21.0", "Pillow==13.0.0")
     verified = stage / "wheels"
     verified.mkdir()
     for name, expected in WHEELS.items():
@@ -60,11 +60,11 @@ def pack_runtime(cache, stage, output):
         if sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError(f"Unexpected wheel {name}")
     run(stage / "python/bin/python3.14", "-I", "-m", "pip", "install", "--no-index",
-        "--no-compile", "--no-deps", "--find-links", verified, "fmsave==0.18.2", "Pillow==13.0.0")
+        "--no-compile", "--no-deps", "--find-links", verified, "fmsave==0.21.0", "Pillow==13.0.0")
 
     scouting = stage / "scouting"
     scouting.mkdir()
-    for name in ("build_moneyball.py", "live_scout.py", "competition_data.py",
+    for name in ("build_moneyball.py", "live_scout.py", "competition_data.py", "auto_archive.py",
                  "scatter_presets.json", "scout_guide.json"):
         shutil.copyfile(REPO / "scouting" / name, scouting / name)
     shutil.copyfile(REPO / "LICENSE", stage / "LICENSE")

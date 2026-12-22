@@ -102,7 +102,7 @@ cd fm27-moneyball-mac
 ./install.sh --skip-build
 ```
 
-The installer creates `.venv`, installs `fmsave` and Pillow, then builds and installs the plugin if it finds `interop` and `dotnet`. **`--skip-build` skips only the optional season archive.** To import the most recently modified local save during installation, run `./install.sh` without the flag. You can also [choose a save in FM27](#season-archive) later.
+The installer creates `.venv`, installs `fmsave` and Pillow, then builds and installs the plugin if it finds `interop` and `dotnet`. **`--skip-build` skips only the archive import during installation.** To import the most recently modified local save during installation, run `./install.sh` without the flag. You can also [choose a save in FM27](#season-archive) later.
 
 If the installer reports `Skipping mod build`, check the SDK and the BepInEx path. Once both are ready, run the plugin build from the repository root.
 
@@ -136,13 +136,19 @@ In the [Hull City test](PERFORMANCE.md), 5.8.3 found 1,608 players in the first 
 
 ### Season archive
 
-Live rankings use all club competitions. The optional archive supplies league totals, history, market values, contracts and injuries where available. To update it, select **Actions → Update Archive** from the results table. Choose a local save and confirm **Replace the archive for this season?** The import runs in the background. Moneyball reads the save without writing to it.
+Live rankings use all club competitions. While FM27 is running, Moneyball checks the local FM27 games folder every three seconds, even with the scouting page closed. It starts a background import after a new or changed `.fm` file stays the same size and modification time for nine seconds. This includes manual saves, **Save As** and rotating autosaves. It ignores FM's overwrite backup. If you save again during an import, Moneyball checks the newest save next. If you quit before detection, it checks again when you load the career.
 
-Each import replaces the snapshot for that season in `scouting/seasons/`, even if you choose another career. Other seasons remain available. Open **Current season** and select a dated archive. To return to live data, open the season menu and choose **Current season**.
+Moneyball reads the save without changing it. It checks the active club, squad, manager and game date before replacing the season archive. An older game date or a different career needs a manual import. The existing archive stays available during processing. Open or refresh Moneyball to see progress and the updated date.
+
+To select a save manually, choose **Actions → Update Archive** from the results table. Choose a local save and confirm **Replace the archive for this season?** Each import replaces that season's snapshot in `scouting/seasons/`. Other seasons remain available. Select a dated archive from **Current season**. To return to live data, select **Current season** again.
 
 For live reports, Moneyball can store a compact `.profiles` file beside each position archive. It rebuilds that file when the archive changes or the file is unreadable. Dated season views use the full tables.
 
-Possession-adjusted rates use the same club's archived possession estimate. The two goalkeeper presets that require shots faced use league data on both axes. The chart shows the archive date.
+Adjusted attacking and defensive rates use the player's minutes and 450 minutes at the position average. Team shares use the current squad in the selected competition before search filters. Goal share requires five players. Expected goal and assist shares also require 2,700 squad minutes. The live calculation uses the team's archived possession when available. Otherwise, it estimates possession from completed passes if at least four teams in the league have enough data.
+
+Save the game after upgrading to refresh the goalkeeper and match data. Shots faced and xG prevented per shot use the save's overall club figures only when the player, club, minutes, saves and goals conceded match. A new match can make these fields unavailable until the next import. If the live goalkeeper chart has no matched samples, it can use dated league data for both axes.
+
+Available minutes and points per game need a league table. Rating volatility needs five rated matches. Home, away and big-game ratings each need three qualifying matches. FM retains detailed match histories for only some players. A missing denominator, including zero attempts, gives a dash and no score. A failed attempt can still give a real zero.
 
 ### Player filters and competitions
 
@@ -174,7 +180,7 @@ See the [feature audit and checks](MONEYBALL_PARITY.md) for the scope, data diff
 | Compare profiles | Open a report from the table to use **Prev** and **Next**. Use **Copy name** and **Pin compare** in the report. Pins follow the position. **Compare** shows a value and score per player. **Position radar** adds position defaults. **Global scores** changes only the role breakdown. |
 | Compare seasons | **Progression** shows two position metrics and the active score, or a chosen metric and the score. It compares the first other player. A dated position snapshot takes priority over basic career totals. Missing observations leave gaps. |
 | Export results | **Actions → Export table columns** follows the selected columns. **Export CSV** includes all scalar fields. Shortlist exports include notes. A saved snapshot cannot contribute to current grades. |
-| Check archive data | **Build archive** or **Newer save** opens the save picker when available. **Actions → Update Archive** runs the confirmed import in the background. Choose a dated season for the full league dataset, including metrics absent from the live feed. |
+| Check archive data | Save in FM27 for an automatic update. **Actions → Update Archive** opens the manual save picker. Choose a dated season for the full league dataset, including metrics absent from the live feed. |
 
 Moneyball stores views, presets, notes, shortlist snapshots and appearance settings on this Mac under `BepInEx/plugins/moneyball.preferences.json`. Browser storage stays separate. FM27 handles player portraits, club badges and back/forward history.
 
