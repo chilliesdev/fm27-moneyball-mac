@@ -347,7 +347,7 @@ class PackedStats(Mapping):
         return cls([values[key] for key in SNAPSHOT_METRICS])
 
 
-def compatible_snapshot(saved, current):
+def compatible_snapshot(saved, current, *, loans_only=False):
     if saved == current:
         return True
     # Never preview results from the future. Require the same creation date,
@@ -364,11 +364,68 @@ def compatible_snapshot(saved, current):
             import re
             ticks = [re.search(r"Data1 = (\d+),", v) for v in (old_clock,clock)]
             same_day = all(ticks) and int(ticks[0][1]) < int(ticks[1][1])
-        return ((old_created, old_club, old_squad) == (created, club, squad)
-                and (same_day or 0 < (after-before).days <= 7)
+        if loans_only:
+            # A recall can change the roster. Only reuse individual observations
+            # after checking the career, clock and other player/index pairs.
+            if len(set(old_squad.split(",")) & set(squad.split(","))) < 3:
+                return False
+        elapsed = (after - before).days
+        return ((old_created, old_club) == (created, club)
+                and (loans_only or old_squad == squad)
+                and (same_day or (loans_only and old_clock == clock)
+                     or (elapsed > 0 and (loans_only or elapsed <= 7)))
                 and mb.season_key_for_date(before) == mb.season_key_for_date(after))
     except (AttributeError, ValueError):
         return False
+
+
+def loan_sample(row, index, club, day):
+    """Keep the measured away spell separate from FM's current-club fingerprint."""
+    team = row.get("club_img_id")
+    stats = row.get("metrics", {})
+    if (index and day and row.get("name") and row.get("club") and team
+            and team not in (club, "0", "-1") and (number(stats.get("minutes")) or 0) > 0):
+        return dict(index=index, name=row["name"], club=row["club"], team=team,
+                    league=row.get("league"), date=row.get("_statsDate", day),
+                    values=[stats.get(k) for k in SNAPSHOT_METRICS])
+    return row.get("_loan")
+
+
+def valid_loan(sample, row, index, club, day):
+    """Check cached observations against the current FM profile before display."""
+    try:
+        return (row.get("club_img_id") == club != sample["team"]
+                and index == sample["index"] and row["name"] == sample["name"]
+                and row.get("minutes") is None and not row.get("apps")
+                and sample["date"] <= day and sample["club"] and "league" in sample
+                and mb.season_key_for_date(date.fromisoformat(sample["date"])) ==
+                    mb.season_key_for_date(date.fromisoformat(day))
+                and PackedStats(sample["values"])["minutes"] > 0)
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+def squad_loans(stream, identity, key):
+    # Never restore a mismatched directory. Decode only blocks containing
+    # someone in the current squad, then require both game ID and person index.
+    import re
+    _, club, _, roster = key.split("|")
+    day = identity.split("|")[2].split("/")[0]
+    players = {image: int(index) for index, image in (pair.split("=") for pair in roster.split(","))}
+    pattern = re.compile(rb'"img_id"\s*:\s*"(?:' + b"|".join(re.escape(i.encode()) for i in players) + rb')"')
+    found = {}
+    for line in stream:
+        if not pattern.search(line):
+            continue
+        for index, row in json.loads(line):
+            image = row["img_id"]
+            if players.get(image) != index:
+                continue
+            if "metrics" in row:
+                row["metrics"] = PackedStats(row["metrics"])
+            if sample := loan_sample(row, index, club, day):
+                found[image] = sample
+    return found
 
 
 class Scout:
@@ -399,6 +456,7 @@ class Scout:
         self.gender_available = self.await_gender = False
         self._search_index = None
         self._withheld = {}
+        self._restored_loans = {}
         self.pending = set()
         self._staged = None
         self._choices = None
@@ -624,6 +682,7 @@ class Scout:
         self._deferred_rows.clear()
 
     def restore(self, path, key, fingerprints=False, *, fixtures=False):
+        self._restored_loans = {}
         if not key or not path.is_file():
             return []
         live, directory, eligible, entries = {}, {}, set(), []
@@ -639,8 +698,12 @@ class Scout:
                 if fingerprints and not compatible_snapshot(identity,key):
                     rollback = (compatible_snapshot(key,identity) and
                                 identity.split("|")[2].split("/")[0] == key.split("|")[2].split("/")[0])
-                if (version != SNAPSHOT_VERSION or not (rollback or compatible_snapshot(identity, key))
-                        or tuple(columns) != SNAPSHOT_METRICS or not 0 < count <= 1_000_000):
+                if (version != SNAPSHOT_VERSION or tuple(columns) != SNAPSHOT_METRICS
+                        or not 0 < count <= 1_000_000):
+                    return []
+                if not (rollback or compatible_snapshot(identity, key)):
+                    if compatible_snapshot(identity, key, loans_only=True):
+                        self._restored_loans = squad_loans(stream, identity, key)
                     return []
                 # Older snapshots contain player division IDs but no filter data.
                 catalog = extra[0] if extra and not rollback else {}
@@ -661,6 +724,9 @@ class Scout:
                                 or not 0 < index <= 2**31-1 or type(row.get("_clubIndex")) is not int
                                 or not 0 <= row["_clubIndex"] <= 2**31-1):
                             return []
+                        if rollback:
+                            row.pop("_loan", None)
+                            row.pop("_statsDate", None)
                         if "metrics" in row:
                             row["metrics"] = PackedStats(row["metrics"])
                         if not compact:
@@ -902,6 +968,11 @@ class Scout:
 
     def ingest(self, req):
         """Apply FM deltas even while the scouting page is closed or viewing history."""
+        previous_day = self.date
+        if not previous_day and self.snapshot_key and self.snapshot_key.count("|") == 3:
+            previous_day = self.snapshot_key.split("|")[2].split("/")[0]
+        if (self.date, self.club) != (req["date"], req["club"]):
+            self.reset_scores()
         self.date, self.club = req["date"], req["club"]
         squad=set(req["squad"])
         changed = self.update_leagues(req) or self.squad!=squad
@@ -919,6 +990,7 @@ class Scout:
                     changed = True
         self.pending.difference_update(req.get("verified", ()))
         for image in req.get("removed", []):
+            self._restored_loans.pop(image, None)
             self.pending.discard(image)
             self._withheld.pop(image,None)
             if self.live.pop(image, None) is not None:
@@ -996,6 +1068,23 @@ class Scout:
                 row["newgen"] = patch["Regenerated"]=="True"
             if any(k in patch for k in ("Name","Club.ShortName","Division.Name","Nation.Name","BestPositionShortString")):
                 row["_search"] = normal(" ".join(str(row.get(k) or "") for k in SEARCH))
+            if image in self.squad:
+                # Biography and no-games replies can arrive in either order.
+                # Preserve the old sample before either part is overwritten.
+                loan = self._restored_loans.pop(image, None)
+                if "Minutes" in patch or "Club.UniqueId" in patch:
+                    loan = loan_sample(previous, old_index, self.club, previous_day) or loan
+                if loan:
+                    row["_loan"] = loan
+                    if "Minutes" not in patch and row.get("club_img_id") == self.club != previous.get("club_img_id"):
+                        row.pop("metrics", None)
+                        row.pop("_totals", None)
+                        row["leagueStats"] = None
+                        self.eligible.discard(image)
+                if metrics and (metrics["minutes"] is not None or metrics["apps"]):
+                    row.pop("_loan", None)
+                    if row.get("club_img_id") != self.club:
+                        row["_statsDate"] = self.date
             if "Minutes" in patch:
                 self.pending.discard(image)
                 if patch.get("NoGames"):
@@ -1083,6 +1172,15 @@ class Scout:
                     row[target]=round(row[source]*50/(100-possession),3)
         if row.get("league") in self.leagues:
             row["league_avg_rep"]=self.leagues[row["league"]]
+        # Display only in All competitions. Never credit the home club with
+        # away minutes, include them in its peer pool or overwrite live totals.
+        loan = current.get("_loan")
+        if (loan and not self.competition and row["managed"] and self.date
+                and valid_loan(loan, row, self.directory.get(image), self.club, self.date)):
+            row.update(PackedStats(loan["values"]))
+            row.update(source=f'{loan["club"]} · {loan["date"]}', _statsLeague=loan["league"])
+            row.pop("leagueStats", None)
+            row.update(on_loan=False, loan_parent="")
         row["status"]=statuses(row,self.meta["season_end_year"])
         row["_search"]=self.search_text(current,old)
         return row
@@ -1221,7 +1319,7 @@ class Scout:
         rep=self.leagues.get(target)
         if self.gender!="Men" or (self.active and not self.compatible) or not rep or not p.get("minutes"):
             return
-        league=self.archive_league(p.get("league"))
+        league=self.archive_league(p.get("_statsLeague", p.get("league")))
         if league in self.leagues:
             origin=self.leagues[league]
         else:
@@ -1604,7 +1702,7 @@ class Scout:
                 pool.ordered=sorted(value for image in self.peers(g,leagues) if (item:=self.score_input(image,pool))
                                     and (value:=pool.score(item)) is not None)
             from bisect import bisect_right
-            outside = leagues is not None and player.get("league") not in leagues
+            outside = "_statsLeague" in player or (leagues is not None and player.get("league") not in leagues)
             result["estimatedRank"]=outside
             result["positionCount"]=len(pool.ordered)+int(outside)
             result["positionRank"]=len(pool.ordered)-bisect_right(pool.ordered,player["score"])+1
@@ -1806,6 +1904,8 @@ class Scout:
         if batch["changes"] or batch["removed"] or batch.get("leagueGroups") or batch.get("leagues"):
             self._expand_rows()
             candidate = Scout(self.folder)
+            candidate.date = self.date
+            candidate._restored_loans = self._restored_loans.copy()
             candidate.live = self.live.copy()
             candidate.directory = self.directory.copy()
             candidate.by_position = {k: ids.copy() for k, ids in self.by_position.items()}
@@ -1816,6 +1916,7 @@ class Scout:
             candidate.gender_available = self.gender_available
             candidate.squad = self.squad
             candidate.ingest(batch)
+            self._restored_loans = candidate._restored_loans
             self.live, self.directory = candidate.live, candidate.directory
             self.by_position, self.eligible = candidate.by_position, candidate.eligible
             self.coefficients, self.division_names = candidate.coefficients, candidate.division_names
@@ -2037,6 +2138,8 @@ class Scout:
             p = self.row(req["image"])
             if p:
                 base.update(self.details(p,req))
+                if "_statsLeague" in p:
+                    base.setdefault("file", "Last recorded club stats   ·   " + p["source"])
                 order=self.sequences.get(opts.get("sequence"),())
                 if req["image"] in order:
                     index=order.index(req["image"])

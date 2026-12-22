@@ -146,6 +146,7 @@ Possession-adjusted rates use the same club's archived possession estimate. The 
 
 ### Player filters and competitions
 
+- After a loan recall, **All competitions** can show the last recorded stats from the loan club until FM reports an appearance for your club. The report footer identifies the club and date. These figures require a matching record from the same season. They do not count toward your club’s totals. The position rank is an estimate.
 - On a player report, use **Score against** to select a league group. It starts with the Player Search group. Changing it keeps your search intact and recalculates scores for the displayed position. The peer count shows the scoring sample. Position rank includes all players with a score in that group. **Est.** shows where a player from outside the group would rank if included.
 - In **Compare → Add player**, players in the same position appear in this order — your club, your shortlist, then everyone else. You can still compare players from outside the scoring group.
 - Hover over a statistic name to see its meaning and scoring direction. For a per-90 rate, divide the total by minutes played and multiply by 90. In the projection row, the arrow leads from the current value to the estimate. **Change** is the difference in score points.
