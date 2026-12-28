@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace FM27MoneyballButton;
 
-[BepInPlugin("com.fm27.moneyball.button", "FM27 Moneyball", "5.8.3")]
+[BepInPlugin("com.fm27.moneyball.button", "FM27 Moneyball", "5.10.2")]
 public class Plugin : BasePlugin
 {
     internal static ManualLogSource Logger;

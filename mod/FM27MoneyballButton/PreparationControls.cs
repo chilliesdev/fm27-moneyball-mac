@@ -1,0 +1,373 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FM27MoneyballButton;
+
+internal sealed partial class ScoutPage
+{
+    internal sealed partial class PreparationBoard
+    {
+        private static readonly Color Night=new(.053f,.086f,.126f),Slate=new(.081f,.14f,.18f),
+            SurfaceGreen=new(.025f,.31f,.275f),Sea=new(.076f,.51f,.45f),Mint=new(.43f,.95f,.81f),
+            Hairline=new(1,1,1,.21f),Subtle=new(.73f,.81f,.83f),Amber=new(1,.79f,.35f);
+        private static readonly Color Tint=new(1,1,1,.075f);
+        private bool _loading,_rosterHome,_collapsed;
+        private BoardLayout _layout;
+        private VisualElement _menu,_side,_left,_leftProfile;
+        private Button _reset;
+        private string _warning;
+        private bool Compact=>_layout.Compact;
+        private bool Narrow=>_layout.Narrow;
+
+        private static void Pad(VisualElement v,float x,float y=0)
+        {
+            v.style.paddingLeft=v.style.paddingRight=x;
+            v.style.paddingTop=v.style.paddingBottom=y;
+        }
+        private static void Fill(VisualElement v,Color c)=>v.style.backgroundColor=new StyleColor(c);
+        private static Label Copy(VisualElement host,string text,float size,Color color,float width=0,bool bold=false)
+        {
+            var v=Text(host,text,size,color,width);
+            v.style.marginTop=v.style.marginBottom=0;
+            if(bold)v.style.unityFontStyleAndWeight=FontStyle.Bold;
+            return v;
+        }
+        private static void Break(VisualElement row,float margin=9)
+        {
+            var divider=new VisualElement();
+            divider.style.width=1;divider.style.height=20;
+            divider.style.marginLeft=divider.style.marginRight=margin;
+            Fill(divider,Hairline);row.Add(divider);
+        }
+        private static void Edge(VisualElement v)
+        {
+            v.style.borderBottomWidth=1;
+            v.style.borderBottomColor=new StyleColor(Hairline);
+        }
+        private static VisualElement Strip(VisualElement host)
+        {
+            var row=Row(host,0);
+            row.style.overflow=Overflow.Hidden;
+            Fill(row,new(0,0,0,.16f));
+            Border(row,1,Hairline,5);
+            return row;
+        }
+        private Button Control(VisualElement host,string label,Action action,bool active=false,
+                               string icon=null,string tip=null,bool segment=false)
+        {
+            var b=Button(label,action,false,_layout.Short?27:31,true);
+            host.Add(b);
+            var s=b.style;
+            s.marginTop=s.marginBottom=0;
+            s.marginLeft=s.marginRight=segment?0:2;
+            s.fontSize=Compact?13:14;
+            s.paddingLeft=s.paddingRight=Compact?6:10;
+            var resting=active?Sea:segment?Clear:Tint;
+            Border(b,segment?0:1,active?Mint:Hairline,segment?0:5);
+            if(segment&&host.childCount>1){s.borderLeftWidth=1;s.borderLeftColor=new StyleColor(Hairline);}
+            Fill(b,resting);
+            s.color=new StyleColor(Color.white);
+            b.tooltip=tip??label;
+            if(icon!=null)
+            {
+                bool single=label.Length==0;
+                if(single)s.width=32;
+                else
+                {
+                    // Unity suppresses a Button's own text when it has graphic children.
+                    b.text="";
+                    s.paddingLeft=Compact?26:30;
+                    s.justifyContent=Justify.Center;
+                    s.alignItems=Align.Center;
+                    var caption=Copy(b,label,Compact?13:14,Color.white);
+                    caption.style.flexBasis=StyleKeyword.Auto;
+                    caption.style.height=_layout.Short?25:29;
+                    caption.style.unityTextAlign=TextAnchor.MiddleCenter;
+                    caption.style.flexGrow=0;
+                    caption.style.marginLeft=caption.style.marginRight=0;
+                }
+                Glyph(b,icon,single?7:Compact?5:8);
+            }
+            b.RegisterCallback((EventCallback<MouseEnterEvent>)(_=>Fill(b,active?new(.1f,.58f,.51f):new(1,1,1,.18f))));
+            b.RegisterCallback((EventCallback<MouseLeaveEvent>)(_=>Fill(b,resting)));
+            return b;
+        }
+        private static void Glyph(VisualElement host,string icon,float left)
+        {
+            var v=new VisualElement{pickingMode=PickingMode.Ignore};
+            v.style.position=Position.Absolute;v.style.left=left;
+            v.style.width=v.style.height=18;
+            v.style.top=new StyleLength(Length.Percent(50));v.style.marginTop=-9;
+            host.Add(v);
+            v.generateVisualContent=(Action<MeshGenerationContext>)(ctx=>{
+                var p=ctx.painter2D;var c=Color.white;
+                void L(float x,float y,float u,float w)=>PathLine(p,c,1.5f,new(x,y),new(u,w));
+                void Arrow(){L(9,4,15,3);L(15,3,15,9);}
+                switch(icon)
+                {
+                    case "Pass":L(2,16,15,3);Arrow();break;
+                    case "Run":L(2,16,5,13);L(7,11,10,8);L(12,6,15,3);Arrow();break;
+                    case "Line":L(2,16,16,2);break;
+                    case "Curve":Arc(p,new(15,16),13,180,270,1.5f,c);L(11,0,16,3);L(16,3,12,7);break;
+                    case "Erase":L(2,11,11,2);L(11,2,16,7);L(16,7,7,16);L(7,16,2,11);L(6,7,11,12);L(7,16,17,16);break;
+                    case "Undo":L(2,6,11,6);L(2,6,6,2);L(2,6,6,10);Arc(p,new(11,11),5,-90,90,1.5f,c);L(11,16,6,16);break;
+                    case "Refresh":Arc(p,new(9,9),6.5f,-50,240,1.5f,c);L(13,1,14,6);L(14,6,9,6);break;
+                    case "Close":L(3,3,15,15);L(15,3,3,15);break;
+                    case "Back":L(2,9,16,9);L(2,9,8,3);L(2,9,8,15);break;
+                    case "Down":L(3,6,9,12);L(9,12,15,6);break;
+                    case "Move":L(3,1,4,15);L(3,1,15,9);L(15,9,9,10);L(9,10,13,16);L(4,15,9,10);break;
+                    case "Zones":
+                        for(int i=1;i<=16;i+=5){L(i,1,i,16);L(1,i,16,i);}
+                        Dot(p,new(8.5f,8.5f),2.6f,Mint);break;
+                    case "Panel":
+                    case "Pitch":
+                        L(1,2,17,2);L(1,16,17,16);L(1,2,1,16);L(17,2,17,16);
+                        if(icon=="Panel")L(11,2,11,16);
+                        else {L(9,2,9,16);Arc(p,new(9,9),3,0,360,1.25f,c);}
+                        break;
+                }
+            });
+        }
+        private (string Name,string Detail) Describe(OpponentView view)=>view switch
+        {
+            OpponentView.Report=>("Opposition Report","FM’s predicted starters against your team"),
+            OpponentView.Fixture=>("Fixture XI","Lineup from this fixture"),
+            OpponentView.Visualiser=>("Visualiser XI","FM’s separate Visualiser lineup"),
+            OpponentView.Previous=>("Last XI","Previous starters, excluding substitutes"),
+            _=>("Projected XI","FM’s separate projected lineup")
+        };
+        private void HideMenu(){_menu?.RemoveFromHierarchy();_menu=null;}
+        private void SelectLineup(Button source)
+        {
+            HideMenu();
+            _menu=new VisualElement();Cover(_menu);_root.Add(_menu);
+            var dismiss=new VisualElement();Cover(dismiss);_menu.Add(dismiss);
+            dismiss.RegisterCallback((EventCallback<MouseDownEvent>)(e=>{e.StopImmediatePropagation();HideMenu();}));
+            var list=new VisualElement();
+            list.style.position=Position.Absolute;
+            list.style.right=Math.Max(8,_root.worldBound.xMax-source.worldBound.xMax);
+            list.style.top=source.worldBound.yMax-_root.worldBound.yMin+4;
+            list.style.width=330;Fill(list,Night);Border(list,1,Hairline,7);Pad(list,6,6);
+            _menu.Add(list);
+            Copy(Row(list,28),"Opponent lineup",14,Subtle,0,true);
+            var options=Scroll(list);
+            options.style.maxHeight=Math.Max(110,_root.worldBound.yMax-source.worldBound.yMax-62);
+            options.style.flexGrow=0;options.style.flexBasis=StyleKeyword.Auto;
+            foreach(var view in new[]{OpponentView.Report,OpponentView.Fixture,
+                OpponentView.Projected,OpponentView.Visualiser,OpponentView.Previous})
+            {
+                var target=view==_prediction.View?_prediction:_prediction.Alternatives.GetValueOrDefault(view);
+                if(target==null&&view!=OpponentView.Report)continue;
+                var (title,detail)=Describe(view);
+                var option=Control(options,"",()=>{
+                    _fixture=target;ChoosePhase();_selected=null;_tool="Move";_rosterHome=_fixture.Home==_fixture.Opponent;Render();
+                },target==_fixture,tip:detail);
+                option.style.height=51;option.style.marginTop=3;
+                option.style.flexDirection=FlexDirection.Column;
+                option.style.alignItems=Align.Stretch;
+                Copy(Row(option,22),title,15,Color.white,0,true);
+                Copy(Row(option,19),target==null?"Unavailable for this fixture":detail,13,Color.white);
+                option.SetEnabled(target!=null);
+            }
+        }
+        private Label _liveStatus;
+        private void FitPitch(VisualElement pitch,Rect bounds)
+        {
+            float ratio=PitchSize.Length*.93f/(PitchSize.Width*.95f);
+            float width=Math.Min(bounds.width,bounds.height*ratio);
+            pitch.style.width=width;pitch.style.height=width/ratio;
+        }
+        private void Render()
+        {
+            _shown=null;_applyLive=null;HideMenu();_root.Clear();
+            var head=Row(_root,_layout.Short?42:50);
+            Fill(head,new(.08f,.36f,.33f));Border(head,1,Hairline,7);
+            Pad(head,Compact?6:12);
+            if(_reader!=null&&_fixture.Valid)
+            {
+                var views=Strip(head);
+                Control(views,"Live pitch",()=>SwitchMode(Mode.Live),_live,segment:true);
+                _editFrame=Control(views,"Tactics board",()=>SwitchMode(Mode.Board),_editing,
+                    tip:"Pause Live pitch to edit the current frame. Edits last for this pause.",segment:true);
+                _editFrame.SetEnabled(!_live&&_pause!=null);
+                Control(views,"Phase preview",()=>SwitchMode(Mode.Preview),!_engine,segment:true);
+            }
+            else
+            {
+                var logo=new VisualElement();logo.style.width=22;logo.style.height=26;head.Add(logo);
+                Glyph(logo,"Pitch",0);
+                var title=Copy(head,"Match Preparation",Compact?16:20,Color.white,Compact?175:206,true);
+                Font(title,SubtitleFont??_navSample);
+            }
+            if(!_fixture.Valid)
+            {
+                Copy(head,_fixture.Issue??(_fixture.View==OpponentView.Match?"Current match unavailable.":"Next fixture unavailable in FM27."),15,Subtle);
+                Control(head,"Retry",_reload);Control(head,"Close",_close);
+                return;
+            }
+            if(!_plans.ContainsKey(Key))
+            {
+                PreparationPlan saved=null;
+                if(!string.IsNullOrEmpty(_fixture.Career)&&ScoutState.Saved.TryGetValue(Key,out string json))
+                    try{saved=JsonSerializer.Deserialize<PreparationPlan>(json);}catch(JsonException){ }
+                _plans[Key]=saved??new();
+            }
+            Break(head,5);
+            var summary=Row(head,0);Grow(summary);
+            void Club(BoardTeam team,Color color)
+            {
+                var swatch=new VisualElement();
+                swatch.style.width=swatch.style.height=12;Border(swatch,1,Hairline,6);
+                Fill(swatch,color);summary.Add(swatch);
+                var text=Copy(summary,team.Name,Compact?14:16,Color.white,0,true);
+                text.style.flexGrow=0;text.style.flexBasis=StyleKeyword.Auto;
+            }
+            Club(_fixture.Home,Blue);Copy(summary,"v",14,Subtle,17);Club(_fixture.Away,Red);
+            string date=DateTime.TryParseExact(_fixture.Date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,out var d)?d.ToString("d MMM yyyy"):_fixture.Date;
+            if(!Narrow&&(_reader==null||!Compact))Copy(summary,"  "+date,14,Subtle);
+            var labels=Strip(head);
+            Control(labels,"Names",()=>{_names=!_names;Render();},_names,tip:"Show player names",segment:true);
+            Control(labels,"Roles",()=>{_roles=!_roles;Render();},_roles,tip:_engine?"Show selected role labels":"Show active roles",segment:true);
+            Break(head,Compact?4:12);
+            if(_fixture.Live)
+            {
+                _matchClock=Copy(head,_editing?"Paused  "+_pause.Frame.Clock:_live?"Live pitch":"On pitch · "+(_fixture.Minute??"Live"),14,Mint,_live?116:128,true);
+            }
+            else
+            {
+                if(!Compact)Copy(head,"Opponent XI",13,Subtle,85);
+                Button source=null;
+                var sourceName=Describe(_fixture.View).Name;
+                source=Control(head,sourceName,()=>SelectLineup(source),tip:"Choose opponent lineup");
+                source.style.paddingRight=30;
+                source.style.width=Compact?164:188;
+                Glyph(source,"Down",Compact?139:161);
+            }
+            Break(head,5);
+            Control(head,Narrow?"":"Refresh",_reload,icon:"Refresh",tip:"Refresh from FM");
+            Control(head,"",_close,icon:"Close",tip:"Close Match Preparation (Esc)");
+            var arena=Row(_root,0);Grow(arena);arena.style.minHeight=0;
+            arena.style.marginTop=_layout.Short?5:8;
+            VisualElement Flank(bool left)
+            {
+                var side=new VisualElement();side.style.width=_layout.PanelWidth;
+                if(left)side.style.marginRight=8;else side.style.marginLeft=Compact?5:8;
+                side.style.alignSelf=Align.Stretch;side.style.overflow=Overflow.Hidden;
+                Border(side,1,Hairline,8);Fill(side,Slate);arena.Add(side);
+                return side;
+            }
+            _left=_layout.Split?Flank(true):null;
+            _leftProfile=_left==null?null:Scroll(_left);
+            var field=new VisualElement();Grow(field);field.style.alignSelf=Align.Stretch;
+            Border(field,1,Hairline,8);Fill(field,SurfaceGreen);Pad(field,Compact?5:8);arena.Add(field);
+            var bar=Row(field,0,true);
+            bar.style.minHeight=_layout.Short?39:46;
+            bar.style.alignContent=Align.Center;
+            if(_engine)
+            {
+                _liveStatus=Copy(bar,_editing?Direction(_pause.Frame):"Checking live frame…",14,Mint,0,true);
+                Copy(bar,"Roles",13,Subtle,46);
+                var roles=Strip(bar);
+                Control(roles,"In possession",()=>{_roleIp=true;Render();},_roleIp,segment:true);
+                Control(roles,"Out of possession",()=>{_roleIp=false;Render();},!_roleIp,segment:true);
+            }
+            else
+            {
+                var mode=Strip(bar);
+                void Switch(bool ours){_home=(_fixture.Home.Index==_fixture.ManagerTeam)==ours;Render();}
+                Control(mode,"In Possession",()=>Switch(true),Ours,segment:true);
+                Control(mode,"Out of Possession",()=>Switch(false),!Ours,segment:true);
+                Break(bar,Compact?5:10);
+                var phases=Strip(bar);
+                foreach(int i in Enumerable.Range(-1,4))
+                    Control(phases,Phase(i,Ours),()=>{_phase=i;_zone=-1;_tool="Move";Render();},_phase==i,
+                        tip:i<0?"All thirds":Phase(i,true)+"  ·  "+Phase(i,false),segment:true);
+                Space(bar);
+                Control(bar,Narrow?"":"Zones",()=>{_tool=_tool=="Zones"?"Move":"Zones";Render();},
+                    _tool=="Zones"||_zone>=0,"Zones","Choose a ball zone on the pitch");
+                if(_zone>=0)Control(bar,Compact?"":"Whole third",()=>{_zone=-1;_tool="Move";Render();},
+                    icon:Compact?"Close":null,tip:"Return to the whole third");
+            }
+            Control(bar,"",()=>{_collapsed=!_collapsed;Render();},!_collapsed,"Panel",_collapsed?"Show lineups":"Hide side panel");
+            var surround=new VisualElement();Grow(surround);surround.style.minHeight=0;
+            surround.style.alignItems=Align.Center;surround.style.justifyContent=Justify.Center;
+            Fill(surround,new(.04f,.195f,.15f));field.Add(surround);
+            var pitch=new VisualElement();pitch.style.overflow=Overflow.Hidden;surround.Add(pitch);
+            surround.RegisterCallback((EventCallback<GeometryChangedEvent>)(e=>FitPitch(pitch,e.newRect)));
+            Pitch(pitch);
+            if(_live)
+            {
+                var footer=Row(field,_layout.Short?39:46);
+                _frameHint=Copy(footer,"Pause the match to use Tactics board.",13,Mint);
+                Copy(Row(_root,_layout.Short?22:27),"Match engine  ·  Select a player for details",13,Subtle);
+            }
+            else
+            {
+                if(!_editing)Unplaced(field,pitch);
+                Tools(field);
+            }
+            _side=Flank(false);
+            _profile=Scroll(_side);
+            ProfileCard();
+        }
+        internal void Notice(string warning)
+        {
+            _warning=warning;
+            if(_hint!=null){_hint.text=warning;_hint.style.color=new StyleColor(Amber);}
+        }
+        private void Tools(VisualElement field)
+        {
+            var tools=Row(field,0,true);
+            tools.style.minHeight=_layout.Short?39:46;
+            tools.style.alignContent=Align.Center;
+            var modes=Strip(tools);
+            foreach(string tool in new[]{"Move","Pass","Run","Curve","Line"})
+            {
+                string tip=tool switch{"Pass"=>"Solid pass arrow","Run"=>"Dashed run arrow","Curve"=>"Curved arrow",
+                    "Line"=>"Straight line",_=>"Select or move a player"};
+                Control(modes,Narrow?"":tool,()=>{_tool=tool;Render();},_tool==tool,tool,tip,true);
+            }
+            Break(tools,Compact?4:9);
+            foreach(int i in Enumerable.Range(0,Inks.Length))
+            {
+                var swatch=Control(tools,"",()=>{_ink=i;Render();},tip:new[]{"White","Yellow","Cyan","Pink"}[i]);
+                swatch.style.width=swatch.style.height=Compact?22:25;Pad(swatch,0);
+                Border(swatch,2,i==_ink?Color.white:Clear,14);
+                var dot=new VisualElement{pickingMode=PickingMode.Ignore};
+                dot.style.width=dot.style.height=Compact?14:17;
+                dot.style.position=Position.Absolute;
+                dot.style.left=dot.style.top=2;
+                Border(dot,0,Clear,10);Fill(dot,Inks[i]);swatch.Add(dot);
+            }
+            Break(tools,Compact?4:9);
+            Control(tools,Compact?"":"Erase",()=>{_tool="Erase";Render();},_tool=="Erase","Erase","Erase a drawing");
+            Space(tools);
+            _undo=Control(tools,Compact?"":"Undo",()=>{Plan.Undo();Render();Changed();},icon:"Undo",tip:"Undo last edit");
+            _undo.SetEnabled(Plan.CanUndo);
+            _reset=Control(tools,_editing?"Reset frame":"Reset shape",()=>{
+                if(_editing)Plan.ResetFrame();else Plan.ResetShape();
+                Render();Changed();
+            },tip:_editing?"Restore the paused frame and remove drawings.":"Restore FM positions. Keep drawings.");
+            _reset.SetEnabled(CanReset);
+            var line=Row(_root,_layout.Short?22:27);
+            string guide=_tool switch{
+                "Move" when _editing=>"Drag a player or draw on this frame. Edits clear when play resumes.",
+                "Move" when _fixture.Opponent.Unavailable!=null=>_fixture.Opponent.Name+" · "+_fixture.Opponent.Unavailable,
+                "Move" when (_fixture.Home.Unavailable??_fixture.Away.Unavailable)!=null=>_fixture.Home.Unavailable??_fixture.Away.Unavailable,
+                "Move"=>_zone<0?"Select a player to see their profile. Drag to move.":
+                    "Ball zone · "+new[]{"Left","Centre","Right"}[_zone]+"  ·  "+Phase(_phase,true),
+                "Zones"=>"Select a ball zone on the pitch. Both teams adjust.",
+                "Erase"=>"Select a drawing to erase it.",
+                _=>_tool+" · Drag or select two points to draw."};
+            _hint=Copy(line,_editing?guide:_warning??guide,13,_editing||_warning==null?Subtle:Amber);
+            if(Narrow)Copy(line,_fixture.Date,13,Subtle,88);
+            var status=Copy(line,string.IsNullOrEmpty(_fixture.Career)?"Session only":"Board only  ·  Tactics unchanged",13,Subtle,206);
+            status.style.unityTextAlign=TextAnchor.MiddleRight;
+        }
+    }
+}

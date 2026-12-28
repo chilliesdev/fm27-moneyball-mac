@@ -1,0 +1,36 @@
+# Live Match Preparation
+
+Open **Tactics → Match Preparation**. Before kickoff, you can also open it from Team Selection and Team News. In a match, open Tactics again after FM confirms a change. Pause play for a stable view.
+
+Match Preparation stays visible and dimmed behind FM dialogs. To return to the board, select **Cancel** if FM asks whether to save before quitting. Select **No** if FM only asks whether to quit. A drag still in progress is cancelled. Completed edits remain subject to the same pause and fixture checks.
+
+## Live pitch
+
+In Match Tactics, **Live pitch** shows the current match engine frame. The reader checks both teams against the match panel and links the on-field player references to the engine entities by unique player ID. A sent-off player can still have an entity. Only the confirmed on-field list supplies markers. The ball and each active player must agree with FM’s 2D positions after the game converts the engine coordinates to pitch coordinates. Both teams use the same pitch axes. The direction indicator follows FM when the teams change ends.
+
+A replay, pending change, different time slice or identity conflict clears the frame. Pause the match if FM advances faster than the lineup checks. **In possession** and **Out of possession** select which role labels to read for both teams. Select a marker for details.
+
+## Edit a paused frame
+
+Pause FM in **Live pitch**, then select **Tactics board**. FM must confirm the local pause and stop playback. The board checks a fresh read against the displayed frame. The match, period, slice, clock, direction, pitch dimensions, players and every position must agree. The button stays disabled until a verified pause is available.
+
+Drag a player to move them. Selecting empty space never moves a player. The ball stays at its original point. Use the drawing tools, **Erase** and **Undo** as usual. **Reset frame** restores all markers and removes drawings. You can undo this reset.
+
+Switch to **Live pitch** for the original frame or **Phase preview** for the separate tactical plans. Switch back to **Tactics board** during the same pause to recover your edits. Resuming play, changing or losing the verified frame, refreshing or closing the board clears these temporary edits. A later pause starts from its own verified frame. No snapshot is written to disk.
+
+## Which tactic FM supplies for Phase preview
+
+- Before the team sheets, the board checks the next fixture on each club, both team IDs, match date, pitch dimensions and next opponent. It requests the full TeamTacticReference on both sides. The opposition is a prediction. An opposition report must also agree with the tactical style and the supplied instruction options.
+- At Team News and in Match Tactics, MatchReference supplies a separate MatchTacticReference for each team. The board checks the current players, pending changes, submitted and draft instructions, selection indices and both linked roles. A dismissal can reduce the team size. An empty padding row is valid only with no player, indices −1 and position zero.
+- For a match the reader compares mentality, 29 team instruction options and 17 individual instruction groups per active player against FM’s baseline. It also reads personalised instruction flags. A pending change or a tactical tweak the reader cannot verify blocks positions.
+- The scouting panel continues to show the scout’s prediction. It does not describe the live instructions.
+
+## How preview positions qualify
+
+The Visualiser accepts a native tactic, pitch length and width, ball X and Y and possession. The board requests signed ball coordinates at −66, 0 and 66 percent of each half-axis. It reverses both axes for the defending team. Both teams see the same ball location. FM returns metre coordinates from the centre of the pitch.
+
+Each request uses a fresh tactic handle for all instructions and positions. The board repeats the read and checks for the same context and identical points by player. It checks the echoed ball, pitch boundaries, person, selection index, sided position and role for every player in all 18 grids. An incomplete or conflicting team stays unplaced. The reader cannot force FM to calculate points for a different XI. Refresh after a change has taken effect.
+
+The **FM** count excludes manual moves. Each fixture, lineup, phase, lane and possession has a separate plan. A manual move remains until reset. A reset keeps drawings. The board never writes game tactics or advances the career.
+
+The [historical capture audit](match-preparation-history.md) is separate. Its coordinates and static formation diagrams are excluded from the mod build.

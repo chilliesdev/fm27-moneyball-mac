@@ -1,0 +1,70 @@
+#!/bin/bash
+# Test client only. Use the installed mod's existing APFS shadow and launcher.
+set -euo pipefail
+# Keep the normal FM preferences intact. Only layout tests request a small window.
+case "$#" in
+    1) mode=desktop ;;
+    2) mode=$2; [[ "$mode" == --responsive ]] || exit 2 ;;
+    *) echo "Usage: bash tools/visualiser/launch.sh /absolute/test.fm [--responsive]" >&2; exit 2 ;;
+esac
+test -f "$1"
+if [[ "$mode" == --responsive ]]; then
+    width=1152 height=720
+else
+    # AppKit reports points. Unity's Retina window dimensions use backing pixels.
+    dimensions=$(/usr/bin/osascript -l JavaScript <<'JS'
+ObjC.import("AppKit")
+const display = $.NSScreen.mainScreen
+const frame = display.visibleFrame
+if (!frame) throw Error("No visible macOS desktop for FM27 Auto 44")
+const content = $.NSWindow.contentRectForFrameRectStyleMask(frame, $.NSWindowStyleMaskTitled)
+const scale = display.backingScaleFactor;
+[Math.floor(content.size.width * scale), Math.floor(content.size.height * scale)].join(" ")
+JS
+    )
+    read -r width height <<< "$dimensions"
+    [[ "$width" =~ ^[1-9][0-9]*$ && "$height" =~ ^[1-9][0-9]*$ ]] || exit 2
+fi
+echo "FM27 Auto 44 window: ${width}x${height} ($mode)"
+Q=/private/tmp/mb-prep-9e6f/auto44
+GAME="$HOME/Library/Application Support/Steam/steamapps/common/Football Manager 27"
+MOD="$GAME/FM27-BepInEx"
+DATA="$HOME/Library/Application Support/Sports Interactive/Football Manager 27"
+test -d "$MOD/shadow/fm.app"
+test ! -e "$HOME/Library/Preferences/com.moneyball.auto44.plist"
+test ! -L /private/tmp/mb-prep-9e6f
+umask 077
+mkdir -p /private/tmp/mb-prep-9e6f
+test "$(stat -f %u /private/tmp/mb-prep-9e6f)" = "$(id -u)"
+mkdir "$Q"
+mkdir -p "$Q"/{home,BepInEx/plugins,data/games,data/Temporary}
+cp -cR "$MOD"/{shadow,dotnet,run_fm27_bepinex.sh,fm27_doorstop.dylib} "$Q/"
+cp -cR "$MOD/BepInEx"/{core,config,interop,patchers,unity-libs} "$Q/BepInEx/"
+cp -c "$1" "$Q/data/games/Live Test.fm"
+cp "$DATA/games/config.xml" "$Q/data/games/"
+cat >"$Q/guard.sb" <<EOF
+(version 1)
+(allow default)
+(deny file-write* (subpath "$DATA") (subpath "$MOD") (subpath "$HOME/Library/Application Support/Steam/userdata") (literal "$HOME/Library/Preferences/com.SportsInteractive.FootballManager27.plist"))
+EOF
+APP="$Q/shadow/FMAuto44.app"
+mv "$Q/shadow/fm.app" "$APP"
+plutil -replace CFBundleIdentifier -string com.moneyball.auto44 "$APP/Contents/Info.plist"
+plutil -replace CFBundleName -string 'FM27 Auto 44' "$APP/Contents/Info.plist"
+codesign --force --sign - --entitlements "$Q/shadow/ents.plist" "$APP"
+sed -i '' '/^xattr -dr/d;s|SHADOW_APP="$SHADOW_DIR/$(basename "$APP")"|SHADOW_APP="$SHADOW_DIR/FMAuto44.app"|; /if \[ -n "$REASON" \]; then/a\
+    exit 73
+' "$Q/run_fm27_bepinex.sh"
+grep -q 'SHADOW_APP="$SHADOW_DIR/FMAuto44.app"' "$Q/run_fm27_bepinex.sh"
+grep -q 'exit 73' "$Q/run_fm27_bepinex.sh"
+sed -i '' '/^# --- 4)/i\
+[ "$RUN_APP" = "$MOD_DIR/shadow/FMAuto44.app" ] || exit 74
+' "$Q/run_fm27_bepinex.sh"
+grep -q 'exit 74' "$Q/run_fm27_bepinex.sh"
+python3 tools/visualiser/build.py
+cp "$Q/staging/MatchQA.dll" "$Q/BepInEx/plugins/"
+defaults export com.SportsInteractive.FootballManager27 "$Q/original.plist"
+defaults import com.moneyball.auto44 "$Q/original.plist"
+export FM27_GAME="$GAME" CFFIXED_USER_HOME="$Q/home" HOME="$Q/home" TMPDIR="$Q/data/Temporary"
+cd "$Q"
+exec sandbox-exec -f "$Q/guard.sb" "$Q/run_fm27_bepinex.sh" --user_data_location="$Q/data" -logFile "$Q/player.log" -screen-fullscreen 0 -screen-width "$width" -screen-height "$height"

@@ -12,6 +12,9 @@
     <Compile Include="../../mod/FM27MoneyballButton/ScoutWorker.cs" />
     <Compile Include="../../mod/FM27MoneyballButton/WorldCache.cs" />
     <Compile Include="../../mod/FM27MoneyballButton/FixtureIndex.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/LivePitch.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/PreparationPlan.cs" />
+    <Compile Include="../../mod/FM27MoneyballButton/PreparationRoles.cs" />
     <Compile Include="../../mod/FM27MoneyballButton/FixtureCalendar.cs" />
   </ItemGroup>
 </Project>

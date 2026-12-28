@@ -39,9 +39,10 @@ internal sealed partial class GameTabs : IDisposable
 
     internal void Update()
     {
-        if(Time.unscaledTime<_retry) return;
         try
         {
+            // Keep the board instance, menu and edits intact during native prompts.
+            if(_board?.YieldToDialog()==true||Time.unscaledTime<_retry)return;
             // Let FM rebuild the screen and advance the clock first. Do not
             // expire pending requests while game processing suspends replies.
             if(_title!=null)
@@ -56,6 +57,14 @@ internal sealed partial class GameTabs : IDisposable
             }
             if(_page!=null || _portrait.Length>0)_feed.OpenScout();
             _page?.PollInput();
+            if(_board!=null)
+            {
+                if(!_board.Attached)CloseBoard();
+                else if(_boardClock!=_feed.Clock)ReadBoard();
+                else if(Time.unscaledTime>=_nextBoardCheck)ReadBoard(true);
+            }
+            _board?.TickLive();
+            _feed.TickPreparation();
             _feed.Tick();
             DispatchProfile();
             if(Time.unscaledTime>=_nextScan)
@@ -261,13 +270,19 @@ internal sealed partial class GameTabs : IDisposable
         _panels??=new();
         _panels.Clear();
         manager.GetAllOpenPanels(_panels);
-        Panel title=null,report=null,body=null;
+        Panel title=null,report=null,body=null,prep=null,selectionTitle=null;
         for(int i=0;i<_panels.Count;i++)
         {
             var p=_panels[i];
             if(p.panel==null) continue;
             if(p.name=="OverviewTitleBar") title=p;
             if(!p.IsVisible) continue;
+            if(p.name=="MatchTactics"){prep=p;continue;}
+            if(prep?.name=="MatchTactics")continue;
+            if(p.name=="TeamSelectionTitleBar")selectionTitle=p;
+            if(p.name is "TeamNewsPanel" or "MatchPreparationCard" or "MatchPreparationMessageCard" or "FullScreenTeamSelection")
+                prep=p;
+            else if(p.name=="TacticalPlannerTool")prep??=p;
             if(p.parent?.name=="MenuBody") body=p;
             if(p.parent?.name=="ReportBody") report=p;
         }
@@ -298,6 +313,8 @@ internal sealed partial class GameTabs : IDisposable
                 title.RegisterCallback((EventCallback<PointerDownEvent>)TitleDown,TrickleDown.TrickleDown);
             }
         }
+        PreparationEntry(prep,selectionTitle);
+        if(_boardButton!=null&&_prepHost?.name is "TacticalPlannerTool" or "FullScreenTeamSelection")ScoutPage.SecondaryStyle(_boardButton,_board!=null);
         if(title==null) return;
         if(_body?.Pointer!=body?.Pointer || _report?.Pointer!=report?.Pointer) Close();
         _body=body;
@@ -359,6 +376,7 @@ internal sealed partial class GameTabs : IDisposable
     private void Refresh(){_revision++;_dirty=true;}
     private void Close()
     {
+        CloseBoard();
         _page?.Dispose();
         _page=null;
         _playerPage=false;
@@ -380,6 +398,7 @@ internal sealed partial class GameTabs : IDisposable
         _playerPage=player;
 
         _page=new ScoutPage(slot,state,Refresh,Close,Profile,player,_title.Q<VisualElement>("SecondaryNavigationBar"));
+        _page.OpenPreparation=OpenBoard;
         Refresh();
     }
     public void Dispose(){Close();_worker.Dispose();}

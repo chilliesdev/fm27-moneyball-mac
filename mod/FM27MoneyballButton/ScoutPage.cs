@@ -25,6 +25,7 @@ internal sealed partial class ScoutPage : IDisposable
     private static readonly Color Clear=Color.clear;
     private static TextElement _navSample;
     internal readonly ScoutState State;
+    internal Action OpenPreparation;
     private Dictionary<string,object> Opt=>State.Options;
     private readonly VisualElement _page=new(){name="moneyball-stats"};
     private readonly VisualElement _navigation;
@@ -317,7 +318,8 @@ internal sealed partial class ScoutPage : IDisposable
     }
     private static ScrollView Scroll(VisualElement host)
     {
-        var list=new ScrollView(ScrollViewMode.Vertical);
+        // FM panels can lack Unity’s default text settings for wheel events.
+        var list=new ScrollView(ScrollViewMode.Vertical){mouseWheelScrollSize=24};
         list.style.flexGrow=1;
         list.style.minHeight=0;
         var scroller=list.verticalScroller;
@@ -589,6 +591,7 @@ internal sealed partial class ScoutPage : IDisposable
         {
             if(data.Str("newerSave")=="True"&&data.Str("building")!="True")
                 Add(head,data.Str("archiveDate")=="unavailable"?"Build archive":"Newer save",()=>{State.Export="list";Refresh();});
+            Add(head,"Match Preparation",()=>OpenPreparation());
             Add(head,"Actions  ▾",Actions);
         }
         }

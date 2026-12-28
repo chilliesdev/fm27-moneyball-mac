@@ -14,10 +14,10 @@ internal sealed partial class LiveFeed
 {
     // Resolve against this career, including when the source was an old archive.
     // Verify the current occupant of the record before dispatching a panel request.
-    internal bool Locate(string id,Action<int> found)
+    internal bool Locate(string id,Action<int> found,int currentIndex=0)
     {
-        if(_tree==null||id.Length==0)return false;
-        var index=_squad.FirstOrDefault(pair=>pair.Value==id).Key;
+        if(_tree==null||string.IsNullOrEmpty(id))return false;
+        var index=currentIndex>0?currentIndex:_squad.FirstOrDefault(pair=>pair.Value==id).Key;
         if(index<=0)index=_records.Values.FirstOrDefault(r=>r.Id==id)?.Index??0;
         if(index<=0)return false;
         int epoch=_epoch;
@@ -63,11 +63,33 @@ internal sealed partial class GameTabs
     // A binding reply is not a UI event and must not open panels itself.
     private void DispatchProfile()
     {
+        if(_profileBoard!=null)
+        {
+            var board=_profileBoard;
+            if(_board!=board||_boardClock!=_feed.Clock){_profileBoard=null;return;}
+            if(_profileIndex<0&&Time.unscaledTime<_lookupDeadline)return;
+            _profileBoard=null;
+            if(_profileIndex>0)
+            {
+                var place=new ReturnBoard(NativeIndex(),_body?.name,_report?.name,_prepHost?.name,_boardClock,board);
+                if(OpenProfile(_profileIndex))
+                {
+                    _returnBoard=place;_leftBoard=false;CloseBoard();return;
+                }
+            }
+            board.Notice("FM27 profile unavailable. Refresh the lineup.");
+            return;
+        }
         if(_source==null)return;
         if(_source!=_page){_source=null;return;}
         if(_profileIndex<0&&Time.unscaledTime<_lookupDeadline)return;
         _source=null;
         if(_profileIndex<=0){_page.Notify("Player not yet available in the current FM27 career.");return;}
+        if(!OpenProfile(_profileIndex))_page?.Notify("FM27 player profile unavailable.");
+    }
+
+    private bool OpenProfile(int index)
+    {
         try
         {
             // Resolve the configured career panel from the active UI theme.
@@ -76,22 +98,19 @@ internal sealed partial class GameTabs
                 ?.m_embeddedDataHandler?.m_personReferenceClickedHandler;
             var panel=route?.m_playerPanelRef;
             if(panel==null||!panel.RuntimeKeyIsValid()||!string.Equals(route.m_playerParamName,"Player",StringComparison.OrdinalIgnoreCase))
-            {
-                _page.Notify("FM27 player profile unavailable.");return;
-            }
-            var value=TypedValue.CreateFromBoxed(new PersonReference(_profileIndex));
-            _departing=CurrentPage();
+                return false;
+            var value=TypedValue.CreateFromBoxed(new PersonReference(index));
+            _departing=_page==null?null:CurrentPage();
             PanelManager.Instance.Open(panel,"Player",value,null,null,RebindMethod.RebindIfOpen);
-            return;
+            return true;
         }
-        catch(Exception ex){_departing=null;Plugin.Logger.LogWarning(ex);}
-        _page?.Notify("FM27 player report unavailable.");
+        catch(Exception ex){_departing=null;Plugin.Logger.LogWarning(ex);return false;}
     }
 
     private Bookmark CurrentPage()=>new(NativeIndex(),_body?.name,_report?.name,_portrait,_playerPage,_page.State);
     private void ResetNavigation()
     {
-        _source=null;_lookup++;
+        _source=null;_lookup++;_profileBoard=null;_returnBoard=null;
         _returns.Clear();_arriving=_departing=_forward=null;
         _seenHistory=-1;
         _enabledBack=_enabledNext=null;
@@ -150,6 +169,7 @@ internal sealed partial class GameTabs
                 Mount(place.Embedded,place.State);
             }
         }
+        RestoreBoard(index);
         Arrows();
     }
 
@@ -159,10 +179,11 @@ internal sealed partial class GameTabs
         var target=e.target.TryCast<VisualElement>();
         if(target==null)return;
         bool Hit(VisualElement v)=>v!=null&&(v.Pointer==target.Pointer||v.Contains(target));
-        if(Hit(_mainTab)||Hit(_playerTab)||_page?.OwnsNavigation(target)==true)return;
+        if(Hit(_boardButton)||Hit(_mainTab)||Hit(_playerTab)||_page?.OwnsNavigation(target)==true)return;
         // The title panel also receives clicks on the stretchable space
         // between the club menu and Search. Leave history intact there.
         if(!Hit(_back)&&!Hit(_next)&&!Hit(_continue)&&!IsTitleControl(target))return;
+        if(_board!=null)CloseBoard();
         if(Hit(_continue))
         {
             _resumeAt=Time.realtimeSinceStartup+2;
