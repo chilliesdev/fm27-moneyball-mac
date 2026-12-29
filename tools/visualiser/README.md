@@ -13,6 +13,10 @@ Use the repository root. The Mac needs Steam running, the existing FM27 BepInEx 
 bash tools/visualiser/launch.sh "$TEST_CAREER"
 ```
 
+The launcher holds one shared lock across test copies. It stops if FM27 is running, another launch is in progress, memory pressure is above green, free space in `/private/tmp` is 8 GiB or less, or a check fails. It never closes a game. Wait for normal exit and repeat the checks. Never delete the lock file. Run `python3 tools/visualiser/launch_guard.py --check` to check without starting a client.
+
+For a new private launcher such as Skydive, copy the guard entry from `launch.sh` before any preparation. Set `guard` to the absolute path of `launch_guard.py` before changing HOME. Run `python3 "$guard" --recheck` immediately before launch. Keep the existing save, signing and isolation checks.
+
 Auto 44 opens windowed at the available desktop size, allowing for the menu bar, Dock and title bar. Only for small responsive layout tests, append `--responsive` to request 1152 × 720.
 
 In the clone load **Live Test**, open **Tactics**, select **Both** and leave both pitches visible. Use a complete starting XI. Do not save or advance. Run the following in a second shell. Use live team reference indices from this session, one integer per line in the clubs file. The source team is the subject. Its next opponent is the requester of the scout report. The tool never changes manager.
