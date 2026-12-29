@@ -63,7 +63,7 @@ internal sealed partial class GameTabs : IDisposable
                 else if(_boardClock!=_feed.Clock)ReadBoard();
                 else if(Time.unscaledTime>=_nextBoardCheck)ReadBoard(true);
             }
-            _board?.TickLive();
+            _board?.TickLive(_feed.PreparationStatus);
             _feed.TickPreparation();
             _feed.Tick();
             DispatchProfile();

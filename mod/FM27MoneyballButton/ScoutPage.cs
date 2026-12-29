@@ -163,6 +163,21 @@ internal sealed partial class ScoutPage : IDisposable
         Text(Row(_page,56),"Reading FM27 player statistics…",17,Muted);
     }
 
+    private static void FitView(VisualElement host,VisualElement content,ref Viewport current)
+    {
+        if(host.panel==null||host.layout.width<=0||host.layout.height<=0)return;
+        var panel=host.panel.visualTree.worldBound;
+        var next=Viewport.For(panel.width,host.layout.width,host.layout.height,Screen.width);
+        if(current==next)return;
+        current=next;
+        var s=content.style;
+        s.transformOrigin=new TransformOrigin(0,0,0);
+        s.scale=new Scale(new Vector3(next.Scale,next.Scale,1));
+        s.width=next.Width;
+        s.height=next.Height;
+        s.right=s.bottom=StyleKeyword.Auto;
+    }
+
     private static void Cover(VisualElement v)
     {
         v.style.position=Position.Absolute;

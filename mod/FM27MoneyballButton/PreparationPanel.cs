@@ -10,28 +10,43 @@ internal sealed partial class ScoutPage
     internal sealed partial class PreparationBoard
     {
         private bool _tactical;
+        private bool _showDifferences;
+        private void ShowLineups()
+        {
+            _collapsed=false;
+            _selected=null;
+            _tactical=false;
+            _tool="Move";
+            Render();
+        }
         private void Select(BoardPlayer player,bool home)
         {
             _tactical=false;_selected=player;_rosterHome=home;_collapsed=false;_tool="Move";Render();
         }
         private void Unplaced(VisualElement field,VisualElement pitch)
         {
+            if(_fixture.OpposingConflict()||_fixture.Home.HasConflicts()||_fixture.Away.HasConflicts())return;
             var anchors=_fixture.Anchors(_home,_phase,_zone,Plan);
             var pending=new[]{_fixture.Home,_fixture.Away}.SelectMany(t=>t.Players)
                 .Where(p=>!anchors.ContainsKey(p)).ToArray();
             if(pending.Length==0)return;
-            var row=Row(field,0,true);
+            var tray=Scroll(field);
+            tray.style.flexGrow=0;
+            tray.style.flexBasis=StyleKeyword.Auto;
+            tray.style.maxHeight=Compact?86:108;
+            var row=Row(tray,0,true);
             row.style.paddingTop=4;
-            var label=Copy(row,"Unplaced",13,Amber,74,true);
+            var label=Copy(row,$"{pending.Length} unplaced · Drag onto pitch",15,Amber,Compact?264:222,true);
             label.tooltip="FM has no verified position. Drag a name onto the pitch to place it manually.";
             foreach(var p in pending)
             {
                 bool home=_fixture.Home.Players.Contains(p);
                 var button=Control(row,(p.Number??"—")+"  "+p.Caption,()=>Select(p,home),p==_selected,
                     tip:p.Assignment(home==_home)+" · Drag onto pitch");
-                button.style.fontSize=12;Pad(button,5);
+                Pad(button,9);
+                button.style.height=Compact?39:34;
                 button.style.borderLeftWidth=4;button.style.borderLeftColor=new StyleColor(home?Blue:Red);
-                button.style.maxWidth=139;
+                button.style.maxWidth=Compact?216:184;
                 // A click opens details. Only a drag from this chip may create a placement.
                 BoardDrag? start=null;
                 button.RegisterCallback((EventCallback<PointerDownEvent>)(e=>{
@@ -42,7 +57,7 @@ internal sealed partial class ScoutPage
                     Vector2 point=e.position;
                     var box=pitch.worldBound;
                     if(e.button!=0||drag==null||!drag.Value.Started(point.x,point.y)||!box.Contains(point))return;
-                    Plan.Move(p.Key,new((point.x-box.x)/box.width,(point.y-box.y)/box.height));
+                    Plan.Move(p,new((point.x-box.x)/box.width,(point.y-box.y)/box.height));
                     Changed();Select(p,home);
                 }),TrickleDown.TrickleDown);
             }
@@ -63,72 +78,112 @@ internal sealed partial class ScoutPage
             bool attack=Attack(home);
             if(!_layout.Split)
             {
-                var tabs=Strip(Row(host,35));
+                var tabs=Strip(Row(host,_layout.ControlHeight+4));
                 Grow(tabs);
                 foreach(var side in new[]{_fixture.Home,_fixture.Away})
                 {
-                    var tab=Control(tabs,side.Name,()=>{_selected=null;_rosterHome=side==_fixture.Home;Render();},team==side,segment:true);
-                    Grow(tab);tab.style.fontSize=13;Pad(tab,3);
+                    var tab=Control(tabs,side.Name,()=>{_selected=null;_tool="Move";_rosterHome=side==_fixture.Home;Render();},team==side,segment:true);
+                    Grow(tab);tab.style.fontSize=_layout.LabelSize(13);Pad(tab,3);
                 }
             }
             {
                 var box=new VisualElement();
                 Pad(box,9,6);Edge(box);Fill(box,attack?new(.06f,.235f,.24f):new(.09f,.16f,.205f));
                 box.style.flexShrink=0;host.Add(box);
-                var top=Row(box,24);
+                var top=Row(box,_layout.LineHeight+4);
                 var block=new VisualElement();
                 block.style.width=5;block.style.height=17;Border(block,0,Clear,2);
                 Fill(block,home?Blue:Red);top.Add(block);
                 var club=Copy(top,team.Name,Compact?14:18,Color.white,0,true);
                 Font(club,SubtitleFont??_navSample);
-                var phase=Copy(top,_engine?(attack?"IP roles":"OOP roles"):Phase(_phase,attack),Compact?12:13,attack?Mint:Color.white,Compact?83:88,true);
+                var phase=Copy(top,_engine?(attack?"IP roles":"OOP roles"):Phase(_phase,attack),Compact?12:13,attack?Mint:Color.white,Compact?144:105,true);
                 phase.style.marginLeft=phase.style.marginRight=0;
                 phase.style.unityTextAlign=TextAnchor.MiddleRight;
-                phase.tooltip=attack?"In Possession":"Out of Possession";
-                Copy(Row(box,20),team.OnPitch?team.Players.Count+" on field · match roles":
-                    team.Source+" · "+team.Players.Count+"/11",13,Subtle);
-                if(team.RedCards is >0)Copy(Row(box,20),"Red cards · "+team.RedCards,13,Amber,0,true);
+                phase.tooltip=(attack?"In Possession":"Out of Possession")+" · "+phase.text;
+                Wrapped(box,team.OnPitch?"Match XI · "+team.Players.Count+" players":
+                    team.Source+" · "+team.Players.Count+"/11",Color.white);
+                if(_fixture.LineupIssueFor(team) is string issue)Wrapped(box,issue,Amber);
+                if(team.RedCards is >0)Copy(Row(box,_layout.LineHeight),"Red cards · "+team.RedCards,13,Amber,0,true);
                 if(team.StarterSlotsOnly)
                 {
-                    Copy(Row(box,19),"No defensive match data",12,Amber);
+                    Copy(Row(box,_layout.LineHeight),"No defensive match data",12,Amber);
                     if(!attack)Control(box,"Show attacking slots",()=>{
-                        _home=home;ChoosePhase();_tool="Move";Render();
+                        _home=home;SavePhase();_tool="Move";Render();
                     });
                 }
-                if(team.PreviousDate!=null)Copy(Row(box,19),team.PreviousDate,13,Subtle);
-                if(team.Formation!=null)Copy(Row(box,19),team.Formation,13,Subtle);
+                if(team.PreviousDate!=null)Copy(Row(box,_layout.LineHeight),team.PreviousDate,13,Subtle);
+                if(team.Formation!=null)Wrapped(box,team.Formation,Subtle);
                 if(_editing)
                 {
-                    int count=team.Players.Count(p=>Plan.Moves.ContainsKey(p.Key));
-                    Copy(Row(box,20),$"Paused frame  ·  {count} moved",13,Mint);
+                    int count=team.Players.Count(Plan.Moved);
+                    Copy(Row(box,_layout.LineHeight),$"Paused frame  ·  {count} moved",13,Mint);
                 }
                 else if(!_live)
                 {
                     int unavailable=team.Players.Count(p=>!placed.ContainsKey(p));
-                    int moved=team.Players.Count(p=>Plan.Moves.ContainsKey(p.Key));
-                    int projected=team.Players.Count-unavailable-moved;
-                    var counts=Row(box,21);
-                    Copy(counts,projected+" FM",12,Color.white,62,true);
-                    Copy(counts,$"{moved} moved",12,moved>0?Mint:Subtle,66);
-                    Copy(counts,$"{unavailable} unplaced",12,unavailable>0?Amber:Subtle);
-                    if(team.Unavailable!=null)Wrapped(box,team.Unavailable,Amber);
-                    else Copy(Row(box,20),_fixture.Live?"Visualiser · match tactic":
-                        team==_fixture.Opponent?"Visualiser · predicted":"Visualiser · next match",13,Mint);
+                    int moved=team.Players.Count(p=>placed.ContainsKey(p)&&Plan.Moved(p));
+                    int placedCount=team.Players.Count-unavailable;
+                    // Keep each count with its label and let the last item
+                    // wrap when the scrollbar takes space from the lineup.
+                    var counts=Row(box,0,true);
+                    counts.style.minHeight=_layout.LineHeight+3;
+                    void Count(int number,string label,Color color)
+                    {
+                        var item=Copy(counts,$"{number} {label}",14,color,0,true);
+                        item.style.flexGrow=0;
+                        item.style.flexShrink=0;
+                        item.style.flexBasis=StyleKeyword.Auto;
+                        item.style.height=_layout.LineHeight;
+                        item.style.marginRight=8;
+                    }
+                    Count(placedCount,"placed",Color.white);
+                    Count(moved,"moved",moved>0?Mint:Color.white);
+                    Count(unavailable,"unplaced",unavailable>0?Amber:Color.white);
+                    if(team.Players.Any(Plan.NeedsPlacement))
+                        Wrapped(box,"Older grid positions need confirmation. Place those players again.",Amber);
+                    if(_fixture.OpposingConflict())Wrapped(box,"Positions blocked for this lineup.",Amber);
+                    else if(team.Unavailable!=null)
+                    {
+                        Wrapped(box,team.Comparison??"FM positions unavailable",Amber);
+                        Wrapped(box,team.Unavailable,Color.white);
+                        if(team.Differences.Count>0)
+                        {
+                            Control(box,_showDifferences?"Hide differences":team.HasSelectionSlots?"Show slot differences":"Compare lineups",()=>{
+                                _showDifferences=!_showDifferences;ProfileCard();
+                            });
+                            if(_showDifferences)
+                            {
+                                Wrapped(box,team.DifferenceHeading,Amber).style.unityFontStyleAndWeight=FontStyle.Bold;
+                                if(!team.HasSelectionSlots)
+                                    Wrapped(box,"FM gives no lineup slot numbers. Slots below belong to the Visualiser.",Color.white);
+                                foreach(var (label,change) in team.Differences)
+                                {
+                                    var entry=new VisualElement();
+                                    entry.style.flexShrink=0;
+                                    Pad(entry,0,5);Edge(entry);box.Add(entry);
+                                    Wrapped(entry,label,Amber).style.unityFontStyleAndWeight=FontStyle.Bold;
+                                    Wrapped(entry,change,Color.white);
+                                }
+                            }
+                        }
+                    }
+                    else Wrapped(box,_fixture.Live?"Visualiser · match tactic":
+                        team==_fixture.Opponent?"Visualiser · predicted":"Visualiser · next match",Mint);
                 }
                 int unknown=team.Players.Count(p=>p.Role(attack)==null);
                 if(team.Players.Any(p=>p.RoleConflict(attack)!=null))
-                    Copy(Row(box,20),"Amber role · slot conflict",13,Amber);
-                if(unknown>0)Copy(Row(box,20),$"—  Role unavailable for {unknown}",13,Amber);
+                    Copy(Row(box,_layout.LineHeight),"Amber role · slot conflict",13,Amber);
+                if(unknown>0)Copy(Row(box,_layout.LineHeight),$"—  Role unavailable for {unknown}",13,Amber);
             }
             var panel=new VisualElement();Pad(panel,8,6);panel.style.flexShrink=0;host.Add(panel);
             if(!_fixture.Live&&team==_fixture.Opponent&&!_prediction.Alternatives.ContainsKey(OpponentView.Report))
-                Copy(Row(panel,22),"Opposition report unavailable",13,Amber);
+                Wrapped(panel,"Opposition report unavailable",Amber);
             if(team==_fixture.Opponent&&_fixture.View==OpponentView.Visualiser)
-                Copy(Row(panel,22),"Separate FM lineup and roles",13,Mint);
+                Wrapped(panel,"Separate FM lineup and roles",Mint);
             if(_selected!=null&&team.Players.Contains(_selected)){PlayerDetails(panel,_selected);return;}
             if(team==_fixture.Opponent)
             {
-                var sectionRow=Row(panel,35);
+                var sectionRow=Row(panel,_layout.ControlHeight+4);
                 var sections=Strip(sectionRow);Grow(sections);
                 Grow(Control(sections,"Lineup",()=>{_tactical=false;ProfileCard();},!_tactical,segment:true));
                 Grow(Control(sections,"Tactical data",()=>{_tactical=true;ProfileCard();},_tactical,segment:true));
@@ -137,44 +192,46 @@ internal sealed partial class ScoutPage
             void PlayerRow(BoardPlayer p,bool home,bool unavailable,int index)
             {
                 bool active=Attack(home);
-                var button=Control(panel,"",()=>Select(p,home),tip:p.Assignment(active));
+                var button=Control(panel,"",()=>Select(p,home),tip:(p.Name??p.Caption)+" · "+p.Assignment(active));
                 var s=button.style;
                 s.marginLeft=s.marginRight=0;
-                s.height=_layout.Short?26:31;
+                s.height=Compact?43:35;
                 s.flexDirection=FlexDirection.Row;s.alignItems=Align.Center;
                 Pad(button,3);Border(button,0,Clear,3);
                 var normal=index%2==0?Tint:Clear;
                 Fill(button,normal);
                 button.RegisterCallback((EventCallback<MouseLeaveEvent>)(_=>Fill(button,normal)));
-                var num=Copy(button,p.Number??"—",12,Color.white,23,true);
+                var num=Copy(button,p.Number??"—",12,Color.white,Compact?32:26,true);
                 num.style.unityTextAlign=TextAnchor.MiddleCenter;
-                num.style.height=19;Fill(num,home?Blue:Red);Border(num,0,Clear,4);
-                var name=Copy(button,p.Caption,Compact&&p.Caption.Length>=10?12:13,!_live&&Plan.Moves.ContainsKey(p.Key)?Mint:Color.white);
+                num.style.height=Compact?29:22;Fill(num,home?Blue:Red);Border(num,0,Clear,4);
+                var name=Copy(button,p.Caption,Narrow?16:15,!_live&&!_fixture.OpposingConflict()&&Plan.Moved(p)?Mint:Color.white);
                 name.style.marginLeft=name.style.marginRight=1;
-                var pos=Copy(button,(unavailable?"! ":"")+(p.PitchSlot(active)??"—"),12,unavailable?Amber:Subtle,unavailable?49:39);
+                var pos=Copy(button,(unavailable?"! ":"")+(p.PitchSlot(active)??"—"),14,unavailable?Amber:Color.white,Compact?66:unavailable?56:48);
                 pos.style.unityTextAlign=TextAnchor.MiddleRight;
                 pos.style.marginLeft=pos.style.marginRight=1;
-                var badge=Copy(button,p.RoleLabel(active),12,p.RoleConflict(active)!=null?Amber:Color.white,42,true);
+                var badge=Copy(button,p.RoleLabel(active),14,p.RoleConflict(active)!=null?Amber:Color.white,Compact?55:49,true);
+                badge.tooltip=p.Assignment(active);
                 badge.style.unityTextAlign=TextAnchor.MiddleCenter;
-                badge.style.height=20;Fill(badge,BadgeColor(p.Position(active)));Border(badge,0,Clear,4);
+                badge.style.height=Compact?29:22;Fill(badge,BadgeColor(p.Position(active)));Border(badge,0,Clear,4);
             }
-            var heading=Row(panel,31);
-            var title=Copy(heading,_fixture.Live?"On pitch":"Starting XI",16,Color.white,0,true);Font(title,SubtitleFont??_navSample);
-            Copy(heading,"Pos",12,Subtle,36);Copy(heading,"Role",12,Subtle,40);
+            var heading=Row(panel,_layout.LineHeight+6);
+            var title=Copy(heading,_fixture.Live?"Players":"Starting XI",16,Color.white,0,true);Font(title,SubtitleFont??_navSample);
+            Copy(heading,"Pos",12,Subtle,Compact?48:36);Copy(heading,"Role",12,Subtle,Compact?50:40);
             int index=0;
             foreach(var player in team.Players)PlayerRow(player,home,!_engine&&!placed.ContainsKey(player),index++);
             if(index==0)Copy(Row(panel,25),"Lineup unavailable",13,Subtle);
             if(!_engine&&team.Players.Any(p=>!placed.ContainsKey(p)))
-                Copy(Row(panel,25),"!  Drag an unplaced name onto pitch",12,Amber);
-            if(!_engine&&team.Players.Any(p=>p.Number==null))Copy(Row(panel,22),"* Board number only",13,Subtle);
+                Wrapped(panel,"!  Drag an unplaced name onto pitch",Amber);
+            if(!_engine&&team.Players.Any(p=>p.Number==null))Copy(Row(panel,_layout.LineHeight),"* Board number only",13,Subtle);
             if(!_fixture.Live)Availability(panel,team.News);
         }
-        private static Label Wrapped(VisualElement panel,string text,Color color)
+        private Label Wrapped(VisualElement panel,string text,Color color)
         {
-            var label=Copy(panel,text,13,color);
-            label.style.flexGrow=0;label.style.flexBasis=StyleKeyword.Auto;
+            var label=Copy(panel,text,14,color);
+            label.style.flexGrow=0;label.style.flexShrink=0;label.style.flexBasis=StyleKeyword.Auto;
+            label.style.alignSelf=Align.Stretch;
             label.style.whiteSpace=WhiteSpace.Normal;
-            label.style.marginTop=label.style.marginBottom=3;
+            label.style.marginTop=label.style.marginBottom=Compact?4:3;
             return label;
         }
         private void ShowTactics(VisualElement panel,TacticalReport data)
@@ -228,8 +285,8 @@ internal sealed partial class ScoutPage
             bool home=_fixture.Home.Players.Contains(p);
             bool active=Attack(home);
             var key=new Projection(active,_phase,_zone);
-            var top=Row(panel,36);
-            Control(top,"Lineups",()=>{_selected=null;Render();},icon:"Back");
+            var top=Row(panel,_layout.ControlHeight+4);
+            Control(top,"Lineups",ShowLineups,icon:"Back");
             Space(top);
             var open=Control(top,"Open profile",()=>_profileAction(p),true,tip:"Open in FM27. Use Back to return.");
             open.SetEnabled(p.Id!=null&&_profileAction!=null);
@@ -240,33 +297,42 @@ internal sealed partial class ScoutPage
             Fill(num,home?Blue:Red);Border(num,0,Clear,5);
             var full=Copy(heading,p.Name??"Name unavailable",Compact?14:16,Color.white,0,true);
             full.tooltip=p.Name??"Name unavailable";
-            Copy(Row(panel,22),(home?_fixture.Home:_fixture.Away).Name,14,Color.white);
-            Copy(Row(panel,20),p.Source,13,Subtle);
-            bool moved=Plan.Moves.ContainsKey(p.Key);
-            string location=moved?"Manual move":p.Visualiser.ContainsKey(key)?"Live FM Visualiser":"Unavailable";
-            if(_live)Copy(Row(panel,23),"Source · Match engine",13,Mint);
-            else if(_editing)Copy(Row(panel,23),moved?"Position · Manual move":"Position · Paused frame",13,Mint);
+            Copy(Row(panel,_layout.LineHeight),(home?_fixture.Home:_fixture.Away).Name,14,Color.white);
+            Wrapped(panel,p.Source,Subtle);
+            bool moved=!_fixture.OpposingConflict()&&Plan.Moved(p);
+            var team=home?_fixture.Home:_fixture.Away;
+            string location=moved?"Manual move":p.Visualiser.ContainsKey(key)&&
+                (team.Unavailable==null||team.Comparison!=null)?team.Comparison??"FM Visualiser":"Unavailable";
+            if(_fixture.OpposingConflict())Wrapped(panel,"Position unavailable · Conflicting lineups",Amber);
+            else if(_live)Wrapped(panel,"Source · Match engine",Mint);
+            else if(_editing)Wrapped(panel,moved?"Position · Manual move":"Position · Paused frame",Mint);
             else if(location=="Unavailable")
-                Copy(Row(panel,25),"Drag from Unplaced onto pitch.",13,Amber);
-            else Copy(Row(panel,23),"Position · "+location,13,Mint);
+                Wrapped(panel,"Drag from Unplaced onto pitch.",Amber);
+            else Wrapped(panel,"Position · "+location,Mint);
+            if(!_live&&!_fixture.OpposingConflict()&&!_fixture.Home.HasConflicts()&&!_fixture.Away.HasConflicts())
+                Control(panel,_tool=="Place"?"Cancel placement":"Place on pitch",()=>{
+                _tool=_tool=="Place"?"Move":"Place";
+                Render();
+            },_tool=="Place",tip:"Select a point on the pitch to move this player.");
             foreach(bool attacking in new[]{active,!active})
             {
                 var box=new VisualElement();box.style.flexShrink=0;box.style.marginTop=5;
                 Fill(box,attacking==active?SurfaceGreen:Tint);Border(box,0,Clear,5);
                 Pad(box,4,3);panel.Add(box);
-                Copy(Row(box,19),attacking?"In Possession":"Out of Possession",12,attacking==active?Mint:Subtle);
-                var role=Copy(Row(box,23),p.Assignment(attacking),13,Color.white,0,true);
+                Copy(Row(box,_layout.LineHeight),attacking?"In Possession":"Out of Possession",12,attacking==active?Mint:Subtle);
+                var role=Wrapped(box,p.Assignment(attacking),Color.white);
+                role.style.unityFontStyleAndWeight=FontStyle.Bold;
                 role.tooltip=p.Assignment(attacking);
                 if(p.RoleConflict(attacking) is string menu)
                 {
-                    Copy(Row(box,20),"FM role conflicts with slot",13,Amber);
-                    Copy(Row(box,20),"Menu · "+menu,12,Subtle);
+                    Wrapped(box,"FM role conflicts with slot",Amber);
+                    Wrapped(box,"Menu · "+menu,Subtle);
                 }
             }
             void Pair(string label,string value)
             {
-                var row=Row(panel,24);
-                Copy(row,label,13,Subtle,76);
+                var row=Row(panel,_layout.LineHeight+2);
+                Copy(row,label,13,Subtle,Compact?101:76);
                 var v=Copy(row,value??"—",14,Color.white);v.tooltip=value??"—";
             }
             var traits=Row(panel,30);Edge(traits);

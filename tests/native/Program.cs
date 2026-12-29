@@ -5,6 +5,7 @@ using System.Text.Json;
 using FM27MoneyballButton;
 
 PreparationTests.Run();
+if(args.Length==1&&args[0]=="--preparation")return;
 var cycle=new RefreshCycle();
 const string day1="2031-11-26",day2="2031-11-27",day3="2031-11-28";
 const string cachedDay1="Last updated   ·   26 Nov 2031";

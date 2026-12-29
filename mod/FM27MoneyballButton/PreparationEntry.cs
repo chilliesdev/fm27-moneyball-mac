@@ -92,7 +92,8 @@ internal sealed partial class GameTabs
         if(root==null)return;
         _returnBoard=null;
         _board=new ScoutPage.PreparationBoard(root,CloseBoard,ReadBoard,_prepHost?.name is "MatchTactics" or "TeamNewsPanel"?null:BoardProfile,BoardInset(),
-            _prepHost?.name=="MatchTactics"?new LiveFeed.LivePitchReader(_prepHost):null);
+            _prepHost?.name=="MatchTactics"?new LiveFeed.LivePitchReader(_prepHost):null,
+            ()=>{if(!float.IsPositiveInfinity(_nextBoardCheck))ReadBoard(true);});
         ReadBoard();
     }
     private void ReadBoard()=>ReadBoard(false);
@@ -106,23 +107,24 @@ internal sealed partial class GameTabs
         {
             _feed.Prepare(_prepHost??_title,fixture=>{
                 if(_board!=board||!board.Attached)return;
-                _nextBoardCheck=UnityEngine.Time.unscaledTime+(fixture.Live?5:12);
+                _nextBoardCheck=UnityEngine.Time.unscaledTime+(!fixture.Valid?2:fixture.Live?5:12);
                 // Unchanged checks must not interrupt pointer capture, an
                 // open menu or a drawing in progress.
-                if(background&&fixture.Revision!=null&&_displayedContext==fixture.Revision)
+                if(background&&fixture.Revision!=null&&_displayedContext==fixture.Revision&&!board.WaitingForFixture)
                 {
                     board.UpdateMinute(fixture.Minute);
                     return;
                 }
-                _displayedContext=fixture.Revision;
-                board.Show(fixture);
+                if(board.Show(fixture,background))_displayedContext=fixture.Revision;
+                else _nextBoardCheck=UnityEngine.Time.unscaledTime+.5f;
             });
         }
         catch(Exception e)
         {
             Plugin.Logger.LogWarning("Match Preparation · "+e);
             _displayedContext=null;
-            _board.Show(new());
+            _nextBoardCheck=UnityEngine.Time.unscaledTime+3;
+            board.Show(new(),background);
         }
     }
     private void CloseBoard()

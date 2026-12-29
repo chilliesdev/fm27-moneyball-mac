@@ -4,6 +4,8 @@ using System.Linq;
 
 namespace FM27MoneyballButton;
 
+internal enum BoardMode { Live, Board, Preview }
+
 // Coordinates from one playback slice. No interpolation, saved edits or phase data.
 internal sealed record LivePitch(BoardPitch Size,Spot Ball,bool HomeRight,string Clock,
     Dictionary<BoardPlayer,Spot> Points)
@@ -12,14 +14,61 @@ internal sealed record LivePitch(BoardPitch Size,Spot Ball,bool HomeRight,string
     internal long Slice {get;init;}=-1;
     internal string Match {get;init;}
     internal bool CanFreeze=>Paused&&Slice>=0&&!string.IsNullOrEmpty(Match)&&Points.Count>0;
+    internal bool SameMoment(LivePitch other)=>
+        CanFreeze&&other?.CanFreeze==true&&Match==other.Match&&Slice==other.Slice&&
+        Clock==other.Clock&&HomeRight==other.HomeRight&&Size==other.Size&&Ball==other.Ball&&
+        Points.Count==other.Points.Count;
 
     // Compare the last displayed frame with a new read at click time. Player
     // objects are scoped to the verified fixture, including their team.
     internal bool SamePause(LivePitch other)=>
-        CanFreeze&&other?.CanFreeze==true&&Match==other.Match&&Slice==other.Slice&&
-        Clock==other.Clock&&HomeRight==other.HomeRight&&Size==other.Size&&Ball==other.Ball&&
-        Points.Count==other.Points.Count&&Points.All(pair=>
+        SameMoment(other)&&Points.All(pair=>
             other.Points.TryGetValue(pair.Key,out var point)&&point==pair.Value);
+
+    // The same time slice can remain paused while a substitution is
+    // pending. Ask again on pause entry and periodically during a pause.
+    internal static bool RecheckRoster(bool paused,bool checkedWhilePaused,bool pending,float age)=>
+        pending?age>.35f:paused&&(!checkedWhilePaused||age>=1f);
+    internal static bool NeedsSample(bool engine,bool retainedPause)=>engine||retainedPause;
+    internal static void ApplySample(PausedPitch pause,LivePitch frame,string reason,
+        ref LivePitch shown,Action<LivePitch,string> display)
+    {
+        // A matching engine slice can retain the pause while the fixture is
+        // still outstanding. Keep the quarantine notice and empty pitch.
+        if(pause?.Verified==false)
+        {
+            shown=null;
+            return;
+        }
+        shown=frame;
+        display?.Invoke(frame,reason);
+    }
+    internal static string FrameHint(bool narrow,LivePitch frame,bool editable,bool? paused)
+    {
+        if(editable&&frame?.CanFreeze==true)
+            return narrow?"Paused · Select Board to move players and draw.":"Paused · Select Tactics board to move players and draw.";
+        return paused switch{
+            true=>narrow?"Paused · Checking frame. Select Preview for lineups.":"Paused · No verified frame. Checking again. Select Phase preview for the lineups.",
+            false=>"Match running · Pause to edit a verified frame.",
+            _=>narrow?"Checking playback · Select Preview for lineups.":"Checking playback status · Select Phase preview for the lineups."};
+    }
+    internal static void ReleaseIfIdle(bool engine,bool retainedPause,Action cancel)
+    {
+        if(!NeedsSample(engine,retainedPause))cancel?.Invoke();
+    }
+
+    // Only the editable paused pitch owns pause gestures. Preview owns a
+    // separate plan and stays mounted when its background pause expires.
+    internal static void ExpirePause(BoardMode mode,Action cancelReader,Action leaveEditor,
+        Action<LivePitch,string> display,string reason)
+    {
+        switch(mode)
+        {
+            case BoardMode.Preview:cancelReader();break;
+            case BoardMode.Board:leaveEditor();break;
+            case BoardMode.Live:display?.Invoke(null,reason);break;
+        }
+    }
 
     internal readonly record struct Dot(int Entity,int Side,string Id,bool Bench,Spot Position);
 
@@ -67,15 +116,106 @@ internal sealed record LivePitch(BoardPitch Size,Spot Ball,bool HomeRight,string
 // This plan never enters the persistent phase/zone store.
 internal sealed class PausedPitch
 {
-    internal readonly LivePitch Frame;
-    internal readonly PreparationPlan Edits=new();
+    internal LivePitch Frame {get;private set;}
+    private readonly PreparationPlan _edits=new();
+    internal bool Verified {get;private set;}=true;
+    internal bool AwaitingFixture {get;private set;}
+    internal PreparationPlan Edits=>Verified?_edits:null;
+    private string _warning;
+    internal void Quarantine(bool fixture=false,Action<LivePitch,string> live=null,string reason=null)
+    {
+        Verified=false;
+        // A transient engine read must not replace an outstanding fixture warning.
+        if(!AwaitingFixture||(fixture&&!string.IsNullOrWhiteSpace(reason)))
+            _warning=reason??(fixture?"Checking FM lineups":"Checking the paused frame…");
+        AwaitingFixture|=fixture;
+        RestoreWarning(live);
+    }
+    internal void RestoreWarning(Action<LivePitch,string> live)
+    {
+        if(!Verified&&_warning!=null)live?.Invoke(null,_warning);
+    }
+    internal bool Reverify(LivePitch current)
+    {
+        bool same=Frame.SamePause(current);
+        Verified=same&&!AwaitingFixture;
+        if(Verified)_warning=null;
+        return same;
+    }
 
     private PausedPitch(LivePitch shown)=>Frame=shown with{Points=new(shown.Points)};
     internal static PausedPitch Capture(LivePitch shown,LivePitch current,PausedPitch previous)
     {
         if(shown?.SamePause(current)!=true)return null;
-        return previous?.Frame.SamePause(shown)==true?previous:new(shown);
+        if(previous?.Reverify(shown)==true)return previous.Verified?previous:null;
+        return new(shown);
     }
-    internal Dictionary<BoardPlayer,Spot> Positions()=>Frame.Points.ToDictionary(
-        pair=>pair.Key,pair=>Edits.Moves.GetValueOrDefault(pair.Key.Key,pair.Value));
+    // Refresh creates new BoardPlayer instances. Rebind only after a
+    // fresh engine read agrees on both teams and every player's identity
+    // and exact position. Retain the same plan and its undo stack.
+    internal bool Refresh(BoardFixture previous,BoardFixture next,LivePitch current,bool rebind=true)
+    {
+        Quarantine(next?.Valid!=true);
+        if(previous?.Live!=true||next?.Live!=true||!next.Valid||previous.Key!=next.Key||next.OpposingConflict()||
+           !Frame.SameMoment(current))return false;
+        foreach(bool home in new[]{true,false})
+        {
+            var old=home?previous.Home:previous.Away;
+            var team=home?next.Home:next.Away;
+            if(!old.OnPitch||!team.OnPitch||old.RedCards!=team.RedCards||old.Players.Count!=team.Players.Count)return false;
+            foreach(var p in old.Players)
+            {
+                var matches=team.Players.Where(n=>n.Index==p.Index&&n.Id==p.Id).Take(2).ToArray();
+                if(string.IsNullOrEmpty(p.Id)||matches.Length!=1||!Frame.Points.TryGetValue(p,out var point)||
+                   !current.Points.TryGetValue(matches[0],out var now)||point!=now)return false;
+            }
+        }
+        if(rebind)Frame=current with{Points=new(current.Points)};
+        AwaitingFixture=false;
+        Verified=true;
+        _warning=null;
+        return true;
+    }
+    internal Dictionary<BoardPlayer,Spot> Positions()=>!Verified?new():Frame.Points.ToDictionary(
+        pair=>pair.Key,pair=>Edits.TryMove(pair.Key,out var moved)?moved:pair.Value);
+}
+
+// A delayed roster reply may span a pointer release. Retain only the
+// completion, never apply it to an unverified or replacement frame.
+internal sealed class BoardGesture
+{
+    private Action _completion;
+    private Action _rollback;
+    internal bool Pressed {get;private set;}
+    internal bool InProgress=>Pressed||_completion!=null;
+    internal bool Begin(Action rollback=null)
+    {
+        if(InProgress)return false;
+        _rollback=rollback;
+        Pressed=true;
+        return true;
+    }
+    internal void Release(Action completion,bool editable,bool canDefer)
+    {
+        if(!Pressed)return;
+        if(!editable&&!canDefer){Cancel();return;}
+        Pressed=false;
+        _completion=completion;
+        if(editable)Resume();
+    }
+    internal void Resume()
+    {
+        var completion=_completion;
+        _completion=null;
+        if(completion!=null)_rollback=null;
+        completion?.Invoke();
+    }
+    internal void Cancel()
+    {
+        Pressed=false;
+        _completion=null;
+        var rollback=_rollback;
+        _rollback=null;
+        rollback?.Invoke();
+    }
 }

@@ -16,7 +16,7 @@ Pause FM in **Live pitch**, then select **Tactics board**. FM must confirm the l
 
 Drag a player to move them. Selecting empty space never moves a player. The ball stays at its original point. Use the drawing tools, **Erase** and **Undo** as usual. **Reset frame** restores all markers and removes drawings. You can undo this reset.
 
-Switch to **Live pitch** for the original frame or **Phase preview** for the separate tactical plans. Switch back to **Tactics board** during the same pause to recover your edits. Resuming play, changing or losing the verified frame, refreshing or closing the board clears these temporary edits. A later pause starts from its own verified frame. No snapshot is written to disk.
+Switch to **Live pitch** for the original frame or **Phase preview** for the separate tactical plans. Switch back to **Tactics board** during the same pause to recover your edits. A background update keeps edits only if FM confirms the same frame and lineup. Resuming play, changing or losing the verified frame, selecting **Refresh** or closing the board clears these temporary edits. A later pause starts from its own verified frame. No snapshot is written to disk.
 
 ## Which tactic FM supplies for Phase preview
 
@@ -29,8 +29,10 @@ Switch to **Live pitch** for the original frame or **Phase preview** for the sep
 
 The Visualiser accepts a native tactic, pitch length and width, ball X and Y and possession. The board requests signed ball coordinates at −66, 0 and 66 percent of each half-axis. It reverses both axes for the defending team. Both teams see the same ball location. FM returns metre coordinates from the centre of the pitch.
 
-Each request uses a fresh tactic handle for all instructions and positions. The board repeats the read and checks for the same context and identical points by player. It checks the echoed ball, pitch boundaries, person, selection index, sided position and role for every player in all 18 grids. An incomplete or conflicting team stays unplaced. The reader cannot force FM to calculate points for a different XI. Refresh after a change has taken effect.
+Each request uses a fresh tactic handle for all instructions and positions. The board repeats the read and checks for the same context and identical points by player. It checks the echoed ball, pitch boundaries, person, selection index, sided position and role for every player in all 18 grids.
 
-The **FM** count excludes manual moves. Each fixture, lineup, phase, lane and possession has a separate plan. A manual move remains until reset. A reset keeps drawings. The board never writes game tactics or advances the career.
+If the selection order or fixture link differs, **FM Visualiser · separate tactic** shows repeated FM points only when both reads agree on players, slots, positions and roles across all 18 grids. Select **Show slot differences** to inspect the changes. A predicted XI can show the scout’s assignments without pitch coordinates. When verification fails, players stay in **Unplaced** until you place them manually.
+
+Drag a player or select **Place on pitch** in their details and choose a point. Manual placements are labelled separately. A move made before FM supplies a unique ID stays with that player object for this session. If a saved point could come from the former diagram, place that player again to confirm it. Each lineup, phase, lane and possession has a separate plan. The selected phase follows lineup changes and reopens with the fixture. Undo history lasts until the board closes. Reset shape keeps drawings.
 
 The [historical capture audit](match-preparation-history.md) is separate. Its coordinates and static formation diagrams are excluded from the mod build.

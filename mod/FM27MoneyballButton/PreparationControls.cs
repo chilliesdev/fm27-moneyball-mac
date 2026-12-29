@@ -12,13 +12,15 @@ internal sealed partial class ScoutPage
     internal sealed partial class PreparationBoard
     {
         private static readonly Color Night=new(.053f,.086f,.126f),Slate=new(.081f,.14f,.18f),
-            SurfaceGreen=new(.025f,.31f,.275f),Sea=new(.076f,.51f,.45f),Mint=new(.43f,.95f,.81f),
-            Hairline=new(1,1,1,.21f),Subtle=new(.73f,.81f,.83f),Amber=new(1,.79f,.35f);
+            SurfaceGreen=new(.025f,.31f,.275f),Sea=new(.045f,.42f,.37f),Mint=new(.43f,.95f,.81f),
+            Hairline=new(1,1,1,.21f),Subtle=new(.86f,.91f,.93f),Amber=new(1,.79f,.35f);
         private static readonly Color Tint=new(1,1,1,.075f);
         private bool _loading,_rosterHome,_collapsed;
         private BoardLayout _layout;
         private VisualElement _menu,_side,_left,_leftProfile;
         private Button _reset;
+        private Button _captionNotice;
+        private Label _comparisonNotice;
         private string _warning;
         private bool Compact=>_layout.Compact;
         private bool Narrow=>_layout.Narrow;
@@ -29,9 +31,9 @@ internal sealed partial class ScoutPage
             v.style.paddingTop=v.style.paddingBottom=y;
         }
         private static void Fill(VisualElement v,Color c)=>v.style.backgroundColor=new StyleColor(c);
-        private static Label Copy(VisualElement host,string text,float size,Color color,float width=0,bool bold=false)
+        private Label Copy(VisualElement host,string text,int size,Color color,float width=0,bool bold=false)
         {
-            var v=Text(host,text,size,color,width);
+            var v=Text(host,text,_layout.LabelSize(size),color,width);
             v.style.marginTop=v.style.marginBottom=0;
             if(bold)v.style.unityFontStyleAndWeight=FontStyle.Bold;
             return v;
@@ -59,12 +61,14 @@ internal sealed partial class ScoutPage
         private Button Control(VisualElement host,string label,Action action,bool active=false,
                                string icon=null,string tip=null,bool segment=false)
         {
-            var b=Button(label,action,false,_layout.Short?27:31,true);
+            var b=Button(label,()=>{
+                if(!_editing||_pause?.Verified==true||action==_close||action==_reload)action();
+            },false,_layout.ControlHeight,true);
             host.Add(b);
             var s=b.style;
             s.marginTop=s.marginBottom=0;
             s.marginLeft=s.marginRight=segment?0:2;
-            s.fontSize=Compact?13:14;
+            s.fontSize=_layout.LabelSize(14);
             s.paddingLeft=s.paddingRight=Compact?6:10;
             var resting=active?Sea:segment?Clear:Tint;
             Border(b,segment?0:1,active?Mint:Hairline,segment?0:5);
@@ -75,7 +79,7 @@ internal sealed partial class ScoutPage
             if(icon!=null)
             {
                 bool single=label.Length==0;
-                if(single)s.width=32;
+                if(single)s.width=Compact?35:32;
                 else
                 {
                     // Unity suppresses a Button's own text when it has graphic children.
@@ -85,7 +89,7 @@ internal sealed partial class ScoutPage
                     s.alignItems=Align.Center;
                     var caption=Copy(b,label,Compact?13:14,Color.white);
                     caption.style.flexBasis=StyleKeyword.Auto;
-                    caption.style.height=_layout.Short?25:29;
+                    caption.style.height=_layout.ControlHeight-2;
                     caption.style.unityTextAlign=TextAnchor.MiddleCenter;
                     caption.style.flexGrow=0;
                     caption.style.marginLeft=caption.style.marginRight=0;
@@ -149,13 +153,14 @@ internal sealed partial class ScoutPage
             dismiss.RegisterCallback((EventCallback<MouseDownEvent>)(e=>{e.StopImmediatePropagation();HideMenu();}));
             var list=new VisualElement();
             list.style.position=Position.Absolute;
-            list.style.right=Math.Max(8,_root.worldBound.xMax-source.worldBound.xMax);
-            list.style.top=source.worldBound.yMax-_root.worldBound.yMin+4;
-            list.style.width=330;Fill(list,Night);Border(list,1,Hairline,7);Pad(list,6,6);
+            var bounds=_root.WorldToLocal(source.worldBound);
+            list.style.right=Math.Max(8,_root.layout.width-bounds.xMax);
+            list.style.top=bounds.yMax+4;
+            list.style.width=Compact?400:330;Fill(list,Night);Border(list,1,Hairline,7);Pad(list,6,6);
             _menu.Add(list);
             Copy(Row(list,28),"Opponent lineup",14,Subtle,0,true);
             var options=Scroll(list);
-            options.style.maxHeight=Math.Max(110,_root.worldBound.yMax-source.worldBound.yMax-62);
+            options.style.maxHeight=Math.Max(110,_root.layout.height-bounds.yMax-62);
             options.style.flexGrow=0;options.style.flexBasis=StyleKeyword.Auto;
             foreach(var view in new[]{OpponentView.Report,OpponentView.Fixture,
                 OpponentView.Projected,OpponentView.Visualiser,OpponentView.Previous})
@@ -164,13 +169,17 @@ internal sealed partial class ScoutPage
                 if(target==null&&view!=OpponentView.Report)continue;
                 var (title,detail)=Describe(view);
                 var option=Control(options,"",()=>{
-                    _fixture=target;ChoosePhase();_selected=null;_tool="Move";_rosterHome=_fixture.Home==_fixture.Opponent;Render();
+                    _fixture=target;
+                    _selected=target.RetainSelection(_selected);
+                    _tool="Move";
+                    _rosterHome=_selected==null?_fixture.Home==_fixture.Opponent:_fixture.Home.Players.Contains(_selected);
+                    Render();
                 },target==_fixture,tip:detail);
-                option.style.height=51;option.style.marginTop=3;
+                option.style.height=Compact?62:51;option.style.marginTop=3;
                 option.style.flexDirection=FlexDirection.Column;
                 option.style.alignItems=Align.Stretch;
-                Copy(Row(option,22),title,15,Color.white,0,true);
-                Copy(Row(option,19),target==null?"Unavailable for this fixture":detail,13,Color.white);
+                Copy(Row(option,_layout.LineHeight),title,15,Color.white,0,true);
+                Copy(Row(option,_layout.LineHeight),target==null?"Unavailable for this fixture":detail,13,Color.white);
                 option.SetEnabled(target!=null);
             }
         }
@@ -183,24 +192,31 @@ internal sealed partial class ScoutPage
         }
         private void Render()
         {
+            if(_editing&&_pause?.Verified!=true)return;
+            _gesture.Cancel();
+            _gestureAnchor=false;
+            _verificationNotice=null;
+            _tool=PreparationPlan.ActiveTool(_tool,_selected);
+            _captionNotice=null;
+            _comparisonNotice=null;
             _shown=null;_applyLive=null;HideMenu();_root.Clear();
-            var head=Row(_root,_layout.Short?42:50);
+            var head=Row(_root,_layout.Short?44:50);
             Fill(head,new(.08f,.36f,.33f));Border(head,1,Hairline,7);
             Pad(head,Compact?6:12);
             if(_reader!=null&&_fixture.Valid)
             {
                 var views=Strip(head);
-                Control(views,"Live pitch",()=>SwitchMode(Mode.Live),_live,segment:true);
-                _editFrame=Control(views,"Tactics board",()=>SwitchMode(Mode.Board),_editing,
+                Control(views,"Live pitch",()=>SwitchMode(BoardMode.Live),_live,segment:true);
+                _editFrame=Control(views,Narrow?"Board":"Tactics board",()=>SwitchMode(BoardMode.Board),_editing,
                     tip:"Pause Live pitch to edit the current frame. Edits last for this pause.",segment:true);
-                _editFrame.SetEnabled(!_live&&_pause!=null);
-                Control(views,"Phase preview",()=>SwitchMode(Mode.Preview),!_engine,segment:true);
+                _editFrame.SetEnabled(!_live&&_pause?.Verified==true);
+                Control(views,Narrow?"Preview":"Phase preview",()=>SwitchMode(BoardMode.Preview),!_engine,tip:"Phase preview",segment:true);
             }
             else
             {
                 var logo=new VisualElement();logo.style.width=22;logo.style.height=26;head.Add(logo);
                 Glyph(logo,"Pitch",0);
-                var title=Copy(head,"Match Preparation",Compact?16:20,Color.white,Compact?175:206,true);
+                var title=Copy(head,"Match Preparation",Compact?18:20,Color.white,Compact?198:230,true);
                 Font(title,SubtitleFont??_navSample);
             }
             if(!_fixture.Valid)
@@ -216,27 +232,32 @@ internal sealed partial class ScoutPage
                     try{saved=JsonSerializer.Deserialize<PreparationPlan>(json);}catch(JsonException){ }
                 _plans[Key]=saved??new();
             }
-            Break(head,5);
-            var summary=Row(head,0);Grow(summary);
+            if(!_engine&&Plan.Resolve(_fixture.Home.Players.Concat(_fixture.Away.Players)))StorePlan();
+            if(!Narrow)Break(head,5);
+            var summary=Narrow?Row(_root,_layout.LineHeight):Row(head,0);
+            if(!Narrow)Grow(summary);
             void Club(BoardTeam team,Color color)
             {
                 var swatch=new VisualElement();
                 swatch.style.width=swatch.style.height=12;Border(swatch,1,Hairline,6);
                 Fill(swatch,color);summary.Add(swatch);
-                var text=Copy(summary,team.Name,Compact?14:16,Color.white,0,true);
+                var text=Copy(summary,team.Name,16,Color.white,0,true);
+                text.tooltip=team.Name;
                 text.style.flexGrow=0;text.style.flexBasis=StyleKeyword.Auto;
+                text.style.flexShrink=1;
             }
             Club(_fixture.Home,Blue);Copy(summary,"v",14,Subtle,17);Club(_fixture.Away,Red);
             string date=DateTime.TryParseExact(_fixture.Date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.None,out var d)?d.ToString("d MMM yyyy"):_fixture.Date;
-            if(!Narrow&&(_reader==null||!Compact))Copy(summary,"  "+date,14,Subtle);
+            if(Narrow)Space(head);
+            else if(_reader==null||!Compact)Copy(summary,"  "+date,14,Subtle);
             var labels=Strip(head);
             Control(labels,"Names",()=>{_names=!_names;Render();},_names,tip:"Show player names",segment:true);
             Control(labels,"Roles",()=>{_roles=!_roles;Render();},_roles,tip:_engine?"Show selected role labels":"Show active roles",segment:true);
             Break(head,Compact?4:12);
             if(_fixture.Live)
             {
-                _matchClock=Copy(head,_editing?"Paused  "+_pause.Frame.Clock:_live?"Live pitch":"On pitch · "+(_fixture.Minute??"Live"),14,Mint,_live?116:128,true);
+                _matchClock=Copy(head,_editing?"Paused  "+_pause.Frame.Clock:_live?"Live pitch":"Match XI · "+(_fixture.Minute??"Live"),14,Mint,Compact?165:_live?116:144,true);
             }
             else
             {
@@ -245,12 +266,24 @@ internal sealed partial class ScoutPage
                 var sourceName=Describe(_fixture.View).Name;
                 source=Control(head,sourceName,()=>SelectLineup(source),tip:"Choose opponent lineup");
                 source.style.paddingRight=30;
-                source.style.width=Compact?164:188;
-                Glyph(source,"Down",Compact?139:161);
+                source.style.width=Compact?206:200;
+                Glyph(source,"Down",Compact?181:174);
             }
             Break(head,5);
             Control(head,Narrow?"":"Refresh",_reload,icon:"Refresh",tip:"Refresh from FM");
             Control(head,"",_close,icon:"Close",tip:"Close Match Preparation (Esc)");
+            if(!_engine)
+            {
+                _comparisonNotice=Copy(_root,"",15,Amber,0,true);
+                _comparisonNotice.style.flexGrow=0;
+                _comparisonNotice.style.flexShrink=0;
+                _comparisonNotice.style.flexBasis=StyleKeyword.Auto;
+                _comparisonNotice.style.minHeight=_layout.LineHeight;
+                _comparisonNotice.style.whiteSpace=WhiteSpace.Normal;
+                _comparisonNotice.style.unityTextAlign=TextAnchor.MiddleCenter;
+                _comparisonNotice.tooltip="Separate FM tactic. These points are not verified for this fixture.";
+                UpdateComparisonNotice();
+            }
             var arena=Row(_root,0);Grow(arena);arena.style.minHeight=0;
             arena.style.marginTop=_layout.Short?5:8;
             VisualElement Flank(bool left)
@@ -266,12 +299,18 @@ internal sealed partial class ScoutPage
             var field=new VisualElement();Grow(field);field.style.alignSelf=Align.Stretch;
             Border(field,1,Hairline,8);Fill(field,SurfaceGreen);Pad(field,Compact?5:8);arena.Add(field);
             var bar=Row(field,0,true);
-            bar.style.minHeight=_layout.Short?39:46;
+            bar.style.minHeight=_layout.Short?40:46;
             bar.style.alignContent=Align.Center;
             if(_engine)
             {
                 _liveStatus=Copy(bar,_editing?Direction(_pause.Frame):"Checking live frame…",14,Mint,0,true);
-                Copy(bar,"Roles",13,Subtle,46);
+                if(Narrow)
+                {
+                    _liveStatus.style.flexBasis=Length.Percent(100);
+                    _liveStatus.style.height=_layout.LineHeight;
+                    _liveStatus.style.marginLeft=_liveStatus.style.marginRight=0;
+                }
+                if(!Narrow)Copy(bar,"Roles",13,Subtle,Compact?56:46);
                 var roles=Strip(bar);
                 Control(roles,"In possession",()=>{_roleIp=true;Render();},_roleIp,segment:true);
                 Control(roles,"Out of possession",()=>{_roleIp=false;Render();},!_roleIp,segment:true);
@@ -279,18 +318,27 @@ internal sealed partial class ScoutPage
             else
             {
                 var mode=Strip(bar);
-                void Switch(bool ours){_home=(_fixture.Home.Index==_fixture.ManagerTeam)==ours;Render();}
+                void Switch(bool ours){_home=(_fixture.Home.Index==_fixture.ManagerTeam)==ours;SavePhase();Render();}
                 Control(mode,"In Possession",()=>Switch(true),Ours,segment:true);
                 Control(mode,"Out of Possession",()=>Switch(false),!Ours,segment:true);
-                Break(bar,Compact?5:10);
-                var phases=Strip(bar);
+                if(!Narrow)Break(bar,Compact?5:10);
+                var phases=Strip(Narrow?Row(field,40):bar);
+                if(Narrow)Grow(phases);
                 foreach(int i in Enumerable.Range(-1,4))
-                    Control(phases,Phase(i,Ours),()=>{_phase=i;_zone=-1;_tool="Move";Render();},_phase==i,
+                {
+                    var phase=Control(phases,Phase(i,Ours),()=>{_phase=i;_zone=-1;_tool="Move";SavePhase();Render();},_phase==i,
                         tip:i<0?"All thirds":Phase(i,true)+"  ·  "+Phase(i,false),segment:true);
+                    if(Narrow)
+                    {
+                        Grow(phase);
+                        phase.style.paddingLeft=phase.style.paddingRight=2;
+                        if(i==1)phase.style.flexGrow=1.2f;
+                    }
+                }
                 Space(bar);
                 Control(bar,Narrow?"":"Zones",()=>{_tool=_tool=="Zones"?"Move":"Zones";Render();},
                     _tool=="Zones"||_zone>=0,"Zones","Choose a ball zone on the pitch");
-                if(_zone>=0)Control(bar,Compact?"":"Whole third",()=>{_zone=-1;_tool="Move";Render();},
+                if(_zone>=0)Control(bar,Compact?"":"Whole third",()=>{_zone=-1;_tool="Move";SavePhase();Render();},
                     icon:Compact?"Close":null,tip:"Return to the whole third");
             }
             Control(bar,"",()=>{_collapsed=!_collapsed;Render();},!_collapsed,"Panel",_collapsed?"Show lineups":"Hide side panel");
@@ -298,13 +346,21 @@ internal sealed partial class ScoutPage
             surround.style.alignItems=Align.Center;surround.style.justifyContent=Justify.Center;
             Fill(surround,new(.04f,.195f,.15f));field.Add(surround);
             var pitch=new VisualElement();pitch.style.overflow=Overflow.Hidden;surround.Add(pitch);
+            _captionNotice=Control(field,"",ShowLineups,
+                tip:"Show both lineups and player details.");
+            _captionNotice.style.display=DisplayStyle.None;
+            _captionNotice.style.color=new StyleColor(Amber);
+            _captionNotice.style.alignSelf=Align.Stretch;
             surround.RegisterCallback((EventCallback<GeometryChangedEvent>)(e=>FitPitch(pitch,e.newRect)));
             Pitch(pitch);
             if(_live)
             {
                 var footer=Row(field,_layout.Short?39:46);
-                _frameHint=Copy(footer,"Pause the match to use Tactics board.",13,Mint);
-                Copy(Row(_root,_layout.Short?22:27),"Match engine  ·  Select a player for details",13,Subtle);
+                _frameHint=Copy(footer,"Checking playback status…",14,Color.white);
+                _frameHint.style.whiteSpace=WhiteSpace.Normal;
+                // Pitch and footer must both exist before the Live callback runs.
+                _pause?.RestoreWarning(_applyLive);
+                Copy(Row(_root,27),"Match engine  ·  Select a player for details",15,Color.white);
             }
             else
             {
@@ -319,6 +375,13 @@ internal sealed partial class ScoutPage
         {
             _warning=warning;
             if(_hint!=null){_hint.text=warning;_hint.style.color=new StyleColor(Amber);}
+        }
+        private void UpdateComparisonNotice()
+        {
+            if(_comparisonNotice==null)return;
+            string text=_fixture.ComparisonNotice(_home,_phase,_zone,Plan);
+            _comparisonNotice.text=text??"";
+            _comparisonNotice.style.display=text==null?DisplayStyle.None:DisplayStyle.Flex;
         }
         private void Tools(VisualElement field)
         {
@@ -347,26 +410,31 @@ internal sealed partial class ScoutPage
             Break(tools,Compact?4:9);
             Control(tools,Compact?"":"Erase",()=>{_tool="Erase";Render();},_tool=="Erase","Erase","Erase a drawing");
             Space(tools);
-            _undo=Control(tools,Compact?"":"Undo",()=>{Plan.Undo();Render();Changed();},icon:"Undo",tip:"Undo last edit");
+            _undo=Control(tools,Compact?"":"Undo",()=>{Plan.Undo();Render();Changed();},icon:"Undo",
+                tip:"Undo the last edit in this plan. History clears when the board closes.");
             _undo.SetEnabled(Plan.CanUndo);
             _reset=Control(tools,_editing?"Reset frame":"Reset shape",()=>{
                 if(_editing)Plan.ResetFrame();else Plan.ResetShape();
                 Render();Changed();
-            },tip:_editing?"Restore the paused frame and remove drawings.":"Restore FM positions. Keep drawings.");
+            },tip:_editing?"Restore the paused frame and remove drawings.":"Restore the starting positions. Keep drawings.");
             _reset.SetEnabled(CanReset);
-            var line=Row(_root,_layout.Short?22:27);
+            var line=Row(_root,Compact?0:_layout.Short?24:27);
+            if(Compact)line.style.minHeight=32;
+            var fallback=new[]{_fixture.Home,_fixture.Away}.FirstOrDefault(t=>t.Unavailable!=null&&t.Comparison==null);
             string guide=_tool switch{
+                "Place"=>"Select a point for "+_selected?.Caption+" · Choose Move to cancel.",
                 "Move" when _editing=>"Drag a player or draw on this frame. Edits clear when play resumes.",
-                "Move" when _fixture.Opponent.Unavailable!=null=>_fixture.Opponent.Name+" · "+_fixture.Opponent.Unavailable,
-                "Move" when (_fixture.Home.Unavailable??_fixture.Away.Unavailable)!=null=>_fixture.Home.Unavailable??_fixture.Away.Unavailable,
+                "Move" when fallback!=null=>fallback.Name+" · FM positions unavailable"+
+                    (Narrow?"":" · See lineup for details"),
                 "Move"=>_zone<0?"Select a player to see their profile. Drag to move.":
                     "Ball zone · "+new[]{"Left","Centre","Right"}[_zone]+"  ·  "+Phase(_phase,true),
                 "Zones"=>"Select a ball zone on the pitch. Both teams adjust.",
                 "Erase"=>"Select a drawing to erase it.",
                 _=>_tool+" · Drag or select two points to draw."};
-            _hint=Copy(line,_editing?guide:_warning??guide,13,_editing||_warning==null?Subtle:Amber);
-            if(Narrow)Copy(line,_fixture.Date,13,Subtle,88);
-            var status=Copy(line,string.IsNullOrEmpty(_fixture.Career)?"Session only":"Board only  ·  Tactics unchanged",13,Subtle,206);
+            _hint=Copy(line,_editing?guide:_warning??guide,14,_warning!=null||!_editing&&fallback!=null?Amber:Color.white);
+            if(Compact)_hint.style.whiteSpace=WhiteSpace.Normal;
+            if(Narrow)Copy(line,_fixture.Date,15,Color.white,114);
+            var status=Copy(line,string.IsNullOrEmpty(_fixture.Career)?"Session only":"Tactics unchanged",15,Color.white,Compact?195:178,true);
             status.style.unityTextAlign=TextAnchor.MiddleRight;
         }
     }

@@ -21,47 +21,150 @@ internal readonly record struct BoardDrag(float X,float Y)
 
 internal record Drawing(string Tool,int Ink,Spot From,Spot To)
 {
+    // Limit the quadratic bend, not individual samples. The maximum
+    // displacement towards an edge is (sqrt(gap A) + sqrt(gap B))².
+    private static float Bend(float a,float b,float amount,float lower,float upper)
+    {
+        static float Limit(float a,float b)
+        {
+            float sum=MathF.Sqrt(Math.Max(0,a))+MathF.Sqrt(Math.Max(0,b));
+            return sum*sum;
+        }
+        return Math.Clamp(amount,-Limit(a-lower,b-lower),Limit(upper-a,upper-b));
+    }
     internal Spot At(float t)
     {
-        float bend=Tool=="Curve" ? .8f*t*(1-t) : 0;
-        return new(From.X+(To.X-From.X)*t-(To.Y-From.Y)*bend*.65f,
-                   From.Y+(To.Y-From.Y)*t+(To.X-From.X)*bend*1.54f);
+        if(Tool=="Line")return new(From.X+(To.X-From.X)*t,From.Y+(To.Y-From.Y)*t);
+        var a=BoardPitch.Clamp(From);
+        var b=BoardPitch.Clamp(To);
+        if(t<=0)return a;
+        if(t>=1)return b;
+        if(Tool!="Curve")return new(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t);
+        float dx=b.X-a.X,dy=b.Y-a.Y,bend=t*(1-t);
+        float x=Bend(a.X,b.X,-dy*.8f*.65f,BoardPitch.Left,BoardPitch.Right);
+        float y=Bend(a.Y,b.Y,dx*.8f*1.54f,BoardPitch.Top,BoardPitch.Bottom);
+        return BoardPitch.Clamp(new(a.X+dx*t+x*bend,a.Y+dy*t+y*bend));
+    }
+
+    internal Vector2 ArrowWing(float width,float height,int side)
+    {
+        var end=At(1).Pixel(width,height);
+        var delta=end-At(.95f).Pixel(width,height);
+        if(delta.LengthSquared()<.0001f)return end;
+        var direction=Vector2.Normalize(delta);
+        var wing=end-direction*15+new Vector2(-direction.Y,direction.X)*(side*8);
+        return BoardPitch.Clamp(new(wing.X/width,wing.Y/height)).Pixel(width,height);
     }
 
     internal bool Hit(Vector2 point,float width,float height)
     {
-        var a=From.Pixel(width,height);
-        int count=Tool=="Curve"?24:1;
+        bool HitsSegment(Vector2 start,Vector2 end)
+        {
+            var delta=end-start;
+            float t=Math.Clamp(Vector2.Dot(point-start,delta)/Math.Max(.001f,delta.LengthSquared()),0,1);
+            return Vector2.DistanceSquared(point,start+delta*t)<=100;
+        }
+        var a=At(0).Pixel(width,height);
+        int count=Tool=="Curve"?32:1;
         for(int i=1;i<=count;i++)
         {
             var b=At((float)i/count).Pixel(width,height);
-            var delta=b-a;
-            float t=Math.Clamp(Vector2.Dot(point-a,delta)/Math.Max(.001f,delta.LengthSquared()),0,1);
-            if(Vector2.DistanceSquared(point,a+delta*t)<=100)return true;
+            if(HitsSegment(a,b))return true;
             a=b;
         }
-        return false;
+        return Tool!="Line"&&(HitsSegment(a,ArrowWing(width,height,-1))||HitsSegment(a,ArrowWing(width,height,1)));
     }
 }
 
 internal sealed class PreparationPlan
 {
     public Dictionary<string,Spot> Moves {get;set;}=new();
+    public HashSet<string> ConfirmedMoves {get;set;}=new();
     public List<Drawing> Drawings {get;set;}=new();
     private readonly Stack<Action> _undo=new();
+    // An FM index can be reused. Only the original object can carry an
+    // unidentified move. It never enters the persistent plan.
+    private Dictionary<BoardPlayer,Spot> _temporary=new();
+    private HashSet<BoardPlayer> _roster=new();
+    internal bool HasMoves=>Moves.Count>0||_temporary.Count>0;
+    internal bool Resolve(IEnumerable<BoardPlayer> players)
+    {
+        _roster=players.ToHashSet();
+        bool changed=false;
+        foreach(var (player,point) in _temporary.ToArray())
+        {
+            if(!_roster.Contains(player)||_roster.Any(other=>other!=player&&
+                (other.Index==player.Index||player.Id!=null&&other.Id==player.Id)))
+            {
+                _temporary.Remove(player);
+                continue;
+            }
+            if(string.IsNullOrEmpty(player.Id))continue;
+            _temporary.Remove(player);
+            if(Moves.TryAdd(player.Id,point))
+            {
+                ConfirmedMoves.Add(player.Id);
+                changed=true;
+            }
+        }
+        return changed;
+    }
+    internal bool TryMove(BoardPlayer player,out Spot point)
+    {
+        if(player.Id==null)return _temporary.TryGetValue(player,out point);
+        return Moves.TryGetValue(player.Id,out point)&&
+            (ConfirmedMoves.Contains(player.Id)||!FormerGridPoint(point));
+    }
+    // Older plans mixed diagram seeds and individual placements in Moves.
+    // Preserve the original values but require a fresh placement for any
+    // point that may have come from that grid. Never use it as an anchor.
+    private static bool FormerGridPoint(Spot point)
+    {
+        float line=(point.X-BoardPitch.Left)*7/.95f;
+        float side=((point.Y-BoardPitch.Top)/.93f-.5f)/.18f;
+        return line>.99f&&line<6.01f&&Math.Abs(side)<2.01f&&
+            Math.Abs(line-MathF.Round(line))<.00001f&&Math.Abs(side-MathF.Round(side))<.00001f;
+    }
+    internal bool NeedsPlacement(BoardPlayer player)=>player.Id!=null&&Moves.ContainsKey(player.Id)&&!Moved(player);
+    internal bool Moved(BoardPlayer player)=>TryMove(player,out _);
+    private void SaveShape(bool includeDrawings=false)
+    {
+        var moves=new Dictionary<string,Spot>(Moves);
+        var confirmed=new HashSet<string>(ConfirmedMoves);
+        var temporary=new Dictionary<BoardPlayer,Spot>(_temporary);
+        var drawings=Drawings;
+        _undo.Push(()=>{
+            Moves=moves;
+            ConfirmedMoves=confirmed;
+            _temporary=temporary;
+            if(includeDrawings)Drawings=drawings;
+            Resolve(_roster);
+        });
+    }
     internal bool CanUndo=>_undo.Count>0;
     internal void Undo(){if(_undo.TryPop(out var revert))revert();}
-    internal void Move(string player,Spot spot)
+    internal void Move(BoardPlayer player,Spot spot)
     {
-        bool moved=Moves.TryGetValue(player,out var old);
-        _undo.Push(()=>{if(moved)Moves[player]=old;else Moves.Remove(player);});
-        Moves[player]=spot;
+        SaveShape();
+        if(player.Id==null)
+        {
+            _roster.Add(player);
+            _temporary[player]=spot;
+        }
+        else
+        {
+            Moves[player.Id]=spot;
+            ConfirmedMoves.Add(player.Id);
+        }
     }
     internal void Add(Drawing drawing)
     {
+        if(!IsDrawing(drawing.Tool))return;
         _undo.Push(()=>Drawings.RemoveAt(Drawings.Count-1));
         Drawings.Add(drawing);
     }
+    internal static bool IsDrawing(string tool)=>tool is "Run" or "Pass" or "Line" or "Curve";
+    internal static string ActiveTool(string tool,BoardPlayer selected)=>tool=="Place"&&selected==null?"Move":tool;
     internal void Erase(Vector2 point,float width,float height)
     {
         int i=Drawings.FindLastIndex(line=>line.Hit(point,width,height));
@@ -72,17 +175,18 @@ internal sealed class PreparationPlan
     }
     internal void ResetFrame()
     {
-        var moves=Moves;
-        var drawings=Drawings;
-        _undo.Push(()=>{Moves=moves;Drawings=drawings;});
+        SaveShape(true);
         Moves=new();
+        ConfirmedMoves=new();
+        _temporary=new();
         Drawings=new();
     }
     internal void ResetShape()
     {
-        var previous=Moves;
-        _undo.Push(()=>Moves=previous);
+        SaveShape();
         Moves=new();
+        ConfirmedMoves=new();
+        _temporary=new();
     }
     internal static string Key(string fixture,int phase,bool home,int zone=-1)=>
         $"board {fixture} {phase} {home}"+(zone<0?"":$" zone {zone}");
@@ -99,7 +203,9 @@ internal readonly record struct BoardPitch(float Length,float Width)
     internal static readonly BoardPitch Standard=new(100.58f,75);
     // Canvas coordinates include the goal and touchline margins. Keep saved
     // manual placements in this frame too, regardless of the display size.
-    internal static Spot Plot(float x,float y)=>new(.025f+.95f*x,.035f+.93f*y);
+    internal const float Left=.025f,Right=.975f,Top=.035f,Bottom=.965f;
+    internal static Spot Clamp(Spot s)=>new(Math.Clamp(s.X,Left,Right),Math.Clamp(s.Y,Top,Bottom));
+    internal static Spot Plot(float x,float y)=>new(Left+.95f*x,Top+.93f*y);
     internal static (int phase,int lane) ZoneAt(Spot s,bool home)
     {
         int Third(float value)=>Math.Clamp((int)(3*(home?value:1-value)),0,2);
@@ -143,6 +249,17 @@ internal sealed partial class BoardPlayer
 {
     internal readonly int Index;
     internal string Id,Name,Number,Age,Nation,Natural,Attack,Defend,Source,Best;
+    internal bool IdentityConflict {get;private set;}
+    internal void ObserveIdentity(string id)
+    {
+        if(IdentityConflict||string.IsNullOrEmpty(id))return;
+        if(Id!=null&&Id!=id)
+        {
+            IdentityConflict=true;
+            Id=null;
+        }
+        else Id=id;
+    }
     internal int AttackSide,DefendSide;
     internal int? Slot;
     internal string Surname;
@@ -153,6 +270,7 @@ internal sealed partial class BoardPlayer
     private bool _slotConflict,_attackConflict,_defendConflict;
     internal void Bind(int? slot,bool attack,string mask,PreparationRole role,bool live=false)
     {
+        if(slot.HasValue&&(slot<0||!live&&slot>10))_slotConflict=true;
         if(slot is >=0&&(live||slot<=10))
         {
             if(Slot.HasValue&&slot!=Slot)_slotConflict=true;
@@ -176,16 +294,22 @@ internal sealed partial class BoardPlayer
             if(position!=null){Defend=position;DefendSide=side;}
             DefendRole??=role;
         }
+        if(_slotConflict)Slot=null;
         if(_slotConflict||_attackConflict){Attack=null;AttackRole=null;}
         if(_slotConflict||_defendConflict){Defend=null;DefendRole=null;}
     }
     internal readonly Dictionary<Projection,Spot> Visualiser=new();
-    internal bool Matches(bool attack,int slot,string mask,string role)=>
-        slot==Slot&&Mask(mask)==Position(attack)&&Role(attack)!=null&&
+    internal bool Matches(bool attack,int slot,string mask,string role)=>slot==Slot&&MatchesRole(attack,mask,role);
+    internal bool MatchesRole(bool attack,string mask,string role)=>
+        Mask(mask)==Position(attack)&&Role(attack)!=null&&
         Side(mask)==(attack?AttackSide:DefendSide)&&PreparationRole.Find(attack,role)==Role(attack);
     internal void Project(Projection ball,int slot,string mask,string role,double? x,double? y,BoardPitch size)
     {
         if(!Matches(ball.Attack,slot,mask,role)||size.Normalize(x,y) is not Spot spot)return;
+        ProjectPosition(ball,spot);
+    }
+    internal void ProjectPosition(Projection ball,Spot spot)
+    {
         Visualiser[ball]=spot;
         if(ball.Zone!=1)return;
         // Overview is the exact central ball query, never a mean of points.
@@ -221,7 +345,7 @@ internal sealed partial class BoardPlayer
             16384=>"ST",32768=>"STR",65536=>"STL",_=>null};
     }
     internal BoardPlayer(int index)=>Index=index;
-    internal string Key=>Id??"index-"+Index;
+    internal bool SlotConflict=>_slotConflict;
     internal string Position(bool attacking)=>(attacking?Attack:Defend)??"—";
     internal string PitchSlot(bool attack)=>PitchSlot(attack?Attack:Defend,attack?AttackSide:DefendSide);
     internal static string PitchSlot(string position,int side)=>position==null?null:
@@ -294,6 +418,24 @@ internal sealed partial class BoardTeam
     internal TeamNews News=new();
     internal TacticalReport Scout=new();
     internal readonly List<BoardPlayer> Players=new();
+    internal string LineupIssue;
+
+    // Count the original FM rows. A fixture XI has no substitute rows;
+    // the previous-match participant list can legitimately include them.
+    internal static bool ReadLineup(IEnumerable<int> rows,List<int> players,bool fixture)
+    {
+        players.Clear();
+        foreach(int index in rows)
+        {
+            if(index<=0||players.Contains(index)||(fixture&&players.Count>=11))
+            {
+                players.Clear();
+                return false;
+            }
+            players.Add(index);
+        }
+        return !fixture||players.Count==11;
+    }
 
     // FM can retain the dismissed player's tactic row. Remove an extra row
     // only when the on-field list is complete and the card count explains it.
@@ -356,11 +498,33 @@ internal sealed partial class BoardTeam
     }
 
     internal string Unavailable;
+    internal string Comparison;
+    internal readonly List<(string Label,string Change)> Differences=new();
+    internal bool HasSelectionSlots=>Players.All(p=>p.Slot.HasValue);
+    internal string DifferenceHeading=>HasSelectionSlots?"Lineup → Visualiser":"Lineup and Visualiser";
+    internal string SlotDifferences=>Differences.Count==0?null:DifferenceHeading+"\n"+
+        string.Join("\n",Differences.Select(d=>$"{d.Label} · {d.Change}"));
+
     internal void Choose(IEnumerable<BoardPlayer> selected,string source)
     {
         Players.Clear();
         Players.AddRange(selected);
+        RejectConflicts();
         Source=Players.Count==0?"XI unavailable":Players.Count==11?source:"Partial selection";
+    }
+    internal bool HasConflicts()=>Players.Count>11||Players.Any(p=>p.Index<=0||p.IdentityConflict||p.SlotConflict||p.Slot<0||
+            !OnPitch&&p.Slot>10)||Players.Select(p=>p.Index).Distinct().Count()!=Players.Count||
+        Players.Where(p=>p.Id!=null).GroupBy(p=>p.Id).Any(g=>g.Count()>1)||
+        Players.Where(p=>p.Slot.HasValue).GroupBy(p=>p.Slot).Any(g=>g.Count()>1);
+
+    internal void RejectConflicts()
+    {
+        if(HasConflicts())
+        {
+            Players.Clear();
+            LineupIssue="FM supplied conflicting lineup rows.";
+            Source="XI unavailable";
+        }
     }
 }
 
@@ -370,9 +534,26 @@ internal sealed class TacticFrame
 {
     internal readonly Dictionary<string,string> Context=new(),Baseline=new();
     internal readonly Dictionary<int,BoardPlayer> XI=new();
+    internal readonly Dictionary<int,BoardPlayer> People=new();
     internal readonly Dictionary<Projection,List<ProjectedSlot>> Zones=new();
     internal string Issue;
     internal string Stamp=>string.Join("|",Context.OrderBy(x=>x.Key).Select(x=>x.Key+"="+x.Value));
+    private static bool SeparateLink(string key)=>key is "NextOppositionInstructionsTeam" or "NextOppositionTacticIsValid";
+    // A missing fixture link blocks automatic placement. Keep it distinct
+    // from a failed tactic read, which must also block the comparison.
+    internal string[] CheckContext()
+    {
+        var missing=Context.Where(pair=>string.IsNullOrEmpty(pair.Value)).Select(pair=>pair.Key).ToArray();
+        var failure=missing.FirstOrDefault(key=>!SeparateLink(key));
+        if(failure!=null)Issue??=failure switch{
+            "State/True" or "State/False" or "TacticalPositionsCombined"=>"FM has not verified both sets of roles.",
+            "Tactic" or "Team" or "IsDuringMatch"=>"No verified FM tactic for this match.",
+            "NextMatchOpponent"=>"FM has not linked this tactic to the fixture.",
+            "MatchTeamHasPendingChanges"=>"Waiting for FM to apply changes.",
+            _=>"FM could not verify the tactical instructions."
+        };
+        return missing;
+    }
     // Keep the native Visualiser lineup accessible even when it differs
     // from the expected XI. It cannot approve its own coordinates.
     internal BoardTeam VisualiserLineup(BoardTeam source)
@@ -414,13 +595,40 @@ internal sealed class TacticFrame
                     p.PitchSlot(ip)!=null&&p.PitchSlot(ip)==live.PitchSlot(ip)));
     }
 
+    internal bool MatchesFixture(IEnumerable<int> lineup)
+    {
+        var rows=lineup.ToArray();
+        return rows.Length==11&&rows.Distinct().Count()==11&&XI.Count==11&&rows.All(XI.ContainsKey)&&
+            XI.Values.All(p=>!p.SlotConflict&&p.Slot is >=0 and <=10)&&
+            XI.Values.Select(p=>p.Slot).Distinct().Count()==11;
+    }
+
+    // Use one publication path for the FM feed and the model regressions.
+    internal void PublishLineup(BoardTeam team,BoardPitch pitch,TacticFrame check,bool opponent,bool report)
+    {
+        team.Unavailable=Publish(team,pitch,check);
+        if(team.Unavailable==null&&report&&(!MatchesReport()||!check.MatchesReport()||
+            !ReportOptions.SetEquals(check.ReportOptions)))
+        {
+            team.Unavailable="FM has not verified the report instructions.";
+            foreach(var p in team.Players)p.Visualiser.Clear();
+        }
+        if(opponent)CompareVisualiser(team,pitch,check);
+    }
+
     internal string Publish(BoardTeam team,BoardPitch pitch,TacticFrame check)
     {
+        team.Comparison=null;
+        team.Differences.Clear();
         foreach(var p in team.Players)p.Visualiser.Clear();
         if(!pitch.Valid)return "FM did not supply pitch dimensions.";
+        if(team.LineupIssue!=null||team.HasConflicts())return team.LineupIssue??"Conflicting FM lineup.";
         if(Issue!=null||check?.Issue!=null)return Issue??check.Issue;
-        if(check==null||Context.Count==0||Context.Values.Any(string.IsNullOrEmpty)||check.Stamp!=Stamp||!Agrees(check.XI.Values))
+        if(check==null||Context.Count==0||check.Stamp!=Stamp||!Agrees(check.XI.Values))
             return "Tactic changed during the read. Refresh.";
+        if(Context.Any(x=>string.IsNullOrEmpty(x.Value)&&!SeparateLink(x.Key)))
+            return "FM could not verify the tactical instructions.";
+        if(Context.Values.Any(string.IsNullOrEmpty))return "FM has not linked this tactic to the fixture.";
         if(team.OnPitch&&(!BaselineVerified()||!check.BaselineVerified()))
             return "Match instructions differ from FM’s confirmed tactic.";
         if(!Agrees(team.Players))return "XI or roles differ from FM’s active tactic.";
@@ -435,7 +643,7 @@ internal sealed class TacticFrame
                 !rows.OrderBy(r=>r.Index).SequenceEqual(again.OrderBy(r=>r.Index)))
                 return "Visualiser data incomplete or changed. Refresh.";
             int changed=rows.Count(r=>!XI.TryGetValue(r.Index,out var player)||player.Slot!=r.Slot);
-            if(changed>0)return $"Visualiser returned a different XI ({changed} of {XI.Count} slots).";
+            if(changed>0)return $"Visualiser differs in {changed} of {XI.Count} slots.";
             if(rows.Select(r=>r.Index).Distinct().Count()!=XI.Count||
                rows.Select(r=>r.Mask).Distinct().Count()!=XI.Count||
                rows.Any(r=>!XI.TryGetValue(r.Index,out var p)||!p.Matches(z.Attack,r.Slot,r.Mask,r.Role)||
@@ -453,6 +661,114 @@ internal sealed class TacticFrame
             }
         }
         return null;
+    }
+
+    // The Visualiser can use a different selection order. Show a separate
+    // comparison only when both reads agree by person, sided position and role.
+    // Never copy points by slot, or overwrite an announced assignment.
+    internal void CompareVisualiser(BoardTeam team,BoardPitch pitch,TacticFrame check)
+    {
+        if(team.Unavailable==null)return;
+        team.Comparison=null;
+        team.Differences.Clear();
+        foreach(var p in team.Players)p.Visualiser.Clear();
+        if(!pitch.Valid||check==null||team.Players.Count==0||team.HasConflicts())return;
+        var players=team.Players.ToDictionary(p=>p.Index);
+        var slots=team.Players.Where(p=>p.Slot.HasValue).ToLookup(p=>p.Slot.Value);
+        static string Name(BoardPlayer player)=>player?.Name??player?.Surname??"Name unavailable";
+        var changes=new Dictionary<(int Slot,BoardPlayer Lineup,int Visualiser),HashSet<string>>();
+        var seen=new HashSet<int>();
+        bool complete=true;
+        var differences=new HashSet<(string Label,string Change)>();
+        var points=new List<(BoardPlayer Player,Projection Zone,ProjectedSlot Row)>();
+        bool valid=team.LineupIssue==null&&Agrees(check.XI.Values)&&XI.Count==players.Count&&
+            (team.OnPitch||players.Count==11)&&XI.Values.All(p=>p.Slot>=0&&!p.SlotConflict)&&
+            XI.Values.Select(p=>p.Slot).Distinct().Count()==XI.Count;
+        var gridSlots=new Dictionary<int,int>();
+        foreach(var z in Projection.Requests())
+        {
+            if(!Zones.TryGetValue(z,out var rows)||!check.Zones.TryGetValue(z,out var again)||
+                rows.Count!=players.Count||rows.Select(r=>r.Index).Distinct().Count()!=rows.Count||
+                rows.Select(r=>r.Slot).Distinct().Count()!=rows.Count||
+                rows.Select(r=>r.Mask).Distinct().Count()!=rows.Count||
+                !rows.OrderBy(r=>r.Index).SequenceEqual(again.OrderBy(r=>r.Index)))
+            {
+                complete=valid=false;
+                continue;
+            }
+            foreach(var row in rows)
+            {
+                seen.Add(row.Index);
+                if(row.Slot<0||!team.OnPitch&&row.Slot>10||
+                   gridSlots.TryGetValue(row.Index,out int slot)&&slot!=row.Slot)
+                    valid=complete=false;
+                else gridSlots.TryAdd(row.Index,row.Slot);
+                if(!players.TryGetValue(row.Index,out var p))
+                {
+                    // A position in a report is not a selection index. The same
+                    // Visualiser player can share a position with two different
+                    // report players across possession states.
+                    var occupants=slots[row.Slot].ToArray();
+                    var key=(row.Slot,occupants.Length==1?occupants[0]:null,row.Index);
+                    if(!changes.TryGetValue(key,out var positions))changes[key]=positions=new();
+                    var position=BoardPlayer.PitchSlot(BoardPlayer.Mask(row.Mask),BoardPlayer.Side(row.Mask));
+                    if(position!=null&&occupants.Length!=1)positions.Add(position);
+                    valid=false;
+                    continue;
+                }
+                if(p.Slot is int current&&current!=row.Slot)
+                    differences.Add((p.Caption,$"{current+1} → {row.Slot+1}"));
+                if(!p.MatchesRole(z.Attack,row.Mask,row.Role))
+                {
+                    string phase=z.Attack?"In possession":"Out of possession";
+                    string position=BoardPlayer.PitchSlot(BoardPlayer.Mask(row.Mask),BoardPlayer.Side(row.Mask));
+                    differences.Add(($"{p.Caption} · {phase}",$"{p.Assignment(z.Attack)} → {position} {PreparationRole.Find(z.Attack,row.Role)?.Code}"));
+                    valid=false;
+                }
+                if(p.RoleConflict(z.Attack)!=null||!XI.TryGetValue(row.Index,out var native)||
+                   !native.MatchesRole(z.Attack,row.Mask,row.Role)||
+                   pitch.Normalize(row.X,row.Y)==null)valid=false;
+                points.Add((p,z,row));
+            }
+        }
+        team.Differences.Clear();
+        if(complete&&seen.Count==players.Count)
+            foreach(var p in team.Players.Where(p=>p.Slot==null&&!seen.Contains(p.Index)))
+                team.Differences.Add(("Lineup only",Name(p)));
+        foreach(var (key,positions) in changes.OrderBy(pair=>pair.Key.Slot))
+        {
+            string label=$"Slot {key.Slot+1}";
+            if(positions.Count>0)label+=" · "+string.Join(" / ",positions);
+            string projected=Name(People.GetValueOrDefault(key.Visualiser)??XI.GetValueOrDefault(key.Visualiser));
+            if(key.Lineup==null)
+                team.Differences.Add((complete&&seen.Count==players.Count?"Visualiser only":"Visualiser",projected+" · "+label));
+            else
+                team.Differences.Add((label,$"{Name(key.Lineup)} → {projected}"));
+        }
+        team.Differences.AddRange(differences);
+        if(!valid||!complete||Issue!=null||check.Issue!=null||Stamp!=check.Stamp||
+           !Context.ContainsKey("Tactic")||!Context.ContainsKey("TacticalPositionsCombined")||
+           Context.Any(x=>string.IsNullOrEmpty(x.Value)&&!SeparateLink(x.Key))||
+           team.OnPitch&&(!BaselineVerified()||!check.BaselineVerified()))return;
+        team.Comparison="FM Visualiser · separate tactic";
+        foreach(var (player,zone,row) in points)
+            player.ProjectPosition(zone,pitch.Normalize(row.X,row.Y).Value);
+    }
+}
+
+internal enum PreparationStage { Fixture, Teams, Profiles, Stats, Confirm }
+
+internal readonly record struct PreparationProgress(PreparationStage Stage,int Pending)
+{
+    internal string Text(int seconds)
+    {
+        string name=Stage switch{
+            PreparationStage.Fixture=>"Checking fixture",
+            PreparationStage.Teams=>"Reading lineups",
+            PreparationStage.Profiles=>"Reading tactics",
+            PreparationStage.Stats=>"Reading players",
+            _=>"Verifying tactics"};
+        return $"{name} · {seconds}s"+(Pending>0?$" · {Pending} pending":"");
     }
 }
 
@@ -474,6 +790,19 @@ internal sealed class BoardFixture
         OpponentView.Previous=>"/previous/"+Opponent.PreviousDate,
         OpponentView.Visualiser=>"/visualiser",OpponentView.Fixture=>"/fixture",OpponentView.Match=>"/match",_=>""});
     internal BoardTeam Opponent=>Home.Index==ManagerTeam?Away:Home;
+    internal bool OpposingConflict()=>Home.Players.Any(a=>Away.Players.Any(b=>
+        a.Index==b.Index||a.Id!=null&&a.Id==b.Id));
+    // The managed team is shared by all alternatives. An opposing conflict
+    // belongs to the pair, so never clear a shared team's verified points.
+    internal string LineupIssueFor(BoardTeam team)=>OpposingConflict()
+        ?"FM lists the same player on both sides.":team.LineupIssue;
+    internal BoardPlayer RetainSelection(BoardPlayer selected)
+    {
+        if(selected==null||selected.IdentityConflict||OpposingConflict()||Home.HasConflicts()||Away.HasConflicts())return null;
+        var matches=Home.Players.Concat(Away.Players).Where(p=>selected.Id!=null
+            ?p.Id==selected.Id:ReferenceEquals(p,selected)).Take(2).ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
     internal void Compare(OpponentView view,BoardTeam team)
     {
         if(team==null||team.Index!=Opponent.Index||view==View)return;
@@ -485,18 +814,36 @@ internal sealed class BoardFixture
 
     internal bool Valid=>!string.IsNullOrEmpty(Date)&&Home.Index>0&&Away.Index>0&&Home.Index!=Away.Index&&
                           (ManagerTeam==Home.Index||ManagerTeam==Away.Index);
+    private bool PositionsBlocked=>OpposingConflict()||Home.HasConflicts()||Away.HasConflicts();
+    private Projection Viewpoint(BoardTeam team,bool home,int phase,int zone)=>new((team==Home)==home,phase,zone);
+    internal string ComparisonNotice(bool home,int phase,int zone,PreparationPlan plan)
+    {
+        if(PositionsBlocked)return null;
+        bool Visible(BoardTeam team)
+        {
+            if(team.Comparison==null)return false;
+            var viewpoint=Viewpoint(team,home,phase,zone);
+            return team.Players.Any(p=>!plan.Moved(p)&&p.Visualiser.ContainsKey(viewpoint));
+        }
+        bool left=Visible(Home),right=Visible(Away);
+        if(!left&&!right)return null;
+        string side=left&&right?"Both teams":left?"Home":"Away";
+        return side+" · FM Visualiser · separate tactic";
+    }
     // Older manual edits and drawings are canvas fractions. Only FM
     // positions need rotation and mapping from the touchlines to the canvas.
     internal Dictionary<BoardPlayer,Spot> Anchors(bool home,int phase,int zone,PreparationPlan plan)
     {
         var anchors=new Dictionary<BoardPlayer,Spot>();
+        if(PositionsBlocked)return anchors;
+        plan.Resolve(Home.Players.Concat(Away.Players));
         foreach(var team in new[]{Home,Away})
         {
-            var ball=new Projection((team==Home)==home,phase,zone);
+            var ball=Viewpoint(team,home,phase,zone);
             foreach(var p in team.Players)
             {
-                if(plan.Moves.TryGetValue(p.Key,out var moved))anchors[p]=moved;
-                else if(p.Visualiser.TryGetValue(ball,out var fm))
+                if(plan.TryMove(p,out var moved))anchors[p]=moved;
+                else if((team.Unavailable==null||team.Comparison!=null)&&p.Visualiser.TryGetValue(ball,out var fm))
                 {
                     var s=team==Home?fm:new Spot(1-fm.X,1-fm.Y);
                     anchors[p]=BoardPitch.Plot(s.X,s.Y);
@@ -508,23 +855,47 @@ internal sealed class BoardFixture
 
     // Centre the role on the FM point wherever possible. When a label has
     // to move, keep the actual point visible for a leader and for dragging.
-    internal static Dictionary<BoardPlayer,Spot> Captions(Dictionary<BoardPlayer,Spot> anchors,float width,float height,bool names=true,bool roles=true)
+    internal static Dictionary<BoardPlayer,Spot> Captions(Dictionary<BoardPlayer,Spot> anchors,float width,float height,
+        bool names,bool roles,out MarkerLayout marker)
+    {
+        // Leave room for the tag borders and pixel rounding after UI scaling.
+        float gap=width<600?8:5;
+        marker=new(names?Math.Clamp(width*.105f,102,116):roles?88:38,names?(width<600?52:48):28,names,roles,names,gap);
+        var result=PlaceLabels(anchors,width,height,marker);
+        if(result!=null)return result;
+        // Keep text legible when a cluster leaves too little room for
+        // stacked labels. The full name and role stay in the lineup.
+        if(names&&roles)
+        {
+            marker=new(126,26,true,true,false,gap);
+            result=PlaceLabels(anchors,width,height,marker);
+            if(result!=null)return result;
+        }
+        marker=new(names?88:76,26,names,!names&&roles,false,gap);
+        result=PlaceLabels(anchors,width,height,marker);
+        if(result!=null)return result;
+        marker=new(38,26,false,false,false,gap);
+        return PlaceLabels(anchors,width,height,marker)??new();
+    }
+
+    private static Dictionary<BoardPlayer,Spot> PlaceLabels(Dictionary<BoardPlayer,Spot> anchors,float width,float height,MarkerLayout marker)
     {
         var locations=new Dictionary<BoardPlayer,Spot>();
         var used=new List<Spot>();
         var detached=new List<BoardPlayer>();
-        float h=MarkerHeight(width,names);
+        float w=marker.Width,h=marker.Height;
         foreach(var (p,anchor) in anchors)
         {
-            var target=new Spot(anchor.X,anchor.Y+(names?h/4/height:0));
-            bool clear=target.X*width>=MarkerWidth(width,names,roles)/2+1&&target.X*width<=width-MarkerWidth(width,names,roles)/2-1&&
+            var target=new Spot(anchor.X,anchor.Y+marker.Offset/height);
+            bool clear=target.X*width>=w/2+1&&target.X*width<=width-w/2-1&&
                 target.Y*height>=h/2+1&&target.Y*height<=height-h/2-1&&
-                used.All(b=>Math.Abs(target.X-b.X)*width>=MarkerWidth(width,names,roles)+3||Math.Abs(target.Y-b.Y)*height>=h+3)&&
-                anchors.All(other=>other.Key==p||Math.Abs(target.X-other.Value.X)*width>MarkerWidth(width,names,roles)/2+7||
-                    Math.Abs(target.Y-other.Value.Y)*height>h/2+7);
-            var caption=clear?target:Free(anchor,used,width,height,anchors.Values,names,roles);
-            locations.Add(p,caption);
-            used.Add(caption);
+                used.All(b=>Math.Abs(target.X-b.X)*width>=w+marker.Gap||Math.Abs(target.Y-b.Y)*height>=h+marker.Gap)&&
+                anchors.All(other=>other.Key==p||Math.Abs(target.X-other.Value.X)*width>w/2+9||
+                    Math.Abs(target.Y-other.Value.Y)*height>h/2+9);
+            var caption=clear?target:Free(anchor,used,width,height,anchors.Values,marker);
+            if(caption==null)return null;
+            locations.Add(p,caption.Value);
+            used.Add(caption.Value);
             if(!clear)detached.Add(p);
         }
         // Only detached labels may trade places. Their rectangles are
@@ -549,13 +920,11 @@ internal sealed class BoardFixture
         }
         return locations;
     }
-    internal static float MarkerWidth(float width,bool names=true,bool roles=true)=>names?Math.Clamp(width*.095f,88,108):roles?79:34;
-    internal static float MarkerHeight(float width,bool names=true)=>names?(width<1120?38:48):24;
-    private static Spot Free(Spot requested,List<Spot> used,float width,float height,IEnumerable<Spot> anchors,bool names,bool roles)
+    private static Spot? Free(Spot requested,List<Spot> used,float width,float height,IEnumerable<Spot> anchors,MarkerLayout marker)
     {
-        float dx=(MarkerWidth(width,names,roles)+3)/width,dy=(MarkerHeight(width,names)+3)/height;
+        float dx=(marker.Width+marker.Gap)/width,dy=(marker.Height+marker.Gap)/height;
         float left=dx/2,top=dy/2;
-        if(dx>=1||dy>=1)return requested;
+        if(dx>=1||dy>=1)return null;
         Spot Clamp(float x,float y)=>new(Math.Clamp(x,left,1-left),Math.Clamp(y,top,1-top));
         var target=Clamp(requested.X,requested.Y);
         bool Fits(Spot s)
@@ -563,14 +932,14 @@ internal sealed class BoardFixture
             foreach(var b in used)
                 if(Math.Abs(s.X-b.X)<dx-.00001f&&Math.Abs(s.Y-b.Y)<dy-.00001f)return false;
             foreach(var a in anchors)
-                if(Math.Abs(s.X-a.X)<=left+5/width&&Math.Abs(s.Y-a.Y)<=top+5/height)return false;
+                if(Math.Abs(s.X-a.X)<=left+9/width&&Math.Abs(s.Y-a.Y)<=top+9/height)return false;
             return true;
         }
         if(Fits(target))return target;
         // Search in equal screen distances so a nearby horizontal gap beats
         // a long vertical leader. Stop as soon as the next ring is farther.
         float best=float.MaxValue;
-        Spot result=target;
+        Spot? result=null;
         for(int ring=1;ring<=Math.Ceiling(Math.Max(width,height)/10)&&ring*ring<=best;ring++)
         {
             for(int i=-ring;i<=ring;i++)
@@ -589,9 +958,27 @@ internal sealed class BoardFixture
     internal string Key=>$"{Career}/{ManagerTeam}/{Date}/{Home.Index}/{Away.Index}";
 }
 
+internal readonly record struct MarkerLayout(float Width,float Height,bool Names,bool Roles,bool Stacked,float Gap)
+{
+    internal float Offset=>Stacked?Height/4:0;
+    internal string Notice(bool names,bool roles,int placed,int captions)
+    {
+        if(placed==0)return null;
+        if(captions<placed)return "Pitch labels hidden · Show lineups";
+        if(names&&!Names&&roles&&!Roles)return "Names and roles hidden · Show lineups";
+        if(names&&!Names)return "Names hidden · Show lineups";
+        if(roles&&!Roles)return "Roles hidden · Show lineups";
+        return null;
+    }
+}
+
 // All sizes are FM panel units. Screen pixels vary with FM's UI scale.
 internal readonly record struct BoardLayout(bool Compact,bool Narrow,bool Short,int PanelWidth,bool Split)
 {
+    internal int LabelSize(int size)=>Math.Max(size,Narrow?18:Compact?17:14);
+    internal int MarkerSize=>Narrow?18:Compact?17:15;
+    internal int ControlHeight=>Narrow?36:Compact?34:Short?30:32;
+    internal int LineHeight=>Narrow?27:Compact?25:22;
     internal static BoardLayout For(float width,float height)=>
-        new(width<1320,width<1060,height<750,width<1060?242:width<1320?258:width<1620?282:width<1900?294:330,width>=1650);
+        new(width<1460,width<1060,height<750,width<800?275:width<1460?306:width<1900?300:330,width>=1650);
 }

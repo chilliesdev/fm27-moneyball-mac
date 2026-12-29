@@ -16,6 +16,7 @@ internal sealed partial class LiveFeed
 {
     internal string Clock=>_clock;
     private PreparationRead _preparation;
+    internal PreparationProgress PreparationStatus=>_preparation?.Progress??default;
 
     internal void Prepare(Panel host,Action<BoardFixture> show)
     {
@@ -74,9 +75,10 @@ internal sealed partial class LiveFeed
         private readonly MatchReference _match;
         private readonly Action<BoardFixture> _show;
         private readonly Queue<Action> _queue=new();
-        private readonly Dictionary<int,Bindings.Key> _waiting=new();
-        private enum Stage { Fixture, Teams, Profiles, Stats, Confirm }
-        private Stage _stage;
+        private readonly Dictionary<int,(Bindings.Key Key,string Path)> _waiting=new();
+        private PreparationStage _stage;
+        internal PreparationProgress Progress=>new(_stage,_waiting.Count+_queue.Count);
+        private readonly float _started=Time.unscaledTime;
         private int _sequence;
         private float _deadline;
         private readonly TeamRead _home,_away;
@@ -92,6 +94,7 @@ internal sealed partial class LiveFeed
             internal readonly Dictionary<int,string> Shirts=new();
             internal int Expected;
             internal bool? Pending;
+            internal bool TacticConflict;
             internal bool? HasDefensiveData;
             internal readonly Dictionary<bool,ReportShape> Past=new();
             internal TeamRead(BoardTeam team)=>Team=team;
@@ -129,7 +132,11 @@ internal sealed partial class LiveFeed
             {
                 Request(source,prefix+key+"Team",v=>
                     side.Team.Index=v.Get()?.TryCast<TeamReference>()?.Index??0);
-                if(match==null)Request(source,prefix+key+"Lineup",v=>ReadPlayers(v,side.Next));
+                if(match==null)Request(source,prefix+key+"Lineup",v=>{
+                    if(!BoardTeam.ReadLineup(PlayerRows(v),side.Next,true)&&side.Next.Count==0&&
+                        v.Get()?.TryCast<Values>()?.Count>0)
+                        side.Team.LineupIssue="FM fixture XI has invalid or duplicate rows.";
+                });
                 else
                 {
                     Request(match,"MatchRedCardCount",v=>{
@@ -189,9 +196,9 @@ internal sealed partial class LiveFeed
                         .AddContext(Span("PitchPositionY"),TypedValue.Create(ball.Y));
                 // A visible match page can answer cached bindings inline.
                 // Register before binding and never resurrect completed keys.
-                _waiting.Add(id,default);
+                _waiting.Add(id,(default,path));
                 var key=request.BindOneShot(Span(path),PanelManager.Instance,callback);
-                if(_waiting.ContainsKey(id))_waiting[id]=key;
+                if(_waiting.ContainsKey(id))_waiting[id]=(key,path);
             });
         }
         private static Il2CppSystem.ReadOnlySpan<char> Span(string text)=>
@@ -204,7 +211,7 @@ internal sealed partial class LiveFeed
             var keys=_waiting.Values.ToArray();_waiting.Clear();
             foreach(var entry in keys)
             {
-                var key=entry;
+                var key=entry.Key;
                 if(_bindings.TryGetNode(ref key,out _))_bindings.Remove(ref key);
             }
         }
@@ -219,18 +226,24 @@ internal sealed partial class LiveFeed
                 return false;
             }
             if(_waiting.Count>0&&Time.unscaledTime<_deadline)return false;
+            if(_waiting.Count>0)
+            {
+                var paths=_waiting.Values.GroupBy(item=>item.Path).OrderByDescending(g=>g.Count()).Take(5);
+                Plugin.Logger.LogWarning($"Match Preparation · {_stage} · {_waiting.Count} unanswered after 4s · "+
+                    string.Join(", ",paths.Select(g=>$"{g.Key} ({g.Count()})")));
+            }
             Cancel();
-            if(_game.Valid&&_stage==Stage.Fixture)
+            if(_game.Valid&&_stage==PreparationStage.Fixture)
             {
                 if(_size.Valid)_game.Pitch=_size;
-                _stage=Stage.Teams;
+                _stage=PreparationStage.Teams;
                 ReadTeam(_home);
                 ReadTeam(_away);
                 return false;
             }
-            if(_game.Valid&&_stage==Stage.Teams)
+            if(_game.Valid&&_stage==PreparationStage.Teams)
             {
-                _stage=Stage.Profiles;
+                _stage=PreparationStage.Profiles;
                 if(_match!=null)
                 {
                     foreach(var side in new[]{_home,_away})
@@ -239,8 +252,15 @@ internal sealed partial class LiveFeed
                         var reason=BoardTeam.MatchIssue(side.OnPitch,side.Expected,side.Pending,side.Players.Values);
                         if(reason==null)continue;
                         Plugin.Logger.LogWarning($"Match Preparation · {side.Team.Name} · {reason} · {side.OnPitch.Count}/{side.Expected} on pitch, {side.Players.Count} in tactic");
-                        _show(new(){View=OpponentView.Match,Issue=reason});
-                        return true;
+                        // Playback needs the on-field identities, not a complete tactic.
+                        if(side.Expected!=side.OnPitch.Count||side.Expected==0)
+                        {
+                            _show(new(){View=OpponentView.Match,Issue=reason});
+                            return true;
+                        }
+                        side.First.Issue=reason;
+                        foreach(int id in side.OnPitch)side.Player(id);
+                        foreach(int id in side.Players.Keys.Except(side.OnPitch).ToArray())side.Players.Remove(id);
                     }
                 }
                 ReadFrame(_home,_home.First);
@@ -249,15 +269,26 @@ internal sealed partial class LiveFeed
                 ReadProfiles(_away);
                 return false;
             }
-            if(_game.Valid&&_stage==Stage.Profiles)
+            if(_game.Valid&&_stage==PreparationStage.Profiles)
             {
-                _stage=Stage.Stats;
+                _stage=PreparationStage.Stats;
                 Select(_home);Select(_away);
                 var extra=_game.Alternatives.Values
                     .SelectMany(f=>f.Opponent.Players).ToArray();
                 foreach(var p in extra)ReadPerson(p);
                 foreach(var p in _game.Home.Players.Concat(_game.Away.Players))
                     if(string.IsNullOrEmpty(p.Name)||string.IsNullOrEmpty(p.Id))ReadPerson(p);
+                // A projected person can be absent from every lineup, including
+                // an incomplete Visualiser XI. Resolve only their display name.
+                var frame=_game.Opponent.Index==_home.Team.Index?_home.First:_away.First;
+                foreach(var p in _game.Opponent.Players.Concat(extra))
+                    frame.People.TryAdd(p.Index,p);
+                foreach(int id in frame.Zones.Values.SelectMany(rows=>rows).Select(row=>row.Index).Distinct())
+                {
+                    if(frame.People.ContainsKey(id))continue;
+                    var person=frame.People[id]=new BoardPlayer(id);
+                    Request(new PersonReference(id),"Name",value=>person.Name=Plain(value));
+                }
                 foreach(var group in _game.Home.Players.Concat(_game.Away.Players).Concat(extra).GroupBy(p=>p.Index))
                 {
                     var person=new PersonReference(group.Key);
@@ -279,9 +310,12 @@ internal sealed partial class LiveFeed
                 }
                 return false;
             }
-            if(_game.Valid&&_stage==Stage.Stats)
+            if(_game.Valid&&_stage==PreparationStage.Stats)
             {
-                _stage=Stage.Confirm;
+                var fixtures=_game.Alternatives.Values.Append(_game).ToArray();
+                if(_match==null)
+                    foreach(var team in fixtures.SelectMany(f=>new[]{f.Home,f.Away}).Distinct())team.RejectConflicts();
+                _stage=PreparationStage.Confirm;
                 if(_match!=null)Request(_match,"MatchTime",v=>_game.Minute=Plain(v));
                 ReadFrame(_home,_home.Check);
                 ReadFrame(_away,_away.Check);
@@ -293,7 +327,7 @@ internal sealed partial class LiveFeed
                 Publish(_away);
                 _game.Revision=_game.Key+"|"+_home.Check.Stamp+"|"+_away.Check.Stamp+"|"+
                     string.Join("|",_game.Alternatives.Values.Append(_game).SelectMany(f=>new[]{f.Home,f.Away})
-                        .Distinct().Select(t=>t.Source+"/"+t.RedCards+"/"+t.Unavailable+"/"+string.Join(",",t.Players
+                        .Distinct().Select(t=>t.Source+"/"+t.LineupIssue+"/"+t.RedCards+"/"+t.Unavailable+"/"+t.Comparison+"/"+t.SlotDifferences+"/"+string.Join(",",t.Players
                             .Select(p=>p.Index+"/"+p.Id+"/"+p.Number+"/"+p.PitchSlot(true)+p.Badge(true)+"/"+p.PitchSlot(false)+p.Badge(false)+"/"+
                                 string.Join(",",p.Visualiser.Values.Select(a=>$"{a.X:R} {a.Y:R}"))))));
                 foreach(var team in new[]{_game.Home,_game.Away}.Concat(_game.Alternatives.Values.Select(f=>f.Opponent)))
@@ -314,30 +348,25 @@ internal sealed partial class LiveFeed
                 foreach(bool attack in new[]{true,false})
                     if(p.RoleConflict(attack) is string menu)
                         Plugin.Logger.LogInfo($"Preparation · {view.View} · FM role conflict · {p.PitchSlot(attack)}/{p.Badge(attack)} · menu {menu}");
-                Plugin.Logger.LogInfo($"Match Preparation · {_game.Date} · {_game.Home.Name} {_game.Home.Players.Count} {_game.Home.Source} · {_game.Away.Name} {_game.Away.Players.Count} {_game.Away.Source}");
+                Plugin.Logger.LogInfo($"Match Preparation · {_game.Date} · {_game.Home.Name} {_game.Home.Players.Count} {_game.Home.Source} · {_game.Away.Name} {_game.Away.Players.Count} {_game.Away.Source} · {Time.unscaledTime-_started:0.0}s");
             }
             else Plugin.Logger.LogWarning($"Match Preparation · missing fixture data · {_game.Date} · {_game.ManagerTeam} · {_game.Home.Index} v {_game.Away.Index} · {_game.Minute}");
             _show(_game);
             return true;
         }
-        private static string Plain(TypedValue value)
+        internal static string Plain(TypedValue value)
         {
             var text=value?.AsString()?.Split((char)2)[^1].Trim((char)1,' ');
             return string.IsNullOrWhiteSpace(text)?null:text;
         }
-        private static void ReadPlayers(TypedValue value,List<int> players,bool strict=false)
+        private static IEnumerable<int> PlayerRows(TypedValue value)
         {
             var list=value.Get()?.TryCast<Values>();
             for(int i=0;i<(list?.Count??0);i++)
             {
                 var entry=list[i]?.Get();
                 var player=entry?.TryCast<PersonReference>()??Get(entry?.TryCast<DynamicReference>(),"Player")?.Get()?.TryCast<PersonReference>();
-                if(strict&&(player==null||player.Index<=0||players.Contains(player.Index)))
-                {
-                    players.Clear();
-                    return;
-                }
-                if(player?.Index>0&&!players.Contains(player.Index))players.Add(player.Index);
+                yield return player?.Index??0;
             }
         }
         private void ReadTacticalReport(TeamReference team,TacticalReport data)
@@ -399,9 +428,7 @@ internal sealed partial class LiveFeed
                 side.Team.News.Lines=lines;
             },teamContext:side.Team.Index);
             Request(team,"CurrentInjuryList",v=>{
-                var ids=new List<int>();
-                ReadPlayers(v,ids);
-                foreach(int id in ids)
+                foreach(int id in PlayerRows(v).Where(id=>id>0).Distinct())
                 {
                     var injured=new BoardPlayer(id);
                     side.Team.News.Players[id]=injured;
@@ -409,7 +436,8 @@ internal sealed partial class LiveFeed
                 }
             });
             Request(team,"Name",v=>side.Team.Name=Plain(v)??side.Team.Name);
-            Request(team,"LastFixture.ContextTeamLineup",v=>ReadPlayers(v,side.Recent,side.Team.Index!=_game.ManagerTeam));
+            if(side.Team.Index!=_game.ManagerTeam)
+                Request(team,"LastFixture.ContextTeamLineup",v=>BoardTeam.ReadLineup(PlayerRows(v),side.Recent,false));
             if(side.Team.Index!=_game.ManagerTeam)
             {
                 Request(team,"LastFixture.PastMatchOOPPlayerDataAvailable",v=>side.HasDefensiveData=bool.TryParse(Plain(v),out bool available)?available:null,teamContext:side.Team.Index);
@@ -509,7 +537,7 @@ internal sealed partial class LiveFeed
             var person=new PersonReference(p.Index);
             Request(person,"Name",v=>p.Name=Plain(v));
             Request(person,"Surname",v=>p.Surname=Plain(v));
-            Request(person,"UniqueId",v=>p.Id=int.TryParse(Plain(v),out int id)&&id>0?id.ToString():null);
+            Request(person,"UniqueId",v=>p.ObserveIdentity(int.TryParse(Plain(v),out int id)&&id>0?id.ToString():null));
         }
         private void ReadPerson(BoardPlayer p)
         {
@@ -742,27 +770,15 @@ internal sealed partial class LiveFeed
         {
             foreach(var frame in new[]{side.First,side.Check})
             {
-                var missing=frame.Context.Where(k=>k.Value==null).Select(k=>k.Key).ToList();
-                if(missing.Count==0)continue;
-                frame.Issue??=missing[0] switch{
-                    "State/True" or "State/False" or "TacticalPositionsCombined"=>"FM has not verified both sets of roles.",
-                    "Tactic" or "Team" or "IsDuringMatch"=>"No verified FM tactic for this match.",
-                    "NextOppositionInstructionsTeam" or "NextOppositionTacticIsValid" or "NextMatchOpponent"=>"FM has not linked this tactic to the fixture.",
-                    "MatchTeamHasPendingChanges"=>"Waiting for FM to apply changes.",
-                    _=>"FM could not verify the tactical instructions."
-                };
-                Plugin.Logger.LogWarning($"Visualiser · {side.Team.Name} · {missing.Count} missing · {string.Join(" ",missing.Take(5))}");
+                var missing=frame.CheckContext();
+                if(missing.Length==0)continue;
+                Plugin.Logger.LogWarning($"Visualiser · {side.Team.Name} · {missing.Length} missing · {string.Join(" ",missing.Take(5))}");
             }
             foreach(var team in new[]{side.Team}.Concat(_game.Alternatives.Values.Select(f=>f.Opponent).Where(t=>t.Index==side.Team.Index)))
             {
-                team.Unavailable=side.First.Publish(team,_size,side.Check);
-                if(team.Unavailable==null&&_game.Alternatives.GetValueOrDefault(OpponentView.Report)?.Opponent==team&&
-                    (!side.First.MatchesReport()||!side.Check.MatchesReport()||
-                     !side.First.ReportOptions.SetEquals(side.Check.ReportOptions)))
-                {
-                    team.Unavailable="FM has not verified the report instructions.";
-                    foreach(var p in team.Players)p.Visualiser.Clear();
-                }
+                side.First.PublishLineup(team,_size,side.Check,team.Index==_game.Opponent.Index,
+                    _game.Alternatives.GetValueOrDefault(OpponentView.Report)?.Opponent==team);
+                if(team.SlotDifferences!=null)Plugin.Logger.LogInfo($"Visualiser · {team.Name} · {team.SlotDifferences}");
             }
         }
         private void Select(TeamRead side)
@@ -770,33 +786,40 @@ internal sealed partial class LiveFeed
             if(_match!=null)
             {
                 side.Team.OnPitch=true;
-                side.Team.Source="On pitch";
+                side.Team.Source="Match XI";
                 side.Team.Players.AddRange(side.Players.Values.OrderBy(p=>p.Slot));
                 foreach(var p in side.Team.Players)
                 {
                     p.Number=side.Shirts.GetValueOrDefault(p.Index);
-                    p.Source="On pitch · Match tactics";
+                    p.Source="Match XI · Match tactics";
                 }
                 Plugin.Logger.LogInfo($"On pitch · {_game.Minute} · {side.Team.Name} · {string.Join(" ",side.Team.Players.Select(p=>p.Index+"="+p.Caption+"/"+p.Badge(true)+"/"+p.Badge(false)))}");
                 return;
             }
             var players=side.Players;
             var fixture=side.Next.Count==11;
-            var selected=fixture?side.Next.Select(side.Player):players.Values.Where(p=>p.Source!=null);
+            var tactic=side.TacticConflict?Enumerable.Empty<BoardPlayer>():players.Values.Where(p=>p.Source!=null);
+            var selected=fixture?side.Next.Select(side.Player):tactic;
             if(side.Team.Index==_game.ManagerTeam)
+            {
+                if(fixture&&!side.First.MatchesFixture(side.Next))
+                {
+                    side.Team.LineupIssue="FM fixture XI differs from the tactic.";
+                    selected=side.Next.Select(index=>new BoardPlayer(index){Source="Fixture XI"});
+                }
                 side.Team.Choose(selected,fixture?"Fixture XI":"Selected XI");
+            }
             else
             {
-                var projected=players.Values.Where(p=>p.Source!=null).ToArray();
-                if(projected.Length<=11)side.Team.Players.AddRange(projected);
-                if(side.Team.Players.Count>0)side.Team.Source="FM projected XI";
+                side.Team.Choose(tactic,"FM projected XI");
                 if(fixture)
                 {
                     var confirmed=new BoardTeam{Index=side.Team.Index,Name=side.Team.Name,Source="Fixture XI"};
+                    if(!side.First.MatchesFixture(side.Next))confirmed.LineupIssue="FM fixture XI differs from the tactic.";
                     foreach(int person in side.Next)
                     {
                         var p=new BoardPlayer(person){Source=confirmed.Source};
-                        if(side.First.XI.TryGetValue(person,out var live))
+                        if(confirmed.LineupIssue==null&&side.First.XI.TryGetValue(person,out var live))
                         {
                             p.Slot=live.Slot;
                             p.Attack=live.Attack;p.AttackRole=live.AttackRole;p.AttackSide=live.AttackSide;
@@ -851,16 +874,31 @@ internal sealed partial class LiveFeed
         private void Positions(TypedValue value,TeamRead side,bool? possession,bool managed)
         {
             var rows=value.Get()?.TryCast<Values>();
+            var seen=new HashSet<int>();
+            var slots=new HashSet<int>();
             for(int i=0;i<(rows?.Count??0);i++)
             {
                 var row=rows[i]?.Get()?.TryCast<DynamicReference>();
                 int index=Get(row,"Player")?.Get()?.TryCast<PersonReference>()?.Index??0;
                 if(index<=0)continue;
+                if(!seen.Add(index)||seen.Count>11)
+                {
+                    side.TacticConflict=true;
+                    side.First.Issue="FM supplied duplicate or excess tactic rows.";
+                    side.Team.LineupIssue=side.First.Issue;
+                    continue;
+                }
                 string mask=Plain(Get(row,"Position"));
                 string ip=Plain(Get(row,"IPPosition"))??(possession==true?mask:null);
                 string oop=Plain(Get(row,"OOPPosition"))??(possession==false?mask:null);
                 var p=side.Player(index);
                 int? slot=int.TryParse(Plain(Get(row,"TeamSelectionIndex")),out int number)?number:null;
+                if(slot.HasValue&&!slots.Add(slot.Value))
+                {
+                    side.TacticConflict=true;
+                    side.First.Issue=side.Team.LineupIssue="FM supplied conflicting selection slots.";
+                    continue;
+                }
                 if(possession!=false)p.Bind(slot,true,ip,ReadRole(Get(row,possession==null?"IPRole":"PositionRole"),true),_match!=null);
                 if(possession!=true)p.Bind(slot,false,oop,ReadRole(Get(row,possession==null?"OOPRole":"PositionRole"),false),_match!=null);
                 p.Source=managed?"FM tactic":"FM projected XI";

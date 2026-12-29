@@ -14,11 +14,15 @@ internal sealed partial class ScoutPage
         private static readonly Color Blue=new(.12f,.36f,.86f),Red=new(.82f,.14f,.19f);
         private static readonly Color[] Inks={Color.white,new(1,.84f,.13f),new(.17f,1,.94f),new(1,.46f,.75f)};
         private readonly VisualElement _root=new(){name="moneyball-preparation"};
+        private readonly VisualElement _frame=new();
+        private Viewport _viewport;
         private VisualElement _dialogs;
         private VisualElement _pendingDialogFocus;
         private bool _suspended;
         private bool DialogOpen=>_dialogs?.childCount>0;
         private readonly Action _close,_reload;
+        private readonly Action _checkLineup;
+        private float _nextLineupCheck;
         private readonly Action<BoardPlayer> _profileAction;
         private bool _names=true,_roles=true;
         private readonly ScoutState _settings=new();
@@ -32,87 +36,152 @@ internal sealed partial class ScoutPage
         private VisualElement _profile;
         private Label _hint,_matchClock;
         private readonly LiveFeed.LivePitchReader _reader;
-        private enum Mode { Live, Board, Preview }
-        private Mode _mode;
-        private bool _live=>_mode==Mode.Live;
-        private bool _editing=>_mode==Mode.Board;
-        private bool _engine=>_mode!=Mode.Preview;
+        private BoardMode _mode;
+        private bool _live=>_mode==BoardMode.Live;
+        private bool _editing=>_mode==BoardMode.Board;
+        private bool _engine=>_mode!=BoardMode.Preview;
         private bool _roleIp=true;
         private Button _editFrame;
         private Label _frameHint;
         private LivePitch _shown;
         private PausedPitch _pause;
-        private void SwitchMode(Mode next)
+        private readonly BoardGesture _gesture=new();
+        private bool _gestureAnchor;
+        private VisualElement _verificationNotice;
+        internal bool WaitingForFixture=>_pause?.AwaitingFixture==true;
+        private void SwitchMode(BoardMode next)
         {
             if(_mode==next)return;
-            if(next==Mode.Board)
+            if(next==BoardMode.Board)
             {
-                var current=_reader.Read(_fixture,null,out _);
-                _pause=PausedPitch.Capture(_live?_shown:_pause?.Frame,current,_pause);
+                var current=_reader.Read(_fixture,RosterReady,out var reason);
+                if(_pause?.AwaitingFixture==true)return;
+                if(current==null&&_pause!=null&&_reader.Paused!=false&&!_reader.ChangedFrame)
+                {
+                    QuarantinePause(reason);
+                    return;
+                }
+                _pause=PausedPitch.Capture(_shown??_pause?.Frame,current,_reader.ChangedFrame?null:_pause);
                 if(_pause==null)
                 {
-                    _mode=Mode.Live;
+                    _mode=BoardMode.Live;
                     Render();
                     return;
                 }
             }
             _mode=next;
             _tool="Move";
+            LivePitch.ReleaseIfIdle(_engine,_pause!=null,_reader==null?null:_reader.Cancel);
             Render();
         }
         private string Direction(LivePitch frame)=>frame.HomeRight?
             _fixture.Home.Name+"  →     ←  "+_fixture.Away.Name:
             _fixture.Away.Name+"  →     ←  "+_fixture.Home.Name;
-        private bool CanReset=>Plan.Moves.Count>0||(_editing&&Plan.Drawings.Count>0);
+        private bool CanReset=>Plan.HasMoves||(_editing&&Plan.Drawings.Count>0);
 
         private Action<LivePitch,string> _applyLive;
         private BoardPitch _engineSize;
         private BoardPitch PitchSize=>_engine&&_engineSize.Valid?_engineSize:_fixture.Pitch;
         private bool Attack(bool home)=>_engine?_roleIp:home==_home;
-        internal void TickLive()=>SampleLive(true);
+        private Label _progress;
+        private float _started;
+        internal void TickLive(PreparationProgress progress)
+        {
+            FitView(_frame,_root,ref _viewport);
+            if(_loading)
+            {
+                int elapsed=(int)(Time.unscaledTime-_started);
+                string text=progress.Text(elapsed);
+                if(_progress.text!=text)_progress.text=text;
+                return;
+            }
+            SampleLive(true);
+        }
         private void RosterReady()=>SampleLive(false);
+        private void QuarantinePause(string reason,bool fixture=false)
+        {
+            _shown=null;
+            _editFrame?.SetEnabled(false);
+            _pause.Quarantine(fixture,_live?_applyLive:null,reason);
+            if(!_reader.CheckingPause&&!fixture)_reader.Cancel();
+            if(_editing&&_verificationNotice==null)
+            {
+                _verificationNotice=new VisualElement{pickingMode=PickingMode.Position};
+                Cover(_verificationNotice);
+                _verificationNotice.style.backgroundColor=new StyleColor(Night);
+                _verificationNotice.style.justifyContent=Justify.Center;
+                _root.Add(_verificationNotice);
+                var message=Copy(Row(_verificationNotice,42),"Checking the paused frame…",16,Amber);
+                message.style.unityTextAlign=TextAnchor.MiddleCenter;
+            }
+        }
+        private void ResumePause()
+        {
+            if(_pause?.Verified!=true)return;
+            _verificationNotice?.RemoveFromHierarchy();
+            _verificationNotice=null;
+            if(_editing)_gesture.Resume();
+        }
+        private void ClearPause(string reason)
+        {
+            _pause=null;
+            _shown=null;
+            _editFrame?.SetEnabled(false);
+            // Switching away from the editor rebuilds its pitch and cancels
+            // its gesture. Dropping a retained pause in Preview must not.
+            LivePitch.ExpirePause(_mode,_reader.Cancel,()=>SwitchMode(BoardMode.Live),_applyLive,reason);
+        }
         private void SampleLive(bool request)
         {
             if(_reader==null||_loading||!Attached||_suspended||DialogOpen||_fixture?.Valid!=true||
-                (!_live&&_pause==null))return;
+                !LivePitch.NeedsSample(_engine,_pause!=null))return;
             var frame=_reader.Read(_fixture,request?RosterReady:null,out var reason);
-            if(_pause!=null&&!_pause.Frame.SamePause(frame))
+            if(_reader.LineupChanged&&request&&Time.unscaledTime>=_nextLineupCheck)
             {
-                _pause=null;
-                if(_editing){SwitchMode(Mode.Live);return;}
-                _editFrame?.SetEnabled(false);
+                _nextLineupCheck=Time.unscaledTime+2;
+                _checkLineup();
             }
-            if(!_live||_applyLive==null)return;
-            if((_shown?.CanFreeze==true)!=(frame?.CanFreeze==true))
+            if(_pause!=null&&frame==null&&_reader.Paused!=false&&!_reader.ChangedFrame)
             {
-                _editFrame.SetEnabled(frame?.CanFreeze==true);
-                _frameHint.text=frame?.CanFreeze==true?"Paused  ·  Select Tactics board to move players and draw.":
-                    "Pause the match to use Tactics board.";
+                QuarantinePause(reason);
+                return;
             }
-            _shown=frame;
-            _applyLive(frame,reason);
+            else if(_pause!=null&&(_reader.ChangedFrame||!_pause.Reverify(frame)))
+            {
+                ClearPause(frame==null?reason:"Checking new frame…");
+                return;
+            }
+            ResumePause();
+            bool editable=frame?.CanFreeze==true&&!WaitingForFixture&&(_engine||_pause?.Verified==true);
+            if(_editFrame.enabledSelf!=editable)_editFrame.SetEnabled(editable);
+            LivePitch.ApplySample(_pause,frame,reason,ref _shown,_live?_applyLive:null);
         }
         private void StopLive()
         {
             _applyLive=null;
             _shown=null;_pause=null;
-            if(_editing)_mode=Mode.Live;
+            _gesture.Cancel();_gestureAnchor=false;_verificationNotice=null;
+            if(_editing)_mode=BoardMode.Live;
             _reader?.Cancel();
         }
         internal void UpdateMinute(string time)
         {
             if(_engine||_fixture?.Live!=true||_matchClock==null)return;
             _fixture.Minute=time;
-            _matchClock.text="On pitch · "+(time??"Live");
+            _matchClock.text="Match XI · "+(time??"Live");
         }
         private Button _undo;
         private string Key=>PreparationPlan.Key(_fixture.PlanKey,_phase,_home,_zone);
         private PreparationPlan Plan=>_editing?_pause.Edits:_plans[Key];
 
-        internal PreparationBoard(VisualElement host,Action close,Action reload,Action<BoardPlayer> profile,float inset,LiveFeed.LivePitchReader reader=null)
+        internal PreparationBoard(VisualElement host,Action close,Action reload,Action<BoardPlayer> profile,float inset,LiveFeed.LivePitchReader reader=null,Action checkLineup=null)
         {
-            _reader=reader;_mode=reader!=null?Mode.Live:Mode.Preview;
+            _checkLineup=checkLineup;
+            _reader=reader;_mode=reader!=null?BoardMode.Live:BoardMode.Preview;
             _close=close;_reload=reload;_profileAction=profile;
+            Cover(_frame);
+            _frame.Add(_root);
+            _frame.RegisterCallback((EventCallback<GeometryChangedEvent>)(_=>FitView(_frame,_root,ref _viewport)));
             Cover(_root);
             _root.style.backgroundColor=new StyleColor(Night);
             // Override Unity's disabled opacity. Only FM's backdrop should
@@ -136,7 +205,7 @@ internal sealed partial class ScoutPage
         }
         internal void Attach(VisualElement host,float inset)
         {
-            _root.style.top=float.IsFinite(inset)&&inset>0?inset:0;
+            _frame.style.top=float.IsFinite(inset)&&inset>0?inset:0;
             // FM draws its entire layer stack in one document. A sibling of
             // the document covers even the quit confirmation on its first frame.
             var document=host.Q<VisualElement>("MainUIDocument-container");
@@ -158,7 +227,7 @@ internal sealed partial class ScoutPage
                 Plugin.Logger.LogWarning("Match Preparation cannot find FM's modal layer.");
                 return;
             }
-            document.Insert(index,_root);
+            document.Insert(index,_frame);
             _suspended=false;
             _root.SetEnabled(true);
             if(!YieldToDialog())_root.Focus();
@@ -200,6 +269,7 @@ internal sealed partial class ScoutPage
                     PointerCaptureHelper.ReleasePointer(panel,PointerId.mousePointerId);
                     PointerCaptureHelper.ProcessPointerCapture(panel,PointerId.mousePointerId);
                 }
+                _gesture.Cancel();
                 var focus=_root.focusController.focusedElement?.TryCast<VisualElement>();
                 if(focus!=null&&(focus.Pointer==_root.Pointer||_root.Contains(focus)))focus.Blur();
                 // FM's modal layer supplies the backdrop. Keep the populated
@@ -216,37 +286,88 @@ internal sealed partial class ScoutPage
             return blocked;
         }
         internal bool Attached=>_root.panel!=null;
-        internal void Close(){StopLive();_root.RemoveFromHierarchy();}
+        internal void Close(){StopLive();_frame.RemoveFromHierarchy();}
         internal void Loading()
         {
             StopLive();_loading=true;HideMenu();_root.Clear();
             var row=Row(_root,54);
-            Text(row,"Reading tactics from FM27…",18,Color.white);
+            _progress=Text(row,"Reading tactics from FM27…",18,Color.white);
+            _started=Time.unscaledTime;
             Control(row,"Close",_close);
         }
-        internal void Show(BoardFixture fixture)
+        internal bool Show(BoardFixture fixture,bool background=false)
         {
-            StopLive();_loading=false;
+            bool retained=false;
+            if(background&&_pause!=null&&!fixture.Valid)
+            {
+                QuarantinePause(fixture.Issue,true);
+                return false;
+            }
+            if(background&&_pause!=null&&fixture.Valid&&fixture.Live&&_fixture.Key==fixture.Key)
+            {
+                var current=_reader.Read(fixture,RosterReady,out var reason);
+                if(current==null&&_reader.Paused!=false&&!_reader.ChangedFrame)
+                {
+                    QuarantinePause(reason,true);
+                    return false;
+                }
+                bool busy=_editing&&(_gesture.InProgress||_gestureAnchor);
+                retained=!_reader.ChangedFrame&&_pause.Refresh(_fixture,fixture,current,!busy);
+                if(retained&&busy)
+                {
+                    ResumePause();
+                    return false;
+                }
+            }
+            if(!retained)StopLive();
+            _loading=false;
             var view=fixture.Default;
             if(_prediction?.Key!=fixture.Key)_rosterHome=fixture.ManagerTeam!=fixture.Home.Index;
             if(_prediction?.Key!=fixture.Key)_home=fixture.Home.Index==fixture.ManagerTeam;
             else if(_fixture.View==fixture.View||fixture.Alternatives.ContainsKey(_fixture.View))view=_fixture.View;
             _fixture=fixture.Alternatives.GetValueOrDefault(view)??fixture;
-            if(_prediction?.Key!=fixture.Key)ChoosePhase();
-            _selected=_prediction?.Key==fixture.Key&&_selected!=null
-                ?_fixture.Home.Players.Concat(_fixture.Away.Players).FirstOrDefault(p=>p.Index==_selected.Index):null;
+            if(_prediction?.Key!=fixture.Key&&fixture.Valid)
+            {
+                ChoosePhase();
+                if(ScoutState.Saved.TryGetValue("phase "+fixture.Key,out var saved))
+                {
+                    var parts=saved.Split('/');
+                    if(parts.Length==3&&int.TryParse(parts[0],out int phase)&&phase is >=-1 and <=2&&
+                       int.TryParse(parts[1],out int zone)&&zone is >=-1 and <=2&&bool.TryParse(parts[2],out bool ours))
+                    {
+                        _phase=phase;_zone=zone;
+                        _home=ours==(fixture.Home.Index==fixture.ManagerTeam);
+                    }
+                }
+            }
+            _selected=_prediction?.Key==fixture.Key?_fixture.RetainSelection(_selected):null;
+            _tool=PreparationPlan.ActiveTool(_tool,_selected);
             _prediction=fixture;
             Render();
+            return true;
         }
         private void ChoosePhase()
         {
             _phase=0;
             _zone=-1;
         }
+        private void SavePhase()
+        {
+            if(!string.IsNullOrEmpty(_fixture.Career))
+                try{_settings.Save("phase "+_fixture.Key,$"{_phase}/{_zone}/{Ours}");}
+                catch(Exception e){Notice("Cannot store this phase.");Plugin.Logger.LogWarning(e.Message);}
+        }
         private void Changed()
         {
             _undo.SetEnabled(Plan.CanUndo);_reset.SetEnabled(CanReset);
-            if(_editing)return;
+            if(!_editing)
+            {
+                UpdateComparisonNotice();
+                StorePlan();
+            }
+        }
+        private void StorePlan()
+        {
             if(string.IsNullOrEmpty(_fixture.Career))
             {
                 Notice("Edits last until you close this board.");
@@ -278,31 +399,20 @@ internal sealed partial class ScoutPage
             {
                 if(!_live&&!positions.ContainsKey(player))continue;
                 bool home=team==_fixture.Home,attack=Attack(home);
-                var number=PlotLabel(pitch,player.Number??(_engine?"—":(team.Players.IndexOf(player)+1)+"*"),Color.white,13);
+                var number=PlotLabel(pitch,player.Number??(_engine?"—":(team.Players.IndexOf(player)+1)+"*"),Color.white,_layout.LabelSize(13));
                 number.style.backgroundColor=new StyleColor(home?Blue:Red);
                 Border(number,1,Hairline,6);
                 number.style.borderBottomLeftRadius=number.style.borderBottomRightRadius=number.style.borderTopRightRadius=0;
                 number.style.unityFontStyleAndWeight=FontStyle.Bold;
-                var role=PlotLabel(pitch,player.RoleLabel(attack),player.RoleConflict(attack)!=null?Amber:Color.white,14);
+                var role=PlotLabel(pitch,player.RoleLabel(attack),player.RoleConflict(attack)!=null?Amber:Color.white,_layout.MarkerSize);
                 role.style.backgroundColor=new StyleColor(BadgeColor(player.Position(attack)));
                 Border(role,1,Hairline,6);
                 role.style.borderBottomLeftRadius=role.style.borderBottomRightRadius=role.style.borderTopLeftRadius=0;
                 role.style.unityFontStyleAndWeight=FontStyle.Bold;
-                var name=PlotLabel(pitch,player.Caption,Color.white,14);
+                var name=PlotLabel(pitch,player.Caption,Color.white,_layout.MarkerSize);
                 Fill(name,new(.015f,.03f,.04f,.94f));
                 Border(name,1,Hairline,6);
                 name.style.borderTopLeftRadius=name.style.borderTopRightRadius=0;
-                if(!_roles)
-                {
-                    role.style.display=DisplayStyle.None;
-                    number.style.borderTopRightRadius=6;
-                }
-                if(!_names)
-                {
-                    name.style.display=DisplayStyle.None;
-                    number.style.borderBottomLeftRadius=role.style.borderBottomRightRadius=6;
-                    if(!_roles)number.style.borderBottomRightRadius=6;
-                }
                 if(_live)number.style.display=role.style.display=name.style.display=DisplayStyle.None;
                 labels[player]=(number,role,name);
             }
@@ -310,42 +420,70 @@ internal sealed partial class ScoutPage
             float Height()=>pitch.contentRect.height;
             Vector2 Pixel(Spot s)=>new(s.X*Width(),s.Y*Height());
             Spot Fraction(Vector2 v)=>new(Math.Clamp(v.x/Width(),0,1),Math.Clamp(v.y/Height(),0,1));
-            float LabelWidth()=>BoardFixture.MarkerWidth(Width(),_names,_roles);
+            MarkerLayout marker=default;
             float labelSize=0;
             void Layout()
             {
-                if(Width()<100||Height()<100)return;
-                captions=BoardFixture.Captions(positions,Width(),Height(),_names,_roles);
-                float width=LabelWidth();
+                if(Width()<100||Height()<100)
+                {
+                    captions.Clear();
+                    marker=default;
+                }
+                else captions=BoardFixture.Captions(positions,Width(),Height(),_names,_roles,out marker);
+                var notice=marker.Notice(_names,_roles,positions.Count,captions.Count);
+                if(_captionNotice!=null&&_captionNotice.text!=(notice??""))
+                {
+                    _captionNotice.text=notice??"";
+                    _captionNotice.tooltip=notice??"";
+                    _captionNotice.style.display=notice==null?DisplayStyle.None:DisplayStyle.Flex;
+                }
+                float width=marker.Width;
                 foreach(var (p,(number,role,name)) in labels)
                 {
-                    if(!captions.TryGetValue(p,out var pos))continue;
+                    if(!captions.TryGetValue(p,out var pos))
+                    {
+                        number.style.display=role.style.display=name.style.display=DisplayStyle.None;
+                        continue;
+                    }
+                    bool inline=marker.Names&&marker.Roles&&!marker.Stacked;
+                    number.style.display=marker.Names&&!marker.Stacked?DisplayStyle.None:DisplayStyle.Flex;
+                    role.style.display=marker.Roles?DisplayStyle.Flex:DisplayStyle.None;
+                    name.style.display=marker.Names?DisplayStyle.Flex:DisplayStyle.None;
+                    number.style.borderTopRightRadius=marker.Roles?0:6;
+                    number.style.borderBottomLeftRadius=role.style.borderBottomRightRadius=marker.Stacked?0:6;
+                    number.style.borderBottomRightRadius=marker.Stacked||marker.Roles?0:6;
+                    name.style.borderTopLeftRadius=name.style.borderTopRightRadius=marker.Stacked?0:6;
+                    role.style.borderTopLeftRadius=role.style.borderBottomLeftRadius=inline?6:0;
+                    if(inline)name.style.borderTopLeftRadius=name.style.borderBottomLeftRadius=0;
+                    else name.style.borderBottomLeftRadius=6;
                     var pt=Pixel(pos);
-                    float tab=_roles?(width<=90?29:34):width,half=BoardFixture.MarkerHeight(Width(),_names)/2;
+                    float tab=marker.Roles?(Compact?38:width<=90?32:36):width,half=marker.Height/2;
                     void PositionLabel(Label label,float x,float y,float w)
                     {
                         label.style.left=x;label.style.top=y;
-                        label.style.width=w;label.style.height=_names?half:2*half;
+                        label.style.width=w;label.style.height=marker.Stacked?half:2*half;
                     }
                     float left=pt.x-width/2;
                     PositionLabel(number,left,pt.y-half,tab);
-                    PositionLabel(role,left+tab,pt.y-half,width-tab);
-                    PositionLabel(name,left,pt.y,width);
-                    if(_names&&labelSize!=width)
+                    PositionLabel(role,inline?left:left+tab,pt.y-half,inline?48:width-tab);
+                    float nameWidth=inline?width-48:width;
+                    PositionLabel(name,inline?left+48:left,marker.Stacked?pt.y:pt.y-half,nameWidth);
+                    if(marker.Names&&labelSize!=nameWidth)
                     {
-                        name.style.fontSize=14;
+                        name.style.fontSize=_layout.MarkerSize;
                         float measured=name.MeasureTextSize(p.Caption,0,VisualElement.MeasureMode.Undefined,
                             0,VisualElement.MeasureMode.Undefined).x;
-                        if(measured>width-6)name.style.fontSize=Math.Max(10,14*(width-7)/measured);
+                        if(measured>nameWidth-6)name.style.fontSize=Math.Max(Compact?16:13,_layout.MarkerSize*(nameWidth-7)/measured);
                     }
-                    Fill(name,p==_selected?new(.14f,.11f,.02f):new(.015f,.03f,.04f,.94f));
+                    Fill(name,p==_selected?new(.14f,.11f,.02f):marker.Stacked?new(.015f,.03f,.04f,.94f):
+                        _fixture.Home.Players.Contains(p)?Blue:Red);
                     var edge=new StyleColor(p==_selected?Inks[1]:Hairline);
                     foreach(var label in new[]{name,number,role})
                         label.style.borderLeftColor=label.style.borderRightColor=label.style.borderTopColor=label.style.borderBottomColor=edge;
                     number.style.color=new StyleColor(p==_selected?Inks[1]:Color.white);
                     name.style.color=new StyleColor(p==_selected?Inks[1]:Color.white);
                 }
-                if(captions.Count!=0)labelSize=width;
+                if(captions.Count!=0)labelSize=marker.Names&&marker.Roles&&!marker.Stacked?width-48:width;
                 pitch.MarkDirtyRepaint();
             }
             pitch.RegisterCallback((EventCallback<GeometryChangedEvent>)(_=>Layout()));
@@ -364,16 +502,21 @@ internal sealed partial class ScoutPage
                     Dot(pen,ball,6,Color.white);
                     Dot(pen,ball,3,new(.01f,.1f,.1f));
                 }
-                if(!_live)foreach(var drawing in Plan.Drawings)Stroke(pen,drawing,Pixel);
-                if(preview!=null)Stroke(pen,preview,Pixel);
+                if(_editing&&_pause?.Verified!=true)return;
+                if(!_live)foreach(var drawing in Plan.Drawings)
+                    if(PreparationPlan.IsDrawing(drawing.Tool))Stroke(pen,drawing,Pixel,Width(),Height());
+                if(preview!=null)Stroke(pen,preview,Pixel,Width(),Height());
                 if(anchor is Spot point)Dot(pen,Pixel(point),5,Inks[_ink]);
-                foreach(var (player,location) in captions)
+                foreach(var (player,origin) in positions)
                 {
-                    var at=Pixel(positions[player]);
+                    var at=Pixel(origin);
                     var color=_fixture.Home.Players.Contains(player)?Blue:Red;
-                    var badge=Pixel(location);
-                    if((badge-at-new Vector2(0,_names?BoardFixture.MarkerHeight(w)/4:0)).sqrMagnitude<.05f)continue;
-                    PathLine(pen,new(1,1,1,.7f),1.25f,at,badge);
+                    if(captions.TryGetValue(player,out var location))
+                    {
+                        var badge=Pixel(location);
+                        if((badge-at-new Vector2(0,marker.Offset)).sqrMagnitude<.05f)continue;
+                        PathLine(pen,new(1,1,1,.7f),1.25f,at,badge);
+                    }
                     Dot(pen,at,6,player==_selected?Inks[1]:Color.white);
                     Dot(pen,at,4.5f,color);
                 }
@@ -382,7 +525,7 @@ internal sealed partial class ScoutPage
                 positions.Keys.FirstOrDefault(p=>(Pixel(positions[p])-pt).sqrMagnitude<=81)
                         ??captions.Keys.FirstOrDefault(p=>{
                         var delta=Pixel(captions[p])-pt;
-                        return Math.Abs(delta.x)<=LabelWidth()/2&&Math.Abs(delta.y)<=BoardFixture.MarkerHeight(Width(),_names)/2;
+                        return Math.Abs(delta.x)<=marker.Width/2&&Math.Abs(delta.y)<=marker.Height/2;
                     });
             if(_engine)
             {
@@ -406,6 +549,8 @@ internal sealed partial class ScoutPage
                         if(player!=null)Select(player,_fixture.Home.Players.Contains(player));
                     }));
                     _applyLive=(frame,reason)=>{
+                        string hint=LivePitch.FrameHint(Narrow,frame,_editFrame.enabledSelf,_reader.Paused);
+                        if(_frameHint.text!=hint)_frameHint.text=hint;
                         _matchClock.text=frame==null?"Live pitch":"Engine  "+frame.Clock;
                         _liveStatus.text=frame==null?reason:Direction(frame);
                         _liveStatus.style.color=new StyleColor(frame==null?Amber:Mint);
@@ -415,16 +560,8 @@ internal sealed partial class ScoutPage
                             _engineSize=frame.Size;
                             FitPitch(pitch,pitch.parent.contentRect);
                         }
-                        if(frame==null||ball==null)
-                        {
-                            foreach(var (number,role,name) in labels.Values)
-                            {
-                                number.style.display=frame!=null?DisplayStyle.Flex:DisplayStyle.None;
-                                role.style.display=frame!=null&&_roles?DisplayStyle.Flex:DisplayStyle.None;
-                                name.style.display=frame!=null&&_names?DisplayStyle.Flex:DisplayStyle.None;
-                            }
-                        }
-                        else if(ball==frame.Ball&&positions.All(x=>frame.Points[x.Key]==x.Value))return;
+                        if(frame!=null&&ball==frame.Ball&&positions.Count==frame.Points.Count&&
+                            positions.All(x=>frame.Points.TryGetValue(x.Key,out var point)&&point==x.Value))return;
                         ball=frame?.Ball;
                         positions=frame?.Points??new();
                         Layout();overlay.MarkDirtyRepaint();
@@ -435,10 +572,19 @@ internal sealed partial class ScoutPage
             // Pointer events from a detached pitch must never mutate a
             // different plan after a mode change or a resumed match.
             var gesturePlan=Plan;
-            bool Editable()=>pitch.panel!=null&&!_suspended&&!DialogOpen&&!_live&&ReferenceEquals(Plan,gesturePlan);
+            var gesturePause=_editing?_pause:null;
+            bool Available()=>pitch.panel!=null&&!_suspended&&!DialogOpen&&!_live&&
+                (_editing?_pause!=null&&ReferenceEquals(_pause,gesturePause):ReferenceEquals(Plan,gesturePlan));
+            bool Editable()=>Available()&&(!_editing||_pause.Verified);
             Vector2? start=null;
             BoardPlayer dragged=null;
             Spot origin=default;
+            void Rollback()
+            {
+                if(dragged!=null)positions[dragged]=origin;
+                preview=null;start=null;dragged=null;
+                if(pitch.panel!=null)Layout();
+            }
             void Drag(Vector2 pt)
             {
                 if(start is not Vector2 from)return;
@@ -455,18 +601,21 @@ internal sealed partial class ScoutPage
                     positions[dragged]=s;
                     Layout();
                 }
-                else if(_tool!="Move")
+                else if(PreparationPlan.IsDrawing(_tool))
                 {
-                    preview=new(_tool,_ink,Fraction(from),Fraction(pt));
+                    var a=Fraction(from);var b=Fraction(pt);
+                    preview=_tool=="Line"?new(_tool,_ink,a,b):new(_tool,_ink,BoardPitch.Clamp(a),BoardPitch.Clamp(b));
                     pitch.MarkDirtyRepaint();
                 }
             }
             pitch.RegisterCallback((EventCallback<PointerDownEvent>)(e=>{
-                if(e.button!=0||start!=null||!Editable())return;
+                if(e.button!=0||start!=null||_gesture.InProgress||!Editable())return;
+                _tool=PreparationPlan.ActiveTool(_tool,_selected);
                 Vector2 pt=e.localPosition;
                 if(_tool=="Zones")
                 {
                     (_phase,_zone)=BoardPitch.ZoneAt(Fraction(pt),_home);
+                    SavePhase();
                     _tool="Move";
                     e.StopPropagation();Render();return;
                 }
@@ -474,47 +623,73 @@ internal sealed partial class ScoutPage
                 {
                     Plan.Erase(new(pt.x,pt.y),Width(),Height());Changed();pitch.MarkDirtyRepaint();return;
                 }
+                if(_tool=="Place"&&_selected!=null)
+                {
+                    Plan.Move(_selected,Fraction(pt));
+                    _tool="Move";
+                    Changed();
+                    e.StopPropagation();
+                    Render();
+                    return;
+                }
                 if(_tool=="Move")
                 {
                     dragged=Hit(pt);
                     if(dragged==null)return;
                     origin=positions[dragged];
                 }
+                else if(!PreparationPlan.IsDrawing(_tool))return;
                 else if(anchor is Spot first){pt=Pixel(first);anchor=null;}
+                _gestureAnchor=false;
+                if(!_gesture.Begin(Rollback))return;
                 start=pt;
                 PointerCaptureHelper.CapturePointer(pitch.Cast<IEventHandler>(),e.pointerId);
                 e.StopPropagation();
             }));
             pitch.RegisterCallback((EventCallback<PointerCaptureOutEvent>)(_=>{
-                if(start==null)return;
-                if(dragged!=null)positions[dragged]=origin;
-                preview=null;start=null;dragged=null;
-                Layout();
+                if(start==null||!_gesture.Pressed)return;
+                _gesture.Cancel();
             }));
-            pitch.RegisterCallback((EventCallback<PointerMoveEvent>)(e=>Drag(e.localPosition)));
-            pitch.RegisterCallback((EventCallback<PointerUpEvent>)(e=>{
-                if(e.button!=0||start==null||!Editable())return;
-                Drag(e.localPosition);
+            pitch.RegisterCallback((EventCallback<PointerMoveEvent>)(e=>{
+                if(_gesture.Pressed&&Editable())Drag(e.localPosition);
+            }));
+            void FinishDrag(Vector2 release)
+            {
+                if(start==null||!Editable())return;
+                // A release without a final move event can carry the original
+                // local point. Keep the last drag update in that case.
+                if(release!=start.Value||dragged==null||positions[dragged]==origin)
+                    Drag(release);
                 if(dragged!=null)
                 {
-                    if(origin!=positions[dragged]){Plan.Move(dragged.Key,positions[dragged]);Changed();}
+                    if(origin!=positions[dragged]){Plan.Move(dragged,positions[dragged]);Changed();}
                     _selected=dragged;_rosterHome=_fixture.Home.Players.Contains(dragged);
                     if(origin==positions[dragged])_collapsed=false;
                     ProfileCard();Layout();
                 }
                 else if(preview!=null){Plan.Add(preview);Changed();}
-                else anchor=Fraction(start.Value);
+                else if(PreparationPlan.IsDrawing(_tool))
+                    anchor=_tool=="Line"?Fraction(start.Value):BoardPitch.Clamp(Fraction(start.Value));
+                _gestureAnchor=anchor.HasValue;
                 preview=null;start=null;dragged=null;
-                PointerCaptureHelper.ReleasePointer(pitch.Cast<IEventHandler>(),e.pointerId);
                 pitch.MarkDirtyRepaint();
+            }
+            pitch.RegisterCallback((EventCallback<PointerUpEvent>)(e=>{
+                if(e.button!=0||start==null||!_gesture.Pressed)return;
+                Vector2 release=e.localPosition;
+                // A modal or detached pitch cannot recover through roster verification.
+                bool available=Available();
+                bool defer=available&&_editing&&!_pause.Verified;
+                _gesture.Release(()=>FinishDrag(release),available&&!defer,defer);
+                PointerCaptureHelper.ReleasePointer(pitch.Cast<IEventHandler>(),e.pointerId);
                 e.StopPropagation();
             }));
         }
 
-        private static void Stroke(Painter2D pen,Drawing drawing,Func<Spot,Vector2> pixel)
+        private static void Stroke(Painter2D pen,Drawing drawing,Func<Spot,Vector2> pixel,float width,float height)
         {
             var color=Inks[drawing.Ink];
-            var a=pixel(drawing.From);var b=pixel(drawing.To);
+            var a=pixel(drawing.At(0));var b=pixel(drawing.At(1));
             if(drawing.Tool=="Run")
             {
                 var unit=(b-a).normalized;
@@ -529,9 +704,11 @@ internal sealed partial class ScoutPage
             }
             else PathLine(pen,color,3,a,b);
             if(drawing.Tool=="Line")return;
-            var direction=(b-pixel(drawing.At(.95f))).normalized;
-            var normal=new Vector2(-direction.y,direction.x);
-            foreach(int side in new[]{-1,1})PathLine(pen,color,3,b,b-direction*15+normal*(side*8));
+            foreach(int side in new[]{-1,1})
+            {
+                var wing=drawing.ArrowWing(width,height,side);
+                PathLine(pen,color,3,b,new(wing.X,wing.Y));
+            }
         }
 
         private void Grass(Painter2D pen,float w,float h)
