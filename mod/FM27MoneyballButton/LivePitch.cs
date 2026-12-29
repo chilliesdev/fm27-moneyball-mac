@@ -25,6 +25,28 @@ internal sealed record LivePitch(BoardPitch Size,Spot Ball,bool HomeRight,string
         SameMoment(other)&&Points.All(pair=>
             other.Points.TryGetValue(pair.Key,out var point)&&point==pair.Value);
 
+    // Display only. A refresh replaces the player objects, so a cached
+    // frame can survive only if both sides still have the same identities.
+    internal LivePitch ForDisplay(BoardFixture previous,BoardFixture next)
+    {
+        if(previous?.Live!=true||next?.Live!=true||previous.Key!=next.Key||
+           next.OpposingConflict()||next.Home.HasConflicts()||next.Away.HasConflicts())return null;
+        var points=new Dictionary<BoardPlayer,Spot>();
+        foreach(bool home in new[]{true,false})
+        {
+            var old=home?previous.Home:previous.Away;
+            var team=home?next.Home:next.Away;
+            if(!old.OnPitch||!team.OnPitch||old.RedCards!=team.RedCards||old.Players.Count!=team.Players.Count)return null;
+            foreach(var player in team.Players)
+            {
+                var match=old.Players.FirstOrDefault(p=>p.Index==player.Index&&p.Id==player.Id);
+                if(string.IsNullOrEmpty(player.Id)||match==null||!Points.TryGetValue(match,out var point))return null;
+                points.Add(player,point);
+            }
+        }
+        return points.Count==Points.Count?this with{Points=points}:null;
+    }
+
     // The same time slice can remain paused while a substitution is
     // pending. Ask again on pause entry and periodically during a pause.
     internal static bool RecheckRoster(bool paused,bool checkedWhilePaused,bool pending,float age)=>

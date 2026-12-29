@@ -13,37 +13,7 @@ internal static class PreparationMeasurements
 {
     internal const string Version="27.2.1.2536568";
     internal static readonly BoardPitch Pitch=new(100.58f,75);
-    // Centres of the 24 neutral PitchIndicatorSlot rectangles measured
-    // twice on FM's Positional FMTacticsPanel, in PositionID order.
-    // These are UI slots, never ball-zone or role movement coordinates.
-    internal static Spot? Slot(string key)=>key switch
-    {
-        "GK"=>new(224.535f/450.13f,604.27f/660.27f),
-        "DR"=>new(404.26f/450.13f,494.935f/660.27f),
-        "DC-R"=>new(314.66f/450.13f,494.935f/660.27f),
-        "DC"=>new(225.06f/450.13f,494.935f/660.27f),
-        "DC-L"=>new(134.935f/450.13f,494.935f/660.27f),
-        "DL"=>new(44.8f/450.13f,494.935f/660.27f),
-        "WBR"=>new(404.26f/450.13f,385.065f/660.27f),
-        "DM-R"=>new(314.66f/450.13f,385.065f/660.27f),
-        "DM"=>new(225.06f/450.13f,385.065f/660.27f),
-        "DM-L"=>new(134.935f/450.13f,385.065f/660.27f),
-        "WBL"=>new(44.8f/450.13f,385.065f/660.27f),
-        "MR"=>new(404.26f/450.13f,275.195f/660.27f),
-        "MC-R"=>new(314.66f/450.13f,275.195f/660.27f),
-        "MC"=>new(225.06f/450.13f,275.195f/660.27f),
-        "MC-L"=>new(134.935f/450.13f,275.195f/660.27f),
-        "ML"=>new(44.8f/450.13f,275.195f/660.27f),
-        "AMR"=>new(404.26f/450.13f,165.335f/660.27f),
-        "AMC-R"=>new(314.66f/450.13f,165.335f/660.27f),
-        "AMC"=>new(225.06f/450.13f,165.335f/660.27f),
-        "AMC-L"=>new(134.935f/450.13f,165.335f/660.27f),
-        "AML"=>new(44.8f/450.13f,165.335f/660.27f),
-        "ST-R"=>new(314.66f/450.13f,56.0f/660.27f),
-        "ST"=>new(225.06f/450.13f,56.0f/660.27f),
-        "ST-L"=>new(134.935f/450.13f,56.0f/660.27f),
-        _=>null
-    };
+    internal static Spot? Slot(string key)=>BoardPitch.FormationSlot(key);
 
     private static readonly Lazy<Catalogue> Data=new(Load);
 

@@ -33,7 +33,7 @@ internal sealed partial class ScoutPage
         private static void Fill(VisualElement v,Color c)=>v.style.backgroundColor=new StyleColor(c);
         private Label Copy(VisualElement host,string text,int size,Color color,float width=0,bool bold=false)
         {
-            var v=Text(host,text,_layout.LabelSize(size),color,width);
+            var v=Text(host,text,size,color,width);
             v.style.marginTop=v.style.marginBottom=0;
             if(bold)v.style.unityFontStyleAndWeight=FontStyle.Bold;
             return v;
@@ -68,7 +68,7 @@ internal sealed partial class ScoutPage
             var s=b.style;
             s.marginTop=s.marginBottom=0;
             s.marginLeft=s.marginRight=segment?0:2;
-            s.fontSize=_layout.LabelSize(14);
+            s.fontSize=14;
             s.paddingLeft=s.paddingRight=Compact?6:10;
             var resting=active?Sea:segment?Clear:Tint;
             Border(b,segment?0:1,active?Mint:Hairline,segment?0:5);
@@ -142,9 +142,18 @@ internal sealed partial class ScoutPage
             OpponentView.Fixture=>("Fixture XI","Lineup from this fixture"),
             OpponentView.Visualiser=>("Visualiser XI","FM’s separate Visualiser lineup"),
             OpponentView.Previous=>("Last XI","Previous starters, excluding substitutes"),
+            OpponentView.Estimated=>("Estimated XI","Squad selection · open slots if names are missing"),
             _=>("Projected XI","FM’s separate projected lineup")
         };
         private void HideMenu(){_menu?.RemoveFromHierarchy();_menu=null;}
+        private void SwitchLineup(BoardFixture target)
+        {
+            _fixture=target;
+            _selected=target.RetainSelection(_selected);
+            _tool="Move";
+            _rosterHome=_selected==null?_fixture.Home==_fixture.Opponent:_fixture.Home.Players.Contains(_selected);
+            Render();
+        }
         private void SelectLineup(Button source)
         {
             HideMenu();
@@ -162,25 +171,20 @@ internal sealed partial class ScoutPage
             var options=Scroll(list);
             options.style.maxHeight=Math.Max(110,_root.layout.height-bounds.yMax-62);
             options.style.flexGrow=0;options.style.flexBasis=StyleKeyword.Auto;
-            foreach(var view in new[]{OpponentView.Report,OpponentView.Fixture,
-                OpponentView.Projected,OpponentView.Visualiser,OpponentView.Previous})
+            foreach(var view in new[]{OpponentView.Fixture,OpponentView.Report,
+                OpponentView.Projected,OpponentView.Visualiser,OpponentView.Previous,OpponentView.Estimated})
             {
-                var target=view==_prediction.View?_prediction:_prediction.Alternatives.GetValueOrDefault(view);
+                var target=_prediction.Lineup(view);
                 if(target==null&&view!=OpponentView.Report)continue;
                 var (title,detail)=Describe(view);
-                var option=Control(options,"",()=>{
-                    _fixture=target;
-                    _selected=target.RetainSelection(_selected);
-                    _tool="Move";
-                    _rosterHome=_selected==null?_fixture.Home==_fixture.Opponent:_fixture.Home.Players.Contains(_selected);
-                    Render();
-                },target==_fixture,tip:detail);
+                var option=Control(options,"",()=>SwitchLineup(target),target==_fixture,tip:detail);
                 option.style.height=Compact?62:51;option.style.marginTop=3;
                 option.style.flexDirection=FlexDirection.Column;
                 option.style.alignItems=Align.Stretch;
                 Copy(Row(option,_layout.LineHeight),title,15,Color.white,0,true);
-                Copy(Row(option,_layout.LineHeight),target==null?"Unavailable for this fixture":detail,13,Color.white);
-                option.SetEnabled(target!=null);
+                bool available=target?.CompleteXI==true;
+                Copy(Row(option,_layout.LineHeight),available?detail:"Unavailable for this fixture",13,Color.white);
+                option.SetEnabled(available);
             }
         }
         private Label _liveStatus;
@@ -199,7 +203,7 @@ internal sealed partial class ScoutPage
             _tool=PreparationPlan.ActiveTool(_tool,_selected);
             _captionNotice=null;
             _comparisonNotice=null;
-            _shown=null;_applyLive=null;HideMenu();_root.Clear();
+            _shown=null;_applyLive=null;_refitNames=null;HideMenu();_root.Clear();
             var head=Row(_root,_layout.Short?44:50);
             Fill(head,new(.08f,.36f,.33f));Border(head,1,Hairline,7);
             Pad(head,Compact?6:12);
@@ -270,6 +274,9 @@ internal sealed partial class ScoutPage
                 Glyph(source,"Down",Compact?181:174);
             }
             Break(head,5);
+            _updateStatus=Copy(head,"Updating…",13,Amber,89,true);
+            _updateStatus.style.display=_updating?DisplayStyle.Flex:DisplayStyle.None;
+            _updateStatus.tooltip="Showing the previous lineup while FM supplies an update.";
             Control(head,Narrow?"":"Refresh",_reload,icon:"Refresh",tip:"Refresh from FM");
             Control(head,"",_close,icon:"Close",tip:"Close Match Preparation (Esc)");
             if(!_engine)
@@ -281,7 +288,6 @@ internal sealed partial class ScoutPage
                 _comparisonNotice.style.minHeight=_layout.LineHeight;
                 _comparisonNotice.style.whiteSpace=WhiteSpace.Normal;
                 _comparisonNotice.style.unityTextAlign=TextAnchor.MiddleCenter;
-                _comparisonNotice.tooltip="Separate FM tactic. These points are not verified for this fixture.";
                 UpdateComparisonNotice();
             }
             var arena=Row(_root,0);Grow(arena);arena.style.minHeight=0;
@@ -359,8 +365,9 @@ internal sealed partial class ScoutPage
                 _frameHint=Copy(footer,"Checking playback status…",14,Color.white);
                 _frameHint.style.whiteSpace=WhiteSpace.Normal;
                 // Pitch and footer must both exist before the Live callback runs.
-                _pause?.RestoreWarning(_applyLive);
-                Copy(Row(_root,27),"Match engine  ·  Select a player for details",15,Color.white);
+                if(_pause?.Verified==false)_pause.RestoreWarning(_applyLive);
+                else _applyLive(_shown,"Checking FM lineups");
+                Copy(Row(_root,27),"Select a player for details",15,Color.white);
             }
             else
             {
@@ -379,7 +386,9 @@ internal sealed partial class ScoutPage
         private void UpdateComparisonNotice()
         {
             if(_comparisonNotice==null)return;
-            string text=_fixture.ComparisonNotice(_home,_phase,_zone,Plan);
+            string text=_fixture.FormationNotice(_home,_phase,_zone,Plan)??
+                _fixture.ComparisonNotice(_home,_phase,_zone,Plan);
+            _comparisonNotice.tooltip=text;
             _comparisonNotice.text=text??"";
             _comparisonNotice.style.display=text==null?DisplayStyle.None:DisplayStyle.Flex;
         }
@@ -420,7 +429,8 @@ internal sealed partial class ScoutPage
             _reset.SetEnabled(CanReset);
             var line=Row(_root,Compact?0:_layout.Short?24:27);
             if(Compact)line.style.minHeight=32;
-            var fallback=new[]{_fixture.Home,_fixture.Away}.FirstOrDefault(t=>t.Unavailable!=null&&t.Comparison==null);
+            var fallback=new[]{_fixture.Home,_fixture.Away}.FirstOrDefault(t=>t.Unavailable!=null&&t.Comparison==null&&
+                !_fixture.UsesFormation(t,new((t==_fixture.Home)==_home,_phase,_zone)));
             string guide=_tool switch{
                 "Place"=>"Select a point for "+_selected?.Caption+" · Choose Move to cancel.",
                 "Move" when _editing=>"Drag a player or draw on this frame. Edits clear when play resumes.",

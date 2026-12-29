@@ -13,6 +13,7 @@ internal sealed partial class GameTabs : IDisposable
 {
     private Il2CppSystem.Collections.Generic.List<Panel> _panels;
     private Panel _title, _report, _body;
+    private EventCallback<PointerDownEvent> _titleDown;
     private Button _mainTab, _playerTab;
     private string _portrait="", _club="";
     private readonly LiveFeed _feed=new();
@@ -265,6 +266,7 @@ internal sealed partial class GameTabs : IDisposable
 
     private void Scan()
     {
+        _board?.CheckTextScaling();
         var manager=PanelManager.Instance;
         if(manager==null) return;
         _panels??=new();
@@ -284,15 +286,20 @@ internal sealed partial class GameTabs : IDisposable
                 prep=p;
             else if(p.name=="TacticalPlannerTool")prep??=p;
             if(p.parent?.name=="MenuBody") body=p;
-            if(p.parent?.name=="ReportBody") report=p;
+            if(p.name=="PlayerReport"||p.parent?.name=="ReportBody") report=p;
         }
+        // The matchday title hosts the same secondary tabs as the career
+        // title. The career title can still be open behind Team Selection.
+        title=selectionTitle??title;
         if(_title?.Pointer!=title?.Pointer)
         {
             Close();
+            _title?.UnregisterCallback(_titleDown,TrickleDown.TrickleDown);
             _playerTab?.RemoveFromHierarchy();
             _mainTab?.RemoveFromHierarchy();
             _mainTab=_playerTab=null;
-            if(_title!=null)
+            // Switching headers for a match keeps the current career and scan.
+            if(_title!=null&&(title==null||title.name==_title.name))
             {
                 _feed.Reset();
                 _worker.Dispose();
@@ -301,49 +308,62 @@ internal sealed partial class GameTabs : IDisposable
                 _updates.Clear();_removed.Clear();
                 _warm=_restoring=_pendingRender=_firstResponse=false;_lastCount=0;_priorityRefresh=0;
                 _portrait=_club="";
+                _profilePerson=0;
+                ResetNavigation();
+                _career=new();
             }
             _title=title;
             _continue=title?.Q<VisualElement>("ContinueButton");
-            ResetNavigation();
-            _career=new();
+            _back=title?.Q<VisualElement>("ShouldEnableBackButton");
+            _next=title?.Q<VisualElement>("ShouldEnableForwardButton");
+            _enabledBack=_enabledNext=null;
             if(title!=null)
             {
-                _back=title.Q<VisualElement>("ShouldEnableBackButton");
-                _next=title.Q<VisualElement>("ShouldEnableForwardButton");
-                title.RegisterCallback((EventCallback<PointerDownEvent>)TitleDown,TrickleDown.TrickleDown);
+                _titleDown??=(EventCallback<PointerDownEvent>)TitleDown;
+                title.RegisterCallback(_titleDown,TrickleDown.TrickleDown);
             }
         }
+        // FM keeps the team panel open when a player report takes over
+        // its tabs. Remove the board entry even while the player ID loads.
+        bool playerReport=report?.name?.StartsWith("PlayerReport",StringComparison.Ordinal)==true;
+        var person=_feed.ProfileIndex(report);
+        var playerLabel=title?.Q<TextElement>("PlayerName");
+        if(person==0&&(playerReport||playerLabel?.worldBound.width>0))person=_feed.ViewedPlayer();
+        if(selectionTitle!=null&&report==null)person=0;
+        if(playerReport||person>0)prep=null;
         PreparationEntry(prep,selectionTitle);
         if(_boardButton!=null&&_prepHost?.name is "TacticalPlannerTool" or "FullScreenTeamSelection")ScoutPage.SecondaryStyle(_boardButton,_board!=null);
         if(title==null) return;
         if(_body?.Pointer!=body?.Pointer || _report?.Pointer!=report?.Pointer) Close();
         _body=body;
         _report=report;
-        if(_mainTab?.panel==null)
+        if(selectionTitle==null&&_mainTab?.panel==null)
         {
             var bar=title.Q<VisualElement>("MainNavigationBar");
             var right=bar?.Q<VisualElement>("RightAlignedContainer");
-            if(right==null) return;
-            _mainTab=ScoutPage.Nav("MONEYBALL",()=>Toggle(false),true);
-            _mainTab.name="moneyball-career-tab";
-            var menu=bar.Q<VisualElement>("ManagingClubButtons");
-            if(menu!=null && menu.resolvedStyle.width>0) menu.Add(_mainTab);
-            else bar.Insert(bar.IndexOf(right),_mainTab);
-            Plugin.Logger.LogInfo("Added Moneyball to FM27 career navigation.");
+            if(right!=null)
+            {
+                _mainTab=ScoutPage.Nav("MONEYBALL",()=>Toggle(false),true);
+                _mainTab.name="moneyball-career-tab";
+                var menu=bar.Q<VisualElement>("ManagingClubButtons");
+                if(menu!=null && menu.resolvedStyle.width>0) menu.Add(_mainTab);
+                else bar.Insert(bar.IndexOf(right),_mainTab);
+                Plugin.Logger.LogInfo("Added Moneyball to FM27 career navigation.");
+            }
         }
         var sample=title.Q<VisualElement>("PortalButton")?.Q<TextElement>("text");
-        ScoutPage.BodyFont=title.Q<VisualElement>("SearchButton")?.Q<TextElement>();
-        ScoutPage.SubtitleFont=title.Q<TextElement>("MainTabText");
-        if(sample!=null) ScoutPage.MatchNav(_mainTab,sample,_page!=null&&!_playerPage);
-        var header=report?.name=="PlayerReport"?report.Q<VisualElement>("ReportHeader"):null;
+        ScoutPage.BodyFont=title.Q<VisualElement>("SearchButton")?.Q<TextElement>()??
+            title.Q<VisualElement>("SecondaryTabsList")?.Q<TextElement>();
+        ScoutPage.SubtitleFont=title.Q<TextElement>("MainTabText")??ScoutPage.BodyFont;
+        if(sample!=null&&_mainTab!=null) ScoutPage.MatchNav(_mainTab,sample,_page!=null&&!_playerPage);
+        var header=report?.name=="PlayerReport"
+            ?report.Q<VisualElement>("ReportHeader")??report.Q<VisualElement>("PersonPicture")
+            :null;
         var address=header?.Q<VisualElement>("PersonImage")?.TryCast<SI.UI.Image>()?.m_imageAddressableID??"";
         string id=address.StartsWith("person_")||address.StartsWith("newgen_") ? address[7..]:"";
         if(!id.All(char.IsDigit)) id="";
-        var person=_feed.ProfileIndex(report);
-        var playerLabel=title.Q<TextElement>("PlayerName");
-        if(person==0&&playerLabel?.worldBound.width>0)person=_feed.ViewedPlayer();
         if(person>0)
-            id=_feed.ProfileId(person)??(person==_profilePerson?_portrait:id);
+            id=_feed.ProfileId(person,person==_profilePerson?_portrait:id);
         _profilePerson=person;
         if(_portrait!=id)
         {

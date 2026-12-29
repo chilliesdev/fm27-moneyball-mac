@@ -8,7 +8,7 @@ Match Preparation stays visible and dimmed behind FM dialogs. To return to the b
 
 In Match Tactics, **Live pitch** shows the current match engine frame. The reader checks both teams against the match panel and links the on-field player references to the engine entities by unique player ID. A sent-off player can still have an entity. Only the confirmed on-field list supplies markers. The ball and each active player must agree with FM’s 2D positions after the game converts the engine coordinates to pitch coordinates. Both teams use the same pitch axes. The direction indicator follows FM when the teams change ends.
 
-A replay, pending change, different time slice or identity conflict clears the frame. Pause the match if FM advances faster than the lineup checks. **In possession** and **Out of possession** select which role labels to read for both teams. Select a marker for details.
+During a replay or a delay, **Last confirmed** shows the most recent verified frame and its match time. A change of fixture, players or red cards ends that display. Before the first verified frame, **Formation view** shows the lineups. Pause the match if FM advances faster than the lineup checks. **In possession** and **Out of possession** select which role labels to read for both teams. Select a marker for details.
 
 ## Edit a paused frame
 
@@ -31,7 +31,11 @@ The Visualiser accepts a native tactic, pitch length and width, ball X and Y and
 
 Each request uses a fresh tactic handle for all instructions and positions. The board repeats the read and checks for the same context and identical points by player. It checks the echoed ball, pitch boundaries, person, selection index, sided position and role for every player in all 18 grids.
 
-If the selection order or fixture link differs, **FM Visualiser · separate tactic** shows repeated FM points only when both reads agree on players, slots, positions and roles across all 18 grids. Select **Show slot differences** to inspect the changes. A predicted XI can show the scout’s assignments without pitch coordinates. When verification fails, players stay in **Unplaced** until you place them manually.
+Each ball zone needs two matching reads for every player. A bad point affects that zone alone. **FM Visualiser · separate tactic** identifies positions from the separate Visualiser XI. Select **Show slot differences** to inspect the changes.
+
+When a zone lacks verified points, **Formation view** uses the selected opponent XI and FM’s measured formation slots. The shape stays fixed as the ball moves. **Estimated slots** identifies missing assignments filled from player positions or open slots. The formation never contributes to the verified zone count.
+
+**Updating** keeps the previous lineup visible while FM refreshes the same fixture. Before kickoff, the default order is Fixture XI, Opposition Report, Projected XI, Visualiser XI and Last XI. When all are incomplete, **Estimated XI** uses the opponent’s squad, known injuries, best positions, recent starters and minutes. An open slot means FM supplied too few names.
 
 Drag a player or select **Place on pitch** in their details and choose a point. Manual placements are labelled separately. A move made before FM supplies a unique ID stays with that player object for this session. If a saved point could come from the former diagram, place that player again to confirm it. Each lineup, phase, lane and possession has a separate plan. The selected phase follows lineup changes and reopens with the fixture. Undo history lasts until the board closes. Reset shape keeps drawings.
 

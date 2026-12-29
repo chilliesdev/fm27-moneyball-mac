@@ -163,21 +163,6 @@ internal sealed partial class ScoutPage : IDisposable
         Text(Row(_page,56),"Reading FM27 player statistics…",17,Muted);
     }
 
-    private static void FitView(VisualElement host,VisualElement content,ref Viewport current)
-    {
-        if(host.panel==null||host.layout.width<=0||host.layout.height<=0)return;
-        var panel=host.panel.visualTree.worldBound;
-        var next=Viewport.For(panel.width,host.layout.width,host.layout.height,Screen.width);
-        if(current==next)return;
-        current=next;
-        var s=content.style;
-        s.transformOrigin=new TransformOrigin(0,0,0);
-        s.scale=new Scale(new Vector3(next.Scale,next.Scale,1));
-        s.width=next.Width;
-        s.height=next.Height;
-        s.right=s.bottom=StyleKeyword.Auto;
-    }
-
     private static void Cover(VisualElement v)
     {
         v.style.position=Position.Absolute;
@@ -244,7 +229,7 @@ internal sealed partial class ScoutPage : IDisposable
     private static Label Title(VisualElement host,string title)
     {
         var label=Text(Row(host,31),title,16,Accent);
-        if(_navSample!=null) label.style.unityFontDefinition=new StyleFontDefinition(_navSample.resolvedStyle.unityFontDefinition);
+        Font(label,_navSample);
         return label;
     }
     private static Button Button(string text,Action click,bool selected=false,float height=31,bool flat=false)
@@ -264,7 +249,7 @@ internal sealed partial class ScoutPage : IDisposable
             Truncate(textLabel);
             textLabel.style.flexShrink=1;
             Font(textLabel,BodyFont);
-            textLabel.style.fontSize=15;
+            textLabel.style.fontSize=14;
             textLabel.style.color=new StyleColor(White);
             textLabel.style.unityTextAlign=TextAnchor.MiddleLeft;
             textLabel.style.height=height-4;
@@ -278,7 +263,7 @@ internal sealed partial class ScoutPage : IDisposable
             });
             b.Add(v);
         }
-        s.fontSize=15;
+        s.fontSize=14;
         s.unityTextAlign=TextAnchor.MiddleCenter;
         s.height=height;
         s.marginLeft=s.marginRight=3;
@@ -526,7 +511,7 @@ internal sealed partial class ScoutPage : IDisposable
             var name=Text(_navigation,"Moneyball",15,Color.white,112);
             name.style.unityTextAlign=TextAnchor.MiddleRight;
             Rule(_navigation);
-            if(_navSample!=null) name.style.unityFontDefinition=new StyleFontDefinition(_navSample.resolvedStyle.unityFontDefinition);
+            Font(name,_navSample);
             foreach(var key in new[]{"Squad","Search"}.Concat(data.Items("groups").Select(v=>v.ToString())).Append("Shortlist"))
             {
                 var b=Nav(key=="Search"?"Player Search":key.Replace('_','/'),()=>Group(key),false);
@@ -570,7 +555,7 @@ internal sealed partial class ScoutPage : IDisposable
             identity.RegisterCallback((EventCallback<MouseEnterEvent>)(_=>heading.style.color=new StyleColor(Accent)));
             identity.RegisterCallback((EventCallback<MouseLeaveEvent>)(_=>heading.style.color=new StyleColor(White)));
         }
-        if(_navSample!=null) heading.style.unityFontDefinition=new StyleFontDefinition(_navSample.resolvedStyle.unityFontDefinition);
+        Font(heading,_navSample);
         bool live=data.Str("active")=="True";
         if(live && data.Str("provisional")=="True")
         {
@@ -816,7 +801,7 @@ internal sealed partial class ScoutPage : IDisposable
                 },false,26,true);
                 if(type=="compare")CheckMark(b,marked);
                 b.tooltip=(marked?"Remove from ":"Add to ")+(type=="shortlist"?"shortlist":"comparison");
-                b.style.fontSize=15;
+                b.style.fontSize=14;
                 b.style.paddingLeft=b.style.paddingRight=0;
                 b.style.color=new StyleColor(marked?(type=="shortlist"?Series[2]:Accent):Muted);
                 b.style.justifyContent=Justify.Center;b.style.alignItems=Align.Center;
@@ -837,7 +822,7 @@ internal sealed partial class ScoutPage : IDisposable
                 if(k=="name")
                 {
                     Portrait(cell,p,24);
-                    var link=Text(cell,value,15,White);
+                    var link=Text(cell,value,14,White);
                     link.style.marginLeft=0;
                     cell.tooltip="View profile · "+value;
                     if(p.Str("source")=="Shortlist snapshot")Text(cell,"Saved",13,Muted,49);
@@ -848,7 +833,7 @@ internal sealed partial class ScoutPage : IDisposable
                 else if(k=="club")
                 {
                     Picture(cell,Badge(p),18);
-                    Text(cell,value,15,White);
+                    Text(cell,value,14,White);
                 }
                 else if(pct!=null)
                 {
@@ -875,7 +860,7 @@ internal sealed partial class ScoutPage : IDisposable
                 }
                 else
                 {
-                    var v=Text(cell,k=="wage"&&p.Num(k)!=null?value+" p/w":value,15,pct!=null?Grade(pct):White);
+                    var v=Text(cell,k=="wage"&&p.Num(k)!=null?value+" p/w":value,14,pct!=null?Grade(pct):White);
                     if(k=="contract_end"&&p.Str("status").Contains("Expiring soon")||
                        k=="release_clause"&&p.Str("bargain_clause")=="True"||k=="injury_risk"&&value=="High")
                         v.style.color=new StyleColor(Series[2]);

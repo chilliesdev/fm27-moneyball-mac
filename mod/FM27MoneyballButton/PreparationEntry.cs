@@ -102,6 +102,7 @@ internal sealed partial class GameTabs
         _boardClock=_feed.Clock;
         var board=_board;
         if(!background)board.Loading();
+        else board.Updating(true);
         _nextBoardCheck=float.PositiveInfinity;
         try
         {
@@ -116,7 +117,11 @@ internal sealed partial class GameTabs
                     return;
                 }
                 if(board.Show(fixture,background))_displayedContext=fixture.Revision;
-                else _nextBoardCheck=UnityEngine.Time.unscaledTime+.5f;
+                else
+                {
+                    _displayedContext=null;
+                    _nextBoardCheck=UnityEngine.Time.unscaledTime+(board.WaitingForFixture?.5f:2f);
+                }
             });
         }
         catch(Exception e)

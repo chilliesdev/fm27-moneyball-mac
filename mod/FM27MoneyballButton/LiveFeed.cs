@@ -39,6 +39,9 @@ internal sealed partial class LiveFeed
     private readonly Dictionary<string,string> _previous = new();
     private int _epoch;
     private int _player;
+    private int _profileLookup;
+    private string _profileId;
+    private float _profileRetry;
     private float _nextRead;
     private bool _scoutUsed;
     private string _lastSquadClock="";
@@ -130,6 +133,7 @@ internal sealed partial class LiveFeed
         _epoch++;
         _session++;ResetFixtures();ClearWorld();
         _tree = null;
+        _profileLookup=0;_profileId=null;_profileRetry=0;
         Date = Club = "";
         _player = 0; _nextRead=0; _lastSquadClock=""; _scoutUsed=false;
         _pending.Clear(); _queued.Clear(); _seen.Clear(); _squad.Clear(); _jobs.Clear(); Changes.Clear(); _previous.Clear();
@@ -225,7 +229,33 @@ internal sealed partial class LiveFeed
         var key=panel.Key;
         return Child(_tree.GetNode(ref key)?.TryCast<Node>(),"Player")?.Value?.Get()?.TryCast<PersonReference>()?.Index??0;
     }
-    internal string ProfileId(int index)=>_squad.GetValueOrDefault(index)??_records.GetValueOrDefault(index)?.Id;
+    internal string ProfileId(int index,string portrait)
+    {
+        var known=_squad.GetValueOrDefault(index)??_records.GetValueOrDefault(index)?.Id;
+        if(known!=null)return known;
+        if(portrait!=""||_tree==null)return portrait;
+        // An opponent can be outside the scanned directory and have no
+        // portrait. Ask FM for this player's ID without waiting for a scan.
+        if(_profileLookup!=index)
+        {
+            _profileLookup=index;
+            _profileId=null;
+            _profileRetry=0;
+        }
+        if(_profileId==null&&Time.unscaledTime>=_profileRetry)
+        {
+            _profileRetry=Time.unscaledTime+5;
+            int epoch=_epoch;
+            Action<Bindings.Key,TypedValue> receive=(_,value)=>{
+                var id=value?.AsString();
+                if(epoch==_epoch&&_profileLookup==index&&int.TryParse(id,out int uid)&&uid>0)
+                    _profileId=id;
+            };
+            BindingUtils.Request(_tree,TypedValue.CreateFromBoxed(new PersonReference(index)),
+                "UniqueId",PanelManager.Instance,receive);
+        }
+        return _profileId??"";
+    }
     private bool Due(int index,float seconds) => !_seen.TryGetValue(index,out var t) || Time.unscaledTime-t>seconds;
 
     internal void Enqueue(int index,string id,float seconds=120)

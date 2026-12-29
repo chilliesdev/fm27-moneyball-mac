@@ -36,6 +36,7 @@ internal sealed partial class ScoutPage
         // editing buffer for type-ahead and keep the native focus handling.
         field.isDelayed=false;
         field.style.height=34;
+        Font(field,BodyFont);
         field.style.fontSize=14;
         field.style.paddingTop=field.style.paddingBottom=0;
         field.style.color=new StyleColor(White);

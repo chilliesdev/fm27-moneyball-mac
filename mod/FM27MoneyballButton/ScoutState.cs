@@ -6,18 +6,6 @@ using System.Text.Json;
 
 namespace FM27MoneyballButton;
 
-// FM may keep a large UI Toolkit panel when the Mac window is resized.
-// Lay out the content in readable units, then scale the complete surface
-// so the text, control bounds and pointer coordinates stay together.
-internal readonly record struct Viewport(float Width,float Height,float Scale)
-{
-    internal static Viewport For(float panelWidth,float surfaceWidth,float surfaceHeight,int pixels)
-    {
-        float scale=pixels>0?Math.Clamp(panelWidth/Math.Max(875,pixels*.60f),1,2.5f):1;
-        return new(surfaceWidth/scale,surfaceHeight/scale,scale);
-    }
-}
-
 internal sealed class ScoutState
 {
     private string _currentGroup="Squad";

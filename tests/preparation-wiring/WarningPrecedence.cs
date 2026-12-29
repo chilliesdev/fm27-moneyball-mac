@@ -30,6 +30,7 @@ public sealed class PreparationBoard
     private PausedPitch _pause;
     private BoardPlayer _selected;
     private LivePitch _shown;
+    private LivePitch _lastConfirmed;
     private Button _editFrame;
     private Reader _reader;
     private Action<LivePitch,string> _applyLive;
@@ -98,6 +99,7 @@ public sealed class PreparationBoard
     private void RosterReady() => throw Unexpected();
     private void ResumePause() => throw Unexpected();
     private void StopLive() => throw Unexpected();
+    private void Updating(bool pending) => throw Unexpected();
     private void Render() => throw Unexpected();
     private void ChoosePhase() => throw Unexpected();
     private static class ScoutState { internal static Dictionary<string, string> Saved => throw Unexpected(); }

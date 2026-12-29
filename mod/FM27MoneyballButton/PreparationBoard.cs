@@ -15,7 +15,6 @@ internal sealed partial class ScoutPage
         private static readonly Color[] Inks={Color.white,new(1,.84f,.13f),new(.17f,1,.94f),new(1,.46f,.75f)};
         private readonly VisualElement _root=new(){name="moneyball-preparation"};
         private readonly VisualElement _frame=new();
-        private Viewport _viewport;
         private VisualElement _dialogs;
         private VisualElement _pendingDialogFocus;
         private bool _suspended;
@@ -44,6 +43,9 @@ internal sealed partial class ScoutPage
         private Button _editFrame;
         private Label _frameHint;
         private LivePitch _shown;
+        private LivePitch _lastConfirmed;
+        private Label _updateStatus;
+        private bool _updating;
         private PausedPitch _pause;
         private readonly BoardGesture _gesture=new();
         private bool _gestureAnchor;
@@ -54,6 +56,7 @@ internal sealed partial class ScoutPage
             if(_mode==next)return;
             if(next==BoardMode.Board)
             {
+                if(_updating)return;
                 var current=_reader.Read(_fixture,RosterReady,out var reason);
                 if(_pause?.AwaitingFixture==true)return;
                 if(current==null&&_pause!=null&&_reader.Paused!=false&&!_reader.ChangedFrame)
@@ -80,6 +83,8 @@ internal sealed partial class ScoutPage
         private bool CanReset=>Plan.HasMoves||(_editing&&Plan.Drawings.Count>0);
 
         private Action<LivePitch,string> _applyLive;
+        private Action _refitNames;
+        private int? _textScaling;
         private BoardPitch _engineSize;
         private BoardPitch PitchSize=>_engine&&_engineSize.Valid?_engineSize:_fixture.Pitch;
         private bool Attack(bool home)=>_engine?_roleIp:home==_home;
@@ -87,7 +92,6 @@ internal sealed partial class ScoutPage
         private float _started;
         internal void TickLive(PreparationProgress progress)
         {
-            FitView(_frame,_root,ref _viewport);
             if(_loading)
             {
                 int elapsed=(int)(Time.unscaledTime-_started);
@@ -96,6 +100,13 @@ internal sealed partial class ScoutPage
                 return;
             }
             SampleLive(true);
+        }
+        internal void CheckTextScaling()
+        {
+            var scaling=FM.UI.FontManager.Instance?.FontScaling;
+            if(scaling==_textScaling)return;
+            _textScaling=scaling;
+            _refitNames?.Invoke();
         }
         private void RosterReady()=>SampleLive(false);
         private void QuarantinePause(string reason,bool fixture=false)
@@ -152,20 +163,22 @@ internal sealed partial class ScoutPage
                 return;
             }
             ResumePause();
-            bool editable=frame?.CanFreeze==true&&!WaitingForFixture&&(_engine||_pause?.Verified==true);
+            bool editable=frame?.CanFreeze==true&&!_updating&&!WaitingForFixture&&(_engine||_pause?.Verified==true);
             if(_editFrame.enabledSelf!=editable)_editFrame.SetEnabled(editable);
             LivePitch.ApplySample(_pause,frame,reason,ref _shown,_live?_applyLive:null);
         }
         private void StopLive()
         {
+            _refitNames=null;
             _applyLive=null;
-            _shown=null;_pause=null;
+            _shown=null;_pause=null;_lastConfirmed=null;
             _gesture.Cancel();_gestureAnchor=false;_verificationNotice=null;
             if(_editing)_mode=BoardMode.Live;
             _reader?.Cancel();
         }
         internal void UpdateMinute(string time)
         {
+            Updating(false);
             if(_engine||_fixture?.Live!=true||_matchClock==null)return;
             _fixture.Minute=time;
             _matchClock.text="Match XI · "+(time??"Live");
@@ -181,7 +194,8 @@ internal sealed partial class ScoutPage
             _close=close;_reload=reload;_profileAction=profile;
             Cover(_frame);
             _frame.Add(_root);
-            _frame.RegisterCallback((EventCallback<GeometryChangedEvent>)(_=>FitView(_frame,_root,ref _viewport)));
+            // FM already scales this panel. Use its layout units for both
+            // the pitch and the controls, including when the window resizes.
             Cover(_root);
             _root.style.backgroundColor=new StyleColor(Night);
             // Override Unity's disabled opacity. Only FM's backdrop should
@@ -287,8 +301,20 @@ internal sealed partial class ScoutPage
         }
         internal bool Attached=>_root.panel!=null;
         internal void Close(){StopLive();_frame.RemoveFromHierarchy();}
+        internal void Updating(bool pending)
+        {
+            _updating=pending;
+            if(_updateStatus!=null)
+                _updateStatus.style.display=pending?DisplayStyle.Flex:DisplayStyle.None;
+            if(pending&&_live)_editFrame?.SetEnabled(false);
+        }
         internal void Loading()
         {
+            if(_fixture?.Valid==true)
+            {
+                Updating(true);
+                return;
+            }
             StopLive();_loading=true;HideMenu();_root.Clear();
             var row=Row(_root,54);
             _progress=Text(row,"Reading tactics from FM27…",18,Color.white);
@@ -298,9 +324,14 @@ internal sealed partial class ScoutPage
         internal bool Show(BoardFixture fixture,bool background=false)
         {
             bool retained=false;
-            if(background&&_pause!=null&&!fixture.Valid)
+            if(_pause!=null&&!fixture.Valid)
             {
                 QuarantinePause(fixture.Issue,true);
+                return false;
+            }
+            if(_fixture?.RetainWhileUpdating(fixture)==true)
+            {
+                Updating(true);
                 return false;
             }
             if(background&&_pause!=null&&fixture.Valid&&fixture.Live&&_fixture.Key==fixture.Key)
@@ -319,13 +350,22 @@ internal sealed partial class ScoutPage
                     return false;
                 }
             }
-            if(!retained)StopLive();
+            if(!retained)
+            {
+                var previous=_lastConfirmed?.ForDisplay(_fixture,fixture);
+                StopLive();
+                _lastConfirmed=previous;
+            }
             _loading=false;
+            Updating(false);
             var view=fixture.Default;
             if(_prediction?.Key!=fixture.Key)_rosterHome=fixture.ManagerTeam!=fixture.Home.Index;
             if(_prediction?.Key!=fixture.Key)_home=fixture.Home.Index==fixture.ManagerTeam;
-            else if(_fixture.View==fixture.View||fixture.Alternatives.ContainsKey(_fixture.View))view=_fixture.View;
-            _fixture=fixture.Alternatives.GetValueOrDefault(view)??fixture;
+            else if(_fixture.View!=_prediction.Default)
+            {
+                if(fixture.Lineup(_fixture.View)?.CompleteXI==true)view=_fixture.View;
+            }
+            _fixture=fixture.Lineup(view)??fixture;
             if(_prediction?.Key!=fixture.Key&&fixture.Valid)
             {
                 ChoosePhase();
@@ -391,25 +431,26 @@ internal sealed partial class ScoutPage
         };
         private void Pitch(VisualElement pitch)
         {
+            const float nameSize=14;
             var labels=new Dictionary<BoardPlayer,(Label number,Label role,Label name)>();
-            var positions=_live?new Dictionary<BoardPlayer,Spot>():_editing?_pause.Positions():_fixture.Anchors(_home,_phase,_zone,Plan);
+            var positions=_live?_fixture.FormationPoints(_roleIp):_editing?_pause.Positions():_fixture.Anchors(_home,_phase,_zone,Plan);
             var captions=new Dictionary<BoardPlayer,Spot>();
             foreach(var team in new[]{_fixture.Home,_fixture.Away})
             foreach(var player in team.Players)
             {
                 if(!_live&&!positions.ContainsKey(player))continue;
                 bool home=team==_fixture.Home,attack=Attack(home);
-                var number=PlotLabel(pitch,player.Number??(_engine?"—":(team.Players.IndexOf(player)+1)+"*"),Color.white,_layout.LabelSize(13));
+                var number=PlotLabel(pitch,player.Vacant?"?":player.Number??(_engine?"—":(team.Players.IndexOf(player)+1)+"*"),Color.white,13);
                 number.style.backgroundColor=new StyleColor(home?Blue:Red);
                 Border(number,1,Hairline,6);
                 number.style.borderBottomLeftRadius=number.style.borderBottomRightRadius=number.style.borderTopRightRadius=0;
                 number.style.unityFontStyleAndWeight=FontStyle.Bold;
-                var role=PlotLabel(pitch,player.RoleLabel(attack),player.RoleConflict(attack)!=null?Amber:Color.white,_layout.MarkerSize);
+                var role=PlotLabel(pitch,player.RoleLabel(attack),player.RoleConflict(attack)!=null?Amber:Color.white,14);
                 role.style.backgroundColor=new StyleColor(BadgeColor(player.Position(attack)));
                 Border(role,1,Hairline,6);
                 role.style.borderBottomLeftRadius=role.style.borderBottomRightRadius=role.style.borderTopLeftRadius=0;
                 role.style.unityFontStyleAndWeight=FontStyle.Bold;
-                var name=PlotLabel(pitch,player.Caption,Color.white,_layout.MarkerSize);
+                var name=PlotLabel(pitch,player.Caption,Color.white,nameSize);
                 Fill(name,new(.015f,.03f,.04f,.94f));
                 Border(name,1,Hairline,6);
                 name.style.borderTopLeftRadius=name.style.borderTopRightRadius=0;
@@ -470,10 +511,10 @@ internal sealed partial class ScoutPage
                     PositionLabel(name,inline?left+48:left,marker.Stacked?pt.y:pt.y-half,nameWidth);
                     if(marker.Names&&labelSize!=nameWidth)
                     {
-                        name.style.fontSize=_layout.MarkerSize;
+                        name.style.fontSize=nameSize;
                         float measured=name.MeasureTextSize(p.Caption,0,VisualElement.MeasureMode.Undefined,
                             0,VisualElement.MeasureMode.Undefined).x;
-                        if(measured>nameWidth-6)name.style.fontSize=Math.Max(Compact?16:13,_layout.MarkerSize*(nameWidth-7)/measured);
+                        if(measured>nameWidth-6)name.style.fontSize=Math.Max(12,nameSize*(nameWidth-7)/measured);
                     }
                     Fill(name,p==_selected?new(.14f,.11f,.02f):marker.Stacked?new(.015f,.03f,.04f,.94f):
                         _fixture.Home.Players.Contains(p)?Blue:Red);
@@ -486,6 +527,11 @@ internal sealed partial class ScoutPage
                 if(captions.Count!=0)labelSize=marker.Names&&marker.Roles&&!marker.Stacked?width-48:width;
                 pitch.MarkDirtyRepaint();
             }
+            // Text Scaling can change the measured width without resizing the pitch.
+            _refitNames=()=>{
+                labelSize=0;
+                Layout();
+            };
             pitch.RegisterCallback((EventCallback<GeometryChangedEvent>)(_=>Layout()));
             Drawing preview=null;
             Spot? anchor=null;
@@ -546,24 +592,27 @@ internal sealed partial class ScoutPage
                         if(e.button!=0)return;
                         e.StopPropagation();
                         var player=Hit(e.localPosition);
-                        if(player!=null)Select(player,_fixture.Home.Players.Contains(player));
+                        if(player!=null&&!player.Vacant)Select(player,_fixture.Home.Players.Contains(player));
                     }));
                     _applyLive=(frame,reason)=>{
+                        if(frame!=null)_lastConfirmed=frame;
+                        var display=frame??_lastConfirmed;
                         string hint=LivePitch.FrameHint(Narrow,frame,_editFrame.enabledSelf,_reader.Paused);
                         if(_frameHint.text!=hint)_frameHint.text=hint;
-                        _matchClock.text=frame==null?"Live pitch":"Engine  "+frame.Clock;
-                        _liveStatus.text=frame==null?reason:Direction(frame);
+                        _matchClock.text=display==null?"Formation":frame==null?"Last · "+display.Clock:"Engine  "+frame.Clock;
+                        _liveStatus.text=frame!=null?Direction(frame):display==null?
+                            "Formation view · "+reason:"Last confirmed · "+display.Clock+" · "+reason;
                         _liveStatus.style.color=new StyleColor(frame==null?Amber:Mint);
-                        if(frame==null&&ball==null)return;
-                        if(frame!=null&&_engineSize!=frame.Size)
+                        if(display==null&&ball==null)return;
+                        if(display!=null&&_engineSize!=display.Size)
                         {
-                            _engineSize=frame.Size;
+                            _engineSize=display.Size;
                             FitPitch(pitch,pitch.parent.contentRect);
                         }
-                        if(frame!=null&&ball==frame.Ball&&positions.Count==frame.Points.Count&&
-                            positions.All(x=>frame.Points.TryGetValue(x.Key,out var point)&&point==x.Value))return;
-                        ball=frame?.Ball;
-                        positions=frame?.Points??new();
+                        if(display!=null&&ball==display.Ball&&positions.Count==display.Points.Count&&
+                            positions.All(x=>display.Points.TryGetValue(x.Key,out var point)&&point==x.Value))return;
+                        ball=display?.Ball;
+                        positions=display?.Points??_fixture.FormationPoints(_roleIp);
                         Layout();overlay.MarkDirtyRepaint();
                     };
                     return;
@@ -635,7 +684,7 @@ internal sealed partial class ScoutPage
                 if(_tool=="Move")
                 {
                     dragged=Hit(pt);
-                    if(dragged==null)return;
+                    if(dragged==null||dragged.Vacant)return;
                     origin=positions[dragged];
                 }
                 else if(!PreparationPlan.IsDrawing(_tool))return;

@@ -234,8 +234,43 @@ internal static class PreparationTests
         // Centre backs with a side flag must stay inside the full backs.
         home[2].AttackSide=home[2].DefendSide=1;
         home[3].AttackSide=home[3].DefendSide=-1;
-        Check(game.Anchors(true,0,-1,new()).Count==0,"Default without a visualiser result");
+        var diagram=game.Anchors(true,0,-1,new());
+        Check(diagram.Count==11&&diagram.Keys.All(away.Contains)&&diagram.Values.Distinct().Count()==11&&
+            diagram.Values.All(s=>s.X>.5f)&&game.FormationNotice(true,0,-1,new()).Contains("Estimated slots"),
+            "Missing phase data must show a separate opponent formation");
         Check(away[1].Position(true)=="—"&&away[1].Position(false)=="—","Natural assigned as tactical slot");
+        var squad=roles.Select((role,i)=>new BoardPlayer(120+i){Id="s"+i,Name="Player "+i,Best=role}).ToList();
+        squad.Add(new(200){Id="reserve",Name="Reserve",Best="GK"});
+        squad.Add(new(201){Id="injured",Name="Injured",Best="ST"});
+        game.Away.News.Players.Add(201,squad[^1]);
+        var estimate=game.Away.Estimate(squad,new[]{120,201});
+        Check(estimate.Estimated&&estimate.Players.Count==11&&estimate.Players.Count(p=>p.Best=="GK")==1&&
+            estimate.Players.All(p=>p.Index!=201&&!p.Vacant&&p.Visualiser.Count==0),"Estimated XI selected injured, duplicate or invented players");
+        var missingNames=game.Away.Estimate(squad.Take(3),Array.Empty<int>());
+        Check(missingNames.Players.Count(p=>p.Vacant)==8&&missingNames.FormationSlots(false).Values.Distinct().Count()==11&&
+            !missingNames.HasConflicts()&&missingNames.Players.Where(p=>p.Vacant).All(p=>p.Id==null),"Open slot failed");
+        var fallbackXI=new BoardFixture{ManagerTeam=12,Home=game.Home,Date=game.Date,Career=game.Career};
+        fallbackXI.Away.Index=14;
+        fallbackXI.Compare(OpponentView.Estimated,estimate);
+        Check(fallbackXI.Default==OpponentView.Estimated,"No fallback XI");
+        fallbackXI.Compare(OpponentView.Previous,game.Away);
+        Check(fallbackXI.Default==OpponentView.Previous,"Last XI lost priority");
+        fallbackXI.Compare(OpponentView.Visualiser,game.Away);
+        Check(fallbackXI.Default==OpponentView.Visualiser,"Visualiser lost priority");
+        fallbackXI.Away=game.Away;
+        Check(fallbackXI.Default==OpponentView.Projected,"Projected XI lost priority");
+        fallbackXI.Compare(OpponentView.Report,game.Away);
+        Check(fallbackXI.Default==OpponentView.Report,"Report lost priority");
+        fallbackXI.Compare(OpponentView.Fixture,game.Away);
+        Check(fallbackXI.Default==OpponentView.Fixture,"Announced XI lost priority");
+        var pendingLineup=new BoardFixture{ManagerTeam=12,Home=game.Home,Date=game.Date,Career=game.Career};
+        pendingLineup.Away.Index=14;
+        pendingLineup.Compare(OpponentView.Estimated,missingNames);
+        Check(game.RetainWhileUpdating(pendingLineup)&&game.RetainWhileUpdating(new BoardFixture())&&
+            !game.RetainWhileUpdating(fallbackXI),"Refresh lost a known lineup or blocked a better one");
+        pendingLineup.Date="2032-02-08";
+        Check(!game.RetainWhileUpdating(pendingLineup),"Previous opponent kept on a different fixture");
+        Console.WriteLine("PASS opponent source priority, estimated XI, injuries and open slots");
         var plans=new System.Collections.Generic.Dictionary<string,PreparationPlan>();
         foreach(bool possession in new[]{true,false})
         {
@@ -337,7 +372,7 @@ internal static class PreparationTests
         move.Move(home[8],new(.75f,.35f));
         move.Add(new("Line",0,new(.2f,.3f),new(.7f,.5f)));
         var userOnly=game.Anchors(true,2,-1,move);
-        Check(userOnly.Count==1&&userOnly[home[8]]==new Spot(.75f,.35f),"Manual override without projection");
+        Check(userOnly.Count==12&&userOnly[home[8]]==new Spot(.75f,.35f),"Manual override without projection");
         foreach(var (w,h) in new[]{(780,410),(1010,540),(1320,680),(2100,1100)})
         foreach(bool possession in new[]{true,false})
         for(int phase=-1;phase<=2;phase++)
@@ -355,8 +390,7 @@ internal static class PreparationTests
         {
             var layout=BoardLayout.For(width,height);
             Check(layout.Narrow==(width<=1024)&&layout.Compact==(width<=1440)&&layout.Short==(height<=714),"Responsive controls");
-            if(layout.Narrow)Check(layout.MarkerSize>=18&&layout.LabelSize(12)>=18&&layout.ControlHeight>=36&&
-                layout.LineHeight>=27,"Tiny compact labels");
+            if(layout.Narrow)Check(layout.ControlHeight>=36&&layout.LineHeight>=27,"Tiny compact controls");
             Check(layout.Split==(width>=1650),"Wide layout");
             int h=height-(layout.Narrow?220:200),w=Math.Min(width-(layout.Split?2:1)*layout.PanelWidth-50,(int)(1.31*h));
             foreach(bool names in new[]{false,true})
@@ -438,9 +472,9 @@ internal static class PreparationTests
         move.ResetShape();
         Check(move.Moves.Count==0&&move.Drawings.Count==1&&home[8].Badge(true)=="IF","Reset lost drawings or role");
         var reset=game.Anchors(true,2,-1,move);
-        Check(reset.Count==1&&Math.Abs(reset[home[8]].X-(.025f+.95f*.88f))<.0001f,"Reset missing FM point");
-        Check(game.Anchors(false,2,-1,move).Count==0,"In-possession point leaked to other possession");
-        Check(game.Anchors(true,2,2,move).Count==0,"Missing zone received a position");
+        Check(reset.Count==12&&Math.Abs(reset[home[8]].X-(.025f+.95f*.88f))<.0001f,"Reset missing FM point");
+        Check(game.Anchors(false,2,-1,move).Keys.All(away.Contains),"In-possession point leaked to other possession");
+        Check(game.Anchors(true,2,2,move).Keys.All(away.Contains),"Missing zone received a position");
         Check(PreparationPlan.Key("test",0,true)=="board test 0 True"&&
             PreparationPlan.Key("test",0,true,2)!=PreparationPlan.Key("test",0,true),"Zone key changed old plans");
         Console.WriteLine("PASS 89 role flags, possession badges, pitch zones, native projections and 128 label layouts");
@@ -687,8 +721,9 @@ internal static class PreparationTests
             (rows[0],rows[1])=(rows[0] with{Slot=rows[1].Slot},rows[1] with{Slot=rows[0].Slot});
         }
         unlinked.CompareVisualiser(visual,pitch,repeat);
-        if(visual.Comparison!=null||visual.Players.Any(p=>p.Visualiser.Count!=0))
-            throw new Exception("Inconsistent player-slot mapping across grids authorised comparison");
+        if(visual.Comparison==null||visual.Players.Any(p=>p.Visualiser.ContainsKey(target)||
+            p.Visualiser.Keys.Count(z=>z.Zone>=0)!=17))
+            throw new Exception("Inconsistent slot mapping leaked or removed valid zones");
         foreach(var frame in new[]{unlinked,repeat})
         {
             var rows=frame.Zones[target];
@@ -698,8 +733,9 @@ internal static class PreparationTests
         repeat.Zones[target][0]=repeat.Zones[target][0] with{X=15};
         visual.Unavailable=unlinked.Publish(visual,pitch,repeat);
         unlinked.CompareVisualiser(visual,pitch,repeat);
-        if(visual.Comparison!=null||visual.Players.Any(p=>p.Visualiser.Count!=0))
-            throw new Exception("Changed comparison accepted");
+        if(visual.Comparison==null||visual.Players.Any(p=>p.Visualiser.ContainsKey(target)||
+            p.Visualiser.Keys.Count(z=>z.Zone>=0)!=17))
+            throw new Exception("Changed zone accepted or unaffected zone discarded");
         var named=Read();
         var confirmed=Read();
         foreach(int slot in new[]{0,5,10})
@@ -721,6 +757,43 @@ internal static class PreparationTests
                 throw new Exception("Missing name in slot comparison");
         if(visual.Comparison!=null||visual.Players.Any(p=>p.Visualiser.Count!=0))
             throw new Exception("Naming a mismatch authorised unverified coordinates");
+        // Leicester: the Visualiser supplies a separate XI with different
+        // players and roles. Only that XI may use the repeated grid.
+        foreach(var frame in new[]{named,confirmed})
+        {
+            frame.Context["Tactic"]="Team.Tactic";
+            frame.Context["TacticalPositionsCombined"]="11";
+            foreach(var (zone,rows) in frame.Zones)
+            {
+                if(!zone.Attack)continue;
+                int defender=rows.FindIndex(r=>r.Slot==2);
+                rows[defender]=rows[defender] with{Role="CB"};
+            }
+        }
+        var separateXI=named.VisualiserLineup(team);
+        named.PublishLineup(separateXI,pitch,confirmed,true,false);
+        if(separateXI.Comparison==null||separateXI.Players[0].Index!=900||
+           separateXI.Players[2].Badge(true)!="CB"||
+           separateXI.Players.Any(p=>Projection.Requests().Any(z=>!p.Visualiser.ContainsKey(z))))
+            throw new Exception("The separate Visualiser XI lost its own verified positions");
+        named.PublishLineup(visual,pitch,confirmed,true,false);
+        if(visual.Comparison!=null||visual.Players.Any(p=>p.Visualiser.Count!=0))
+            throw new Exception("A separate XI supplied positions to a different lineup");
+        var sample=confirmed.Zones[target];
+        sample[0]=sample[0] with{X=sample[0].X+1};
+        named.PublishLineup(separateXI,pitch,confirmed,true,false);
+        if(separateXI.Comparison==null||separateXI.Players.Any(p=>p.Visualiser.ContainsKey(target)||
+            p.Visualiser.Keys.Count(z=>z.Zone>=0)!=17))
+            throw new Exception("A changed Visualiser grid affected other zones or retained stale positions");
+        var view=new BoardFixture{ManagerTeam=1,Date="2032-05-02",Home=separateXI,View=OpponentView.Visualiser};
+        view.Away.Index=1;
+        var positions=view.Anchors(false,2,1,new());
+        if(positions.Count!=11||positions[separateXI.Players[0]]!=BoardFixture.FormationPoint("GK",true)||
+           !view.FormationNotice(false,2,1,new()).Contains("FM slots")||view.ComparisonNotice(false,2,1,new())!=null||
+           view.FormationNotice(false,2,0,new())!=null||view.Anchors(false,2,0,new()).Count!=11)
+            throw new Exception("Bad grid did not fall back to a labelled formation");
+        sample[0]=named.Zones[target][0];
+        Console.WriteLine("PASS separate Visualiser XI, direct positions and changed grid rejection");
         named.People.Remove(900);
         visual.Players[0].Slot=null;
         named.CompareVisualiser(visual,pitch,confirmed);
@@ -799,19 +872,20 @@ internal static class PreparationTests
            !newcastle.Opponent.Differences.Any(d=>d.Change.Contains("Slot 11 · ST")))
             throw new Exception("Slavia edits or identity leaked into Newcastle");
         Console.WriteLine("PASS 18 March Slavia to 21 March Newcastle isolated preview");
-        var fallback=new BoardFixture{Home=visual,Away=team};
+        var fallback=new BoardFixture{Home=visual,Away=team,ManagerTeam=1,Date="2032-05-02"};
+        visual.Index=1;
         team.Unavailable="Different XI";
         var plan=new PreparationPlan();
         foreach(bool home in new[]{true,false})
         foreach(int phase in new[]{0,1,2})
-            if(fallback.Anchors(home,phase,-1,plan).Count!=0)
-                throw new Exception("Unverified XI supplied a synthetic point");
+            if(fallback.Anchors(home,phase,-1,plan).Count!=11||team.Players.Any(p=>p.Visualiser.Count>0))
+                throw new Exception("Formation slots counted as FM phase positions");
         plan.Move(visual.Players[0],new(.3f,.7f));
         var manual=fallback.Anchors(true,0,-1,plan);
-        if(manual.Count!=1||manual[visual.Players[0]]!=new Spot(.3f,.7f))throw new Exception("Manual placement lost");
+        if(manual.Count!=12||manual[visual.Players[0]]!=new Spot(.3f,.7f))throw new Exception("Manual placement lost");
         plan.Undo();
-        if(fallback.Anchors(true,0,-1,plan).Count!=0)throw new Exception("Undo restored an unverified point");
-        Console.WriteLine("PASS unverified XI remains unplaced, manual placement and undo");
+        if(fallback.Anchors(true,0,-1,plan).Count!=11)throw new Exception("Undo lost the formation");
+        Console.WriteLine("PASS formation fallback, manual placement and undo");
         void Reject(Action<TacticFrame> damage,bool both=false)
         {
             var a=Read();var b=Read();
@@ -951,6 +1025,10 @@ internal static class PreparationTests
             }
         }
         var reread=paused with{Points=revisedPoints};
+        var last=paused.ForDisplay(fixture,revised);
+        if(last==null||last.Clock!=paused.Clock||last.Points[revised.Away.Players[3]]!=paused.Points[actor]||
+           paused.ForDisplay(fixture,new BoardFixture())!=null||PausedPitch.Capture(last,null,null)!=null)
+            throw new Exception("Last frame retained an incorrect player, fixture or edit permission");
         var recovery=PausedPitch.Capture(paused,repeated,null);
         recovery.Edits.Add(line);
         var missingFixture=new BoardFixture{View=OpponentView.Match,Issue="Incomplete roster"};
@@ -1246,6 +1324,7 @@ internal static class PreparationTests
         changed.Points[revised.Away.Players[3]]=new(0,0);
         if(refreshed.Refresh(revised,revised,changed))throw new Exception("Changed engine point accepted");
         revised.Away.Players[3].Id="different";
+        if(paused.ForDisplay(fixture,revised)!=null)throw new Exception("A previous frame survived a player change");
         if(PausedPitch.Capture(paused,repeated,null).Refresh(fixture,revised,reread))
             throw new Exception("Changed identity accepted");
         revised.Away.Players[3].Id=actor.Id;

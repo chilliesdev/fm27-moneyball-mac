@@ -10,9 +10,19 @@ internal sealed partial class ScoutPage
 {
     internal static TextElement BodyFont, SubtitleFont;
 
-    private static void Font(TextElement label,TextElement sample)
+    private static void Font(VisualElement label,TextElement sample)
     {
-        if(sample!=null) label.style.unityFontDefinition=new StyleFontDefinition(sample.resolvedStyle.unityFontDefinition);
+        // FM applies Text Scaling to its font assets. Share the live asset
+        // so Unity applies the game's scale once, including in match views
+        // where the career navigation samples may be absent.
+        var font=sample?.resolvedStyle.unityFontDefinition;
+        if(font?.fontAsset==null)
+        {
+            var primary=FM.UI.FontManager.Instance?.PrimaryFont;
+            if(primary!=null)font=FontDefinition.FromSDFFont(primary);
+        }
+        // FontDefinition's Unity equality operator requires two native objects.
+        if(font is not null)label.style.unityFontDefinition=new StyleFontDefinition(font);
     }
 
     private readonly System.Collections.Generic.List<(SI.UI.Image image,Label fallback)> _images=new();

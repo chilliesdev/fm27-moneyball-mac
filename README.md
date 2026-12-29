@@ -190,22 +190,22 @@ In FM27, select **Tactics → Match Preparation** or **MONEYBALL → Match Prepa
 
 Before kickoff the board reads the managed club's next match directly from FM27. It needs no save import. The home team attacks to the right. Use the lineup menu next to **Refresh** to change the opponent lineup. Each option shows its source. An asterisk marks a board number when FM has no shirt number. A dash means unavailable.
 
-- **Opponent XI** opens on **Opposition Report** when FM supplies a valid report. It shows FM’s predicted starters against your team. The matchday lineup can change. If the report is unavailable, the board shows **Fixture XI** when supplied, otherwise **Projected XI**.
+- **Opponent XI** uses **Fixture XI** once FM supplies the match lineup. Before that, it uses the first complete source in this order. **Opposition Report**, **Projected XI**, **Visualiser XI**, then **Last XI**. **Estimated XI** uses the squad when all four are incomplete.
 - Select **Tactical data** in the opponent panel for FM’s expected formation, style and instructions. These describe the scouting report, including during a match.
 - **Projected XI** keeps FM’s own projected starters, positions and roles. Amber badges in the lineup flag an FM role that conflicts with its slot menu. No other role replaces it.
-- **Visualiser XI** lists the people and roles returned by FM’s Visualiser. It must pass the same independent checks against the fixture tactic as every other lineup before any points appear.
+- **Visualiser XI** lists the people and roles returned by FM’s Visualiser. Its own positions need two matching reads for each zone. A separate tactic is labelled on the board.
 - **Last XI** reads the previous match’s starting tactic. The eleven player IDs must match FM’s starting lineup. Substitutes are excluded. Each lineup keeps separate moves and drawings. Existing edits remain under **Projected XI** or **Visualiser XI**. An **!** marks an unplaced player. Select the player to see any role conflict and the roles available in FM.
 - During a match, open **Tactics → Match Preparation → Live pitch**. The board reads both teams and the ball from FM’s current match frame. Arrows show the direction of attack. The role selector changes the labels for both sides. It does not change play or infer possession.
-- Pause for a stable frame. During a replay or a lineup change, the pitch clears until FM confirms a current frame and both on-field lists. **Refresh** reads the lineup again. The panel includes reported red cards.
+- Pause for a stable frame. During a replay or a delay, **Last confirmed** shows the previous frame and its match time. A change of players or red cards replaces it with the current formation until FM verifies the new frame. **Refresh** keeps the lineup visible while it updates.
 - Pause **Live pitch** and select **Tactics board**. The board copies both teams, the ball and the direction of play at the displayed engine time. Drag players and draw on that frame. The ball stays fixed. **Reset frame** clears the moves and drawings. **Undo** can reverse a reset.
 - You can switch views during the same pause. The board keeps these edits in memory until play resumes, the frame changes, you refresh or you close the board. Phase preview keeps its own plans.
-- Select **Phase preview** for [verified Visualiser positions](docs/match-preparation.md), manual moves and drawings. This is also the pre-match view. If FM cannot verify a lineup, roles, instructions or a zone, the affected team stays unplaced. Live pitch and the preview keep separate positions.
+- Select **Phase preview** for [verified Visualiser positions](docs/match-preparation.md), manual moves and drawings. This is also the pre-match view. **Formation view** keeps the selected opponent XI on the pitch when the zone lacks verified positions. Live pitch and the preview keep separate positions.
 - Select **In Possession** or **Out of Possession** for your club. **Build-up**, **Progression** (middle third) and **Final Third** pair with **High Press**, **Mid Block** and **Low Block** for the defending team. **Overview** removes the third highlight.
 - Select **Zones** and click a pitch square to set the ball zone. Both teams move. Select **Whole third** or the same phase to return. On small screens, the grid icon selects a zone.
 - **Names** and **Roles** switch each label independently. Turn both off to leave just team colours and numbers. The panel icon beside **Zones** hides or shows the lineups. Small windows use team tabs.
 - Select a player on the pitch or in **Starting XI** to see both roles, available traits and season statistics. In career Tactics, use **Open profile** for the full FM27 player page. Use FM’s Back arrow to return. **Lineups** closes the player details.
 - **Absentees & doubts** shows FM’s team news for this fixture. A missing report is marked unavailable. A player who appears in the previous match can be unavailable for the next one.
-- **FM** counts direct Visualiser positions. Select a player to see the source. Moves and drawings stay in your plan. Reset shape removes manual moves. A missing position stays unavailable.
+- Select a player to see the position source. **Formation view** stays fixed when the ball moves. **Estimated slots** identifies positions filled from the squad or an open formation slot. Reset shape removes manual moves.
 - **Unplaced** lists players with no verified point. Drag a name from the strip onto the pitch to place it manually. **Moved** counts edits. When labels overlap, a line connects the label to the actual position.
 - In **Move**, select a marker to see the player’s profile. Drag it to move. Clicking empty space does nothing.
 - Select **Pass**, **Run**, **Curve** or **Line**, choose a colour and drag on the pitch or click two points. **Erase** removes the drawing you select. **Undo** reverses the last edit on this board.
@@ -217,7 +217,7 @@ Select **×** or press **Escape** to return to FM27. If the lineup menu is open,
 
 FM27 supplies a role and position for each possession state. The board requests all nine ball zones for each state. A whole third uses its central zone. Overview uses the middle zone. FM must supply the stadium pitch length and width in metres. Before Team News, the opposition is a prediction. From Team News onward, the board requires the current match tactic and on-field players.
 
-FM27 27.2.1 lists 40 attacking roles and 39 defensive roles in its active role catalogue. Available roles depend on the slot and the formation. See the [Football Manager Visualiser guide](https://www.footballmanager.com/fm26/features/possession-out-possession-fm26s-new-tactical-evolution) for the nine zones and the separate roles. The board gets every default coordinate from the game.
+FM27 27.2.1 lists 40 attacking roles and 39 defensive roles in its active role catalogue. Available roles depend on the slot and the formation. See the [Football Manager Visualiser guide](https://www.footballmanager.com/fm26/features/possession-out-possession-fm26s-new-tactical-evolution) for the nine zones and the separate roles. The formation diagram uses 24 measured FM slot centres.
 
 ### Controls
 
