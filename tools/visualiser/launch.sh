@@ -8,6 +8,10 @@ case "$#" in
     *) echo "Usage: bash tools/visualiser/launch.sh /absolute/test.fm [--responsive]" >&2; exit 2 ;;
 esac
 test -f "$1"
+guard="$(cd "$(dirname "$0")" && pwd)/launch_guard.py"
+if [[ "${FM27_QA_LAUNCH_PID:-}" != "$$" ]]; then
+    exec python3 "$guard" "$0" "$@"
+fi
 if [[ "$mode" == --responsive ]]; then
     width=1152 height=720
 else
@@ -63,6 +67,7 @@ sed -i '' '/^# --- 4)/i\
 grep -q 'exit 74' "$Q/run_fm27_bepinex.sh"
 python3 tools/visualiser/build.py
 cp "$Q/staging/MatchQA.dll" "$Q/BepInEx/plugins/"
+python3 "$guard" --recheck
 defaults export com.SportsInteractive.FootballManager27 "$Q/original.plist"
 defaults import com.moneyball.auto44 "$Q/original.plist"
 export FM27_GAME="$GAME" CFFIXED_USER_HOME="$Q/home" HOME="$Q/home" TMPDIR="$Q/data/Temporary"
