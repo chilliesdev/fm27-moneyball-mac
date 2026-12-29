@@ -4,6 +4,12 @@ Open **Tactics → Match Preparation**. Before kickoff, you can also open it fro
 
 Match Preparation stays visible and dimmed behind FM dialogs. To return to the board, select **Cancel** if FM asks whether to save before quitting. Select **No** if FM only asks whether to quit. A drag still in progress is cancelled. Completed edits remain subject to the same pause and fixture checks.
 
+## Board controls
+
+Home players use blue. Away players use red. The same colour identifies a player’s number, name and role on the pitch. A yellow outline marks the selected player. Amber role text warns of a slot conflict.
+
+Hover over a tool for help. The name card and formation icons switch names and roles on or off independently. The grid selects a ball zone. The panel icon hides or shows the lineups. In player details, the arrow returns to the lineup and the person icon opens the FM profile when available.
+
 ## Live pitch
 
 In Match Tactics, **Live pitch** shows the current match engine frame. The reader checks both teams against the match panel and links the on-field player references to the engine entities by unique player ID. A sent-off player can still have an entity. Only the confirmed on-field list supplies markers. The ball and each active player must agree with FM’s 2D positions after the game converts the engine coordinates to pitch coordinates. Both teams use the same pitch axes. The direction indicator follows FM when the teams change ends.
@@ -31,11 +37,11 @@ The Visualiser accepts a native tactic, pitch length and width, ball X and Y and
 
 Each request uses a fresh tactic handle for all instructions and positions. The board repeats the read and checks for the same context and identical points by player. It checks the echoed ball, pitch boundaries, person, selection index, sided position and role for every player in all 18 grids.
 
-Each ball zone needs two matching reads for every player. A bad point affects that zone alone. **FM Visualiser · separate tactic** identifies positions from the separate Visualiser XI. Select **Show slot differences** to inspect the changes.
+Each ball zone needs two matching reads for every player. A bad point affects that zone alone. **FM Visualiser · separate tactic** identifies positions from the separate Visualiser XI. Select the **ⓘ** on a team card to see lineup details and any differences in players or roles. This keeps the current lineup. To switch to FM’s separate lineup, select **Visualiser XI** in the opponent menu above the pitch.
 
 When a zone lacks verified points, **Formation view** uses the selected opponent XI and FM’s measured formation slots. The shape stays fixed as the ball moves. **Estimated slots** identifies missing assignments filled from player positions or open slots. The formation never contributes to the verified zone count.
 
-**Updating** keeps the previous lineup visible while FM refreshes the same fixture. Before kickoff, the default order is Fixture XI, Opposition Report, Projected XI, Visualiser XI and Last XI. When all are incomplete, **Estimated XI** uses the opponent’s squad, known injuries, best positions, recent starters and minutes. An open slot means FM supplied too few names.
+An amber dot inside **Refresh** means FM is updating the lineup. The current lineup stays visible. Background checks that finish within half a second show no dot. Before kickoff, the default order is Fixture XI, Opposition Report, Projected XI, Visualiser XI and Last XI. When all are incomplete, **Estimated XI** uses the opponent’s squad, known injuries, best positions, recent starters and minutes. An open slot means FM supplied too few names.
 
 Drag a player or select **Place on pitch** in their details and choose a point. Manual placements are labelled separately. A move made before FM supplies a unique ID stays with that player object for this session. If a saved point could come from the former diagram, place that player again to confirm it. Each lineup, phase, lane and possession has a separate plan. The selected phase follows lineup changes and reopens with the fixture. Undo history lasts until the board closes. Reset shape keeps drawings.
 

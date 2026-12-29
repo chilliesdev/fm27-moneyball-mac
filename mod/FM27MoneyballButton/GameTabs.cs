@@ -332,7 +332,6 @@ internal sealed partial class GameTabs : IDisposable
         if(selectionTitle!=null&&report==null)person=0;
         if(playerReport||person>0)prep=null;
         PreparationEntry(prep,selectionTitle);
-        if(_boardButton!=null&&_prepHost?.name is "TacticalPlannerTool" or "FullScreenTeamSelection")ScoutPage.SecondaryStyle(_boardButton,_board!=null);
         if(title==null) return;
         if(_body?.Pointer!=body?.Pointer || _report?.Pointer!=report?.Pointer) Close();
         _body=body;
@@ -355,7 +354,7 @@ internal sealed partial class GameTabs : IDisposable
         ScoutPage.BodyFont=title.Q<VisualElement>("SearchButton")?.Q<TextElement>()??
             title.Q<VisualElement>("SecondaryTabsList")?.Q<TextElement>();
         ScoutPage.SubtitleFont=title.Q<TextElement>("MainTabText")??ScoutPage.BodyFont;
-        if(sample!=null&&_mainTab!=null) ScoutPage.MatchNav(_mainTab,sample,_page!=null&&!_playerPage);
+        if(sample!=null)ScoutPage.MatchNav(_mainTab,sample);
         var header=report?.name=="PlayerReport"
             ?report.Q<VisualElement>("ReportHeader")??report.Q<VisualElement>("PersonPicture")
             :null;
@@ -383,8 +382,8 @@ internal sealed partial class GameTabs : IDisposable
             nav.Add(_playerTab);
         }
         if(nav==null && _playerTab!=null){_playerTab.RemoveFromHierarchy();_playerTab=null;}
-        if(_playerTab!=null)ScoutPage.SecondaryStyle(_playerTab,_playerPage);
         TrackNavigation();
+        SyncTabs();
         var logo=title.Q<VisualElement>("ClubImage")?.TryCast<SI.UI.Image>()?.m_imageAddressableID;
         if(logo?.StartsWith("club_")==true) _club=logo[5..];
         var before=_feed.Date;
@@ -400,6 +399,7 @@ internal sealed partial class GameTabs : IDisposable
         _page?.Dispose();
         _page=null;
         _playerPage=false;
+        SyncTabs();
         _revision++;
     }
     private void Toggle(bool player)
@@ -419,6 +419,7 @@ internal sealed partial class GameTabs : IDisposable
 
         _page=new ScoutPage(slot,state,Refresh,Close,Profile,player,_title.Q<VisualElement>("SecondaryNavigationBar"));
         _page.OpenPreparation=OpenBoard;
+        SyncTabs();
         Refresh();
     }
     public void Dispose(){Close();_worker.Dispose();}

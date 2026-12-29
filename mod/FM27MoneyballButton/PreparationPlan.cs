@@ -455,6 +455,27 @@ internal sealed partial class BoardTeam
     internal readonly List<BoardPlayer> Players=new();
     internal string LineupIssue;
 
+    internal string CardSummary()
+    {
+        int named=Players.Count(p=>!p.Vacant);
+        string source=OnPitch?$"Match XI · {named} players":Estimated?"Estimated XI":Source switch
+        {
+            "FM report · predicted"=>"Predicted XI",
+            "FM projected XI"=>"Projected XI",
+            "FM Visualiser XI"=>"Visualiser XI",
+            "Previous match · starters" or "Previous starters"=>"Last XI",
+            _=>Source
+        };
+        if(!OnPitch&&named<11)source+=$" · {named}/11";
+        return string.IsNullOrWhiteSpace(Formation)?source:source+" · "+Formation;
+    }
+
+    internal static string CardChanges(int moved,int unplaced)
+    {
+        if(moved==0)return unplaced==0?null:$"{unplaced} unplaced";
+        return unplaced==0?$"{moved} moved":$"{moved} moved · {unplaced} unplaced";
+    }
+
     // Count the original FM rows. A fixture XI has no substitute rows;
     // the previous-match participant list can legitimately include them.
     internal static bool ReadLineup(IEnumerable<int> rows,List<int> players,bool fixture)
@@ -869,6 +890,33 @@ internal sealed class TacticFrame
         team.Comparison=points.Count==players.Count*18?"FM Visualiser · separate tactic":"FM Visualiser · verified zones";
         foreach(var (player,zone,row) in points)
             player.ProjectPosition(zone,pitch.Normalize(row.X,row.Y).Value);
+    }
+}
+
+// Keep refresh safety checks immediate. Delay only the visual cue so fast
+// background reads finish without flashing the toolbar.
+internal struct PreparationRefresh
+{
+    internal bool Pending {get;private set;}
+    internal bool Visible {get;private set;}
+    private float _due;
+
+    // Return true only when the icon needs repainting.
+    internal bool Set(bool pending,float now,bool background=false)
+    {
+        if(pending&&!Pending)_due=now+.5f;
+        Pending=pending;
+        if(pending&&background)return Tick(now);
+        if(Visible==pending)return false;
+        Visible=pending;
+        return true;
+    }
+
+    internal bool Tick(float now)
+    {
+        if(!Pending||Visible||now<_due)return false;
+        Visible=true;
+        return true;
     }
 }
 

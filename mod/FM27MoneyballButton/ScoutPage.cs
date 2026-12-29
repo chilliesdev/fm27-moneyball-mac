@@ -286,36 +286,6 @@ internal sealed partial class ScoutPage : IDisposable
         host.Add(b);
         return b;
     }
-    internal static Button Nav(string label,Action click,bool main)
-    {
-        var b=Button(label,click,false,main?31:24,true);
-        var s=b.style;
-        s.alignSelf=Align.Center;
-        Border(b,0,Clear,0);
-        // Reserve equal space above and below so the active underline
-        // never shifts the baseline relative to FM's own buttons.
-        s.borderTopWidth=s.borderBottomWidth=main?3:2;
-        s.fontSize=14;
-        s.marginTop=s.marginBottom=0;
-        s.marginLeft=s.marginRight=2;
-        s.paddingLeft=s.paddingRight=main?4:7;
-        if(!main)SecondaryStyle(b,false);
-        return b;
-    }
-    internal static void SecondaryStyle(Button tab,bool selected)
-    {
-        tab.style.color=new StyleColor(selected?Color.white:new Color(.81f,.82f,.86f));
-        tab.style.borderBottomColor=new StyleColor(selected?Color.white:Clear);
-    }
-    internal static void MatchNav(Button tab,TextElement sample,bool active)
-    {
-        _navSample=sample;
-        var r=sample.resolvedStyle;
-        tab.style.unityFontDefinition=new StyleFontDefinition(r.unityFontDefinition);
-        tab.style.fontSize=r.fontSize;
-        tab.style.color=new StyleColor(r.color);
-        tab.style.borderBottomColor=new StyleColor(active?r.color:Clear);
-    }
     private static ScrollView Scroll(VisualElement host)
     {
         // FM panels can lack Unity’s default text settings for wheel events.
@@ -515,7 +485,7 @@ internal sealed partial class ScoutPage : IDisposable
             foreach(var key in new[]{"Squad","Search"}.Concat(data.Items("groups").Select(v=>v.ToString())).Append("Shortlist"))
             {
                 var b=Nav(key=="Search"?"Player Search":key.Replace('_','/'),()=>Group(key),false);
-                SecondaryStyle(b,State.Group==key);
+                TabStyle(b,false,State.Group==key);
                 _navigation.Add(b);
             }
         }

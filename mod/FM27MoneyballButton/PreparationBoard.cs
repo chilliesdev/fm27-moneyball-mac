@@ -44,8 +44,8 @@ internal sealed partial class ScoutPage
         private Label _frameHint;
         private LivePitch _shown;
         private LivePitch _lastConfirmed;
-        private Label _updateStatus;
-        private bool _updating;
+        private VisualElement _refreshGlyph;
+        private PreparationRefresh _refresh;
         private PausedPitch _pause;
         private readonly BoardGesture _gesture=new();
         private bool _gestureAnchor;
@@ -56,7 +56,7 @@ internal sealed partial class ScoutPage
             if(_mode==next)return;
             if(next==BoardMode.Board)
             {
-                if(_updating)return;
+                if(_refresh.Pending)return;
                 var current=_reader.Read(_fixture,RosterReady,out var reason);
                 if(_pause?.AwaitingFixture==true)return;
                 if(current==null&&_pause!=null&&_reader.Paused!=false&&!_reader.ChangedFrame)
@@ -92,6 +92,8 @@ internal sealed partial class ScoutPage
         private float _started;
         internal void TickLive(PreparationProgress progress)
         {
+            if(_refresh.Pending&&!_refresh.Visible&&_refresh.Tick(Time.unscaledTime))_refreshGlyph?.MarkDirtyRepaint();
+            ShowToolHint();
             if(_loading)
             {
                 int elapsed=(int)(Time.unscaledTime-_started);
@@ -163,7 +165,7 @@ internal sealed partial class ScoutPage
                 return;
             }
             ResumePause();
-            bool editable=frame?.CanFreeze==true&&!_updating&&!WaitingForFixture&&(_engine||_pause?.Verified==true);
+            bool editable=frame?.CanFreeze==true&&!_refresh.Pending&&!WaitingForFixture&&(_engine||_pause?.Verified==true);
             if(_editFrame.enabledSelf!=editable)_editFrame.SetEnabled(editable);
             LivePitch.ApplySample(_pause,frame,reason,ref _shown,_live?_applyLive:null);
         }
@@ -179,7 +181,7 @@ internal sealed partial class ScoutPage
         internal void UpdateMinute(string time)
         {
             Updating(false);
-            if(_engine||_fixture?.Live!=true||_matchClock==null)return;
+            if(_engine||_fixture?.Live!=true||_matchClock==null||_fixture.Minute==time)return;
             _fixture.Minute=time;
             _matchClock.text="Match XI · "+(time??"Live");
         }
@@ -276,6 +278,7 @@ internal sealed partial class ScoutPage
             _suspended=blocked;
             if(blocked)
             {
+                HideToolHint();
                 var panel=_root.panel;
                 var capture=PointerCaptureHelper.GetCapturingElement(panel,PointerId.mousePointerId)?.TryCast<VisualElement>();
                 if(capture!=null&&_root.Contains(capture))
@@ -300,13 +303,11 @@ internal sealed partial class ScoutPage
             return blocked;
         }
         internal bool Attached=>_root.panel!=null;
-        internal void Close(){StopLive();_frame.RemoveFromHierarchy();}
-        internal void Updating(bool pending)
+        internal void Close(){HideToolHint();StopLive();_frame.RemoveFromHierarchy();}
+        internal void Updating(bool pending,bool background=false)
         {
-            _updating=pending;
-            if(_updateStatus!=null)
-                _updateStatus.style.display=pending?DisplayStyle.Flex:DisplayStyle.None;
-            if(pending&&_live)_editFrame?.SetEnabled(false);
+            if(_refresh.Set(pending,Time.unscaledTime,background))_refreshGlyph?.MarkDirtyRepaint();
+            if(pending&&_live&&_editFrame?.enabledSelf==true)_editFrame.SetEnabled(false);
         }
         internal void Loading()
         {
@@ -315,11 +316,11 @@ internal sealed partial class ScoutPage
                 Updating(true);
                 return;
             }
-            StopLive();_loading=true;HideMenu();_root.Clear();
+            StopLive();_loading=true;_refreshGlyph=null;HideToolHint();HideMenu();_root.Clear();
             var row=Row(_root,54);
             _progress=Text(row,"Reading tactics from FM27…",18,Color.white);
             _started=Time.unscaledTime;
-            Control(row,"Close",_close);
+            Control(row,"",_close,icon:"Close",tip:"Close Match Preparation (Esc)");
         }
         internal bool Show(BoardFixture fixture,bool background=false)
         {
@@ -419,16 +420,7 @@ internal sealed partial class ScoutPage
         private bool Ours=>_home==(_fixture.Home.Index==_fixture.ManagerTeam);
         private static string Phase(int phase,bool attacking)=>phase<0?"Overview":
             (attacking?new[]{"Build-up","Progression","Final Third"}:new[]{"High Press","Mid Block","Low Block"})[phase];
-        private static Color BadgeColor(string position)=>position switch
-        {
-            "GK"=>new(.25f,.24f,.36f),
-            "DL" or "DR" or "DC"=>new(.015f,.445f,.435f),
-            "DM" or "WBL" or "WBR"=>new(.06f,.43f,.25f),
-            "ML" or "MR" or "MC"=>new(.04f,.22f,.46f),
-            "AML" or "AMR" or "AMC"=>new(.37f,.07f,.48f),
-            "ST" or "STR" or "STL"=>new(.55f,.07f,.35f),
-            _=>new(.23f,.25f,.29f)
-        };
+        private static Color TeamColor(bool home)=>home?Blue:Red;
         private void Pitch(VisualElement pitch)
         {
             const float nameSize=14;
@@ -441,17 +433,18 @@ internal sealed partial class ScoutPage
                 if(!_live&&!positions.ContainsKey(player))continue;
                 bool home=team==_fixture.Home,attack=Attack(home);
                 var number=PlotLabel(pitch,player.Vacant?"?":player.Number??(_engine?"—":(team.Players.IndexOf(player)+1)+"*"),Color.white,13);
-                number.style.backgroundColor=new StyleColor(home?Blue:Red);
+                var color=TeamColor(home);
+                Fill(number,color);
                 Border(number,1,Hairline,6);
                 number.style.borderBottomLeftRadius=number.style.borderBottomRightRadius=number.style.borderTopRightRadius=0;
                 number.style.unityFontStyleAndWeight=FontStyle.Bold;
                 var role=PlotLabel(pitch,player.RoleLabel(attack),player.RoleConflict(attack)!=null?Amber:Color.white,14);
-                role.style.backgroundColor=new StyleColor(BadgeColor(player.Position(attack)));
+                Fill(role,color);
                 Border(role,1,Hairline,6);
                 role.style.borderBottomLeftRadius=role.style.borderBottomRightRadius=role.style.borderTopLeftRadius=0;
                 role.style.unityFontStyleAndWeight=FontStyle.Bold;
                 var name=PlotLabel(pitch,player.Caption,Color.white,nameSize);
-                Fill(name,new(.015f,.03f,.04f,.94f));
+                Fill(name,color);
                 Border(name,1,Hairline,6);
                 name.style.borderTopLeftRadius=name.style.borderTopRightRadius=0;
                 if(_live)number.style.display=role.style.display=name.style.display=DisplayStyle.None;
@@ -516,8 +509,6 @@ internal sealed partial class ScoutPage
                             0,VisualElement.MeasureMode.Undefined).x;
                         if(measured>nameWidth-6)name.style.fontSize=Math.Max(12,nameSize*(nameWidth-7)/measured);
                     }
-                    Fill(name,p==_selected?new(.14f,.11f,.02f):marker.Stacked?new(.015f,.03f,.04f,.94f):
-                        _fixture.Home.Players.Contains(p)?Blue:Red);
                     var edge=new StyleColor(p==_selected?Inks[1]:Hairline);
                     foreach(var label in new[]{name,number,role})
                         label.style.borderLeftColor=label.style.borderRightColor=label.style.borderTopColor=label.style.borderBottomColor=edge;
@@ -556,7 +547,7 @@ internal sealed partial class ScoutPage
                 foreach(var (player,origin) in positions)
                 {
                     var at=Pixel(origin);
-                    var color=_fixture.Home.Players.Contains(player)?Blue:Red;
+                    var color=TeamColor(_fixture.Home.Players.Contains(player));
                     if(captions.TryGetValue(player,out var location))
                     {
                         var badge=Pixel(location);

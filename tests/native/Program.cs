@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using FM27MoneyballButton;
 
+TabHighlightTests.Run();
 PreparationTests.Run();
 if(args.Length==1&&args[0]=="--preparation")return;
 var cycle=new RefreshCycle();

@@ -6,6 +6,7 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../mod/FM27MoneyballButton/TabHighlight.cs" />
     <Compile Include="../../mod/FM27MoneyballButton/FrameBudget.cs" />
     <Compile Include="../../mod/FM27MoneyballButton/RefreshCycle.cs" />
     <Compile Include="../../mod/FM27MoneyballButton/ScoutState.cs" />

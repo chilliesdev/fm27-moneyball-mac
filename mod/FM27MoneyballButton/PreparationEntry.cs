@@ -42,7 +42,6 @@ internal sealed partial class GameTabs
         }
         if(tabs!=null)
         {
-            _boardButton.style.marginLeft=10;
             tabs.Add(_boardButton);
         }
         else
@@ -76,6 +75,7 @@ internal sealed partial class GameTabs
         _returnBoard=null;
         _board=place.Board;_boardClock=place.Clock;
         _board.Attach(_title.panel.visualTree,BoardInset());
+        SyncTabs();
         ReadBoard();
     }
     private float BoardInset()
@@ -94,6 +94,7 @@ internal sealed partial class GameTabs
         _board=new ScoutPage.PreparationBoard(root,CloseBoard,ReadBoard,_prepHost?.name is "MatchTactics" or "TeamNewsPanel"?null:BoardProfile,BoardInset(),
             _prepHost?.name=="MatchTactics"?new LiveFeed.LivePitchReader(_prepHost):null,
             ()=>{if(!float.IsPositiveInfinity(_nextBoardCheck))ReadBoard(true);});
+        SyncTabs();
         ReadBoard();
     }
     private void ReadBoard()=>ReadBoard(false);
@@ -102,7 +103,7 @@ internal sealed partial class GameTabs
         _boardClock=_feed.Clock;
         var board=_board;
         if(!background)board.Loading();
-        else board.Updating(true);
+        else board.Updating(true,background:true);
         _nextBoardCheck=float.PositiveInfinity;
         try
         {
@@ -136,6 +137,7 @@ internal sealed partial class GameTabs
     {
         _feed.CancelPreparation();
         _board?.Close();_board=null;
+        SyncTabs();
         _displayedContext=null;
     }
 }

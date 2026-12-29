@@ -124,12 +124,9 @@ internal sealed partial class ScoutPage
     }
     internal static void ProfileScore(Button tab,float? score)
     {
-        tab.text="";
-        tab.Clear();
-        tab.style.flexDirection=FlexDirection.Row;
-        tab.style.alignItems=Align.Center;
-        Text(tab,"Moneyball",14,Color.white,89).style.flexShrink=0;
+        tab.Q<Label>("moneyball-tab-score")?.RemoveFromHierarchy();
         var badge=GradeBadge(tab,score);
+        badge.name="moneyball-tab-score";
         badge.style.flexShrink=0;
         badge.style.width=42;
         badge.style.height=18;

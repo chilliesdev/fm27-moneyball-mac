@@ -62,6 +62,7 @@ internal sealed partial class ScoutPage
                                string icon=null,string tip=null,bool segment=false)
         {
             var b=Button(label,()=>{
+                HideToolHint();
                 if(!_editing||_pause?.Verified==true||action==_close||action==_reload)action();
             },false,_layout.ControlHeight,true);
             host.Add(b);
@@ -75,38 +76,68 @@ internal sealed partial class ScoutPage
             if(segment&&host.childCount>1){s.borderLeftWidth=1;s.borderLeftColor=new StyleColor(Hairline);}
             Fill(b,resting);
             s.color=new StyleColor(Color.white);
-            b.tooltip=tip??label;
             if(icon!=null)
             {
-                bool single=label.Length==0;
-                if(single)s.width=Compact?35:32;
-                else
-                {
-                    // Unity suppresses a Button's own text when it has graphic children.
-                    b.text="";
-                    s.paddingLeft=Compact?26:30;
-                    s.justifyContent=Justify.Center;
-                    s.alignItems=Align.Center;
-                    var caption=Copy(b,label,Compact?13:14,Color.white);
-                    caption.style.flexBasis=StyleKeyword.Auto;
-                    caption.style.height=_layout.ControlHeight-2;
-                    caption.style.unityTextAlign=TextAnchor.MiddleCenter;
-                    caption.style.flexGrow=0;
-                    caption.style.marginLeft=caption.style.marginRight=0;
-                }
-                Glyph(b,icon,single?7:Compact?5:8);
+                s.width=_layout.ControlHeight+4;
+                Pad(b,0);
+                Glyph(b,icon);
+                b.name="moneyball-"+icon;
+            }
+            if(icon==null&&(label.Length==0||tip==null))b.tooltip=tip??label;
+            else
+            {
+                // FM runtime panels do not always display Unity tooltips.
+                b.tooltip="";
+                b.RegisterCallback((EventCallback<MouseEnterEvent>)(_=>{
+                    HideToolHint();
+                    _hovered=b;_help=tip??icon;_helpDue=Time.unscaledTime+.32f;
+                }));
+                b.RegisterCallback((EventCallback<MouseLeaveEvent>)(_=>{
+                    if(_hovered==b)HideToolHint();
+                }));
             }
             b.RegisterCallback((EventCallback<MouseEnterEvent>)(_=>Fill(b,active?new(.1f,.58f,.51f):new(1,1,1,.18f))));
             b.RegisterCallback((EventCallback<MouseLeaveEvent>)(_=>Fill(b,resting)));
             return b;
         }
-        private static void Glyph(VisualElement host,string icon,float left)
+        private Button _hovered;
+        private Label _toolHint;
+        private string _help;
+        private float _helpDue;
+        private void HideToolHint()
+        {
+            _hovered=null;
+            _toolHint?.RemoveFromHierarchy();
+            _toolHint=null;
+        }
+        private void ShowToolHint()
+        {
+            if(_hovered==null)return;
+            if(_hovered.panel==null||_verificationNotice!=null){HideToolHint();return;}
+            if(_toolHint!=null||Time.unscaledTime<_helpDue)return;
+            var box=_root.WorldToLocal(_hovered.worldBound);
+            var hint=_toolHint=new Label(_help){pickingMode=PickingMode.Ignore,enableRichText=false};
+            Font(hint,BodyFont);
+            var s=hint.style;
+            s.position=Position.Absolute;
+            s.color=new StyleColor(Color.white);s.fontSize=14;s.whiteSpace=WhiteSpace.Normal;
+            s.maxWidth=Math.Min(300,_root.layout.width-16);
+            if(box.center.x<_root.layout.width/2)s.left=Math.Max(8,box.xMin);
+            else s.right=Math.Max(8,_root.layout.width-box.xMax);
+            if(box.center.y<_root.layout.height/2)s.top=box.yMax+5;
+            else s.bottom=_root.layout.height-box.yMin+5;
+            Pad(hint,10,6);Fill(hint,Night);Border(hint,1,Hairline,5);
+            _root.Add(hint);
+        }
+        private void Glyph(VisualElement host,string icon)
         {
             var v=new VisualElement{pickingMode=PickingMode.Ignore};
-            v.style.position=Position.Absolute;v.style.left=left;
+            v.style.position=Position.Absolute;
+            v.style.left=new StyleLength(Length.Percent(50));v.style.marginLeft=-9;
             v.style.width=v.style.height=18;
             v.style.top=new StyleLength(Length.Percent(50));v.style.marginTop=-9;
             host.Add(v);
+            if(icon=="Refresh")_refreshGlyph=v;
             v.generateVisualContent=(Action<MeshGenerationContext>)(ctx=>{
                 var p=ctx.painter2D;var c=Color.white;
                 void L(float x,float y,float u,float w)=>PathLine(p,c,1.5f,new(x,y),new(u,w));
@@ -116,13 +147,30 @@ internal sealed partial class ScoutPage
                     case "Pass":L(2,16,15,3);Arrow();break;
                     case "Run":L(2,16,5,13);L(7,11,10,8);L(12,6,15,3);Arrow();break;
                     case "Line":L(2,16,16,2);break;
-                    case "Curve":Arc(p,new(15,16),13,180,270,1.5f,c);L(11,0,16,3);L(16,3,12,7);break;
+                    case "Curve":Arc(p,new(15,16),13,180,270,1.5f,c);L(11,1,15,3);L(15,3,12,7);break;
                     case "Erase":L(2,11,11,2);L(11,2,16,7);L(16,7,7,16);L(7,16,2,11);L(6,7,11,12);L(7,16,17,16);break;
                     case "Undo":L(2,6,11,6);L(2,6,6,2);L(2,6,6,10);Arc(p,new(11,11),5,-90,90,1.5f,c);L(11,16,6,16);break;
-                    case "Refresh":Arc(p,new(9,9),6.5f,-50,240,1.5f,c);L(13,1,14,6);L(14,6,9,6);break;
+                    case "Refresh":
+                        Arc(p,new(9,9),6.5f,198,342,1.5f,c);
+                        L(11,6,15.2f,7);L(15.2f,7,16,2.8f);
+                        Arc(p,new(9,9),6.5f,18,162,1.5f,c);
+                        L(7,12,2.8f,11);L(2.8f,11,2,15.2f);
+                        if(_refresh.Visible)Dot(p,new(9,9),2.7f,Amber);
+                        break;
                     case "Close":L(3,3,15,15);L(15,3,3,15);break;
                     case "Back":L(2,9,16,9);L(2,9,8,3);L(2,9,8,15);break;
-                    case "Down":L(3,6,9,12);L(9,12,15,6);break;
+                    case "Info":
+                        Arc(p,new(9,9),7.25f,0,360,1.5f,c);
+                        Dot(p,new(9,5.5f),1.1f,c);L(9,8,9,13);break;
+                    case "Profile":
+                        Arc(p,new(9,5),3,0,360,1.5f,c);
+                        Arc(p,new(9,16),6,180,360,1.5f,c);break;
+                    case "Names":
+                        L(1,3,17,3);L(1,15,17,15);L(1,3,1,15);L(17,3,17,15);
+                        Dot(p,new(5,7),1.6f,c);L(3,11,7,11);L(9,7,15,7);L(9,11,13,11);break;
+                    case "Roles":
+                        L(9,4,9,9);L(4,9,14,9);L(4,9,4,14);L(14,9,14,14);
+                        Dot(p,new(9,4),2.3f,c);Dot(p,new(4,14),2.3f,c);Dot(p,new(14,14),2.3f,c);break;
                     case "Move":L(3,1,4,15);L(3,1,15,9);L(15,9,9,10);L(9,10,13,16);L(4,15,9,10);break;
                     case "Zones":
                         for(int i=1;i<=16;i+=5){L(i,1,i,16);L(1,i,16,i);}
@@ -140,7 +188,7 @@ internal sealed partial class ScoutPage
         {
             OpponentView.Report=>("Opposition Report","FM’s predicted starters against your team"),
             OpponentView.Fixture=>("Fixture XI","Lineup from this fixture"),
-            OpponentView.Visualiser=>("Visualiser XI","FM’s separate Visualiser lineup"),
+            OpponentView.Visualiser=>("Visualiser XI","Use the players and roles from FM’s Visualiser"),
             OpponentView.Previous=>("Last XI","Previous starters, excluding substitutes"),
             OpponentView.Estimated=>("Estimated XI","Squad selection · open slots if names are missing"),
             _=>("Projected XI","FM’s separate projected lineup")
@@ -197,6 +245,7 @@ internal sealed partial class ScoutPage
         private void Render()
         {
             if(_editing&&_pause?.Verified!=true)return;
+            HideToolHint();
             _gesture.Cancel();
             _gestureAnchor=false;
             _verificationNotice=null;
@@ -204,7 +253,7 @@ internal sealed partial class ScoutPage
             _captionNotice=null;
             _comparisonNotice=null;
             _shown=null;_applyLive=null;_refitNames=null;HideMenu();_root.Clear();
-            var head=Row(_root,_layout.Short?44:50);
+            var head=Row(_root,_layout.Short?44:46);
             Fill(head,new(.08f,.36f,.33f));Border(head,1,Hairline,7);
             Pad(head,Compact?6:12);
             if(_reader!=null&&_fixture.Valid)
@@ -219,14 +268,16 @@ internal sealed partial class ScoutPage
             else
             {
                 var logo=new VisualElement();logo.style.width=22;logo.style.height=26;head.Add(logo);
-                Glyph(logo,"Pitch",0);
-                var title=Copy(head,"Match Preparation",Compact?18:20,Color.white,Compact?198:230,true);
+                Glyph(logo,"Pitch");
+                var title=Copy(head,"Match Preparation",Compact?18:20,Color.white,0,true);
+                title.style.flexGrow=0;title.style.flexShrink=0;title.style.flexBasis=StyleKeyword.Auto;
                 Font(title,SubtitleFont??_navSample);
             }
             if(!_fixture.Valid)
             {
                 Copy(head,_fixture.Issue??(_fixture.View==OpponentView.Match?"Current match unavailable.":"Next fixture unavailable in FM27."),15,Subtle);
-                Control(head,"Retry",_reload);Control(head,"Close",_close);
+                Control(head,"",_reload,icon:"Refresh",tip:"Retry reading tactics from FM");
+                Control(head,"",_close,icon:"Close",tip:"Close Match Preparation (Esc)");
                 return;
             }
             if(!_plans.ContainsKey(Key))
@@ -256,8 +307,8 @@ internal sealed partial class ScoutPage
             if(Narrow)Space(head);
             else if(_reader==null||!Compact)Copy(summary,"  "+date,14,Subtle);
             var labels=Strip(head);
-            Control(labels,"Names",()=>{_names=!_names;Render();},_names,tip:"Show player names",segment:true);
-            Control(labels,"Roles",()=>{_roles=!_roles;Render();},_roles,tip:_engine?"Show selected role labels":"Show active roles",segment:true);
+            Control(labels,"",()=>{_names=!_names;Render();},_names,"Names",_names?"Hide player names":"Show player names",true);
+            Control(labels,"",()=>{_roles=!_roles;Render();},_roles,"Roles",_roles?"Hide player roles":"Show player roles",true);
             Break(head,Compact?4:12);
             if(_fixture.Live)
             {
@@ -268,16 +319,12 @@ internal sealed partial class ScoutPage
                 if(!Compact)Copy(head,"Opponent XI",13,Subtle,85);
                 Button source=null;
                 var sourceName=Describe(_fixture.View).Name;
-                source=Control(head,sourceName,()=>SelectLineup(source),tip:"Choose opponent lineup");
+                source=Control(head,sourceName+"  ▾",()=>SelectLineup(source),tip:"Choose opponent lineup");
                 source.style.paddingRight=30;
                 source.style.width=Compact?206:200;
-                Glyph(source,"Down",Compact?181:174);
             }
             Break(head,5);
-            _updateStatus=Copy(head,"Updating…",13,Amber,89,true);
-            _updateStatus.style.display=_updating?DisplayStyle.Flex:DisplayStyle.None;
-            _updateStatus.tooltip="Showing the previous lineup while FM supplies an update.";
-            Control(head,Narrow?"":"Refresh",_reload,icon:"Refresh",tip:"Refresh from FM");
+            Control(head,"",_reload,icon:"Refresh",tip:_pause!=null?"Refresh from FM and clear paused edits":"Refresh from FM. An amber dot means a refresh is in progress.");
             Control(head,"",_close,icon:"Close",tip:"Close Match Preparation (Esc)");
             if(!_engine)
             {
@@ -305,7 +352,7 @@ internal sealed partial class ScoutPage
             var field=new VisualElement();Grow(field);field.style.alignSelf=Align.Stretch;
             Border(field,1,Hairline,8);Fill(field,SurfaceGreen);Pad(field,Compact?5:8);arena.Add(field);
             var bar=Row(field,0,true);
-            bar.style.minHeight=_layout.Short?40:46;
+            bar.style.minHeight=_layout.ControlHeight+8;
             bar.style.alignContent=Align.Center;
             if(_engine)
             {
@@ -342,12 +389,12 @@ internal sealed partial class ScoutPage
                     }
                 }
                 Space(bar);
-                Control(bar,Narrow?"":"Zones",()=>{_tool=_tool=="Zones"?"Move":"Zones";Render();},
-                    _tool=="Zones"||_zone>=0,"Zones","Choose a ball zone on the pitch");
-                if(_zone>=0)Control(bar,Compact?"":"Whole third",()=>{_zone=-1;_tool="Move";SavePhase();Render();},
-                    icon:Compact?"Close":null,tip:"Return to the whole third");
+                Control(bar,"",()=>{_tool=_tool=="Zones"?"Move":"Zones";Render();},
+                    _tool=="Zones"||_zone>=0,"Zones",_tool=="Zones"?"Cancel zone selection":"Choose a ball zone on the pitch");
+                if(_zone>=0)Control(bar,"",()=>{_zone=-1;_tool="Move";SavePhase();Render();},
+                    icon:"Pitch",tip:"Return to the whole third");
             }
-            Control(bar,"",()=>{_collapsed=!_collapsed;Render();},!_collapsed,"Panel",_collapsed?"Show lineups":"Hide side panel");
+            Control(bar,"",()=>{_collapsed=!_collapsed;Render();},!_collapsed,"Panel",_collapsed?"Show lineups":"Hide lineups");
             var surround=new VisualElement();Grow(surround);surround.style.minHeight=0;
             surround.style.alignItems=Align.Center;surround.style.justifyContent=Justify.Center;
             Fill(surround,new(.04f,.195f,.15f));field.Add(surround);
@@ -395,14 +442,14 @@ internal sealed partial class ScoutPage
         private void Tools(VisualElement field)
         {
             var tools=Row(field,0,true);
-            tools.style.minHeight=_layout.Short?39:46;
+            tools.style.minHeight=_layout.ControlHeight+8;
             tools.style.alignContent=Align.Center;
             var modes=Strip(tools);
             foreach(string tool in new[]{"Move","Pass","Run","Curve","Line"})
             {
-                string tip=tool switch{"Pass"=>"Solid pass arrow","Run"=>"Dashed run arrow","Curve"=>"Curved arrow",
-                    "Line"=>"Straight line",_=>"Select or move a player"};
-                Control(modes,Narrow?"":tool,()=>{_tool=tool;Render();},_tool==tool,tool,tip,true);
+                string tip=tool switch{"Pass"=>"Draw a solid pass arrow","Run"=>"Draw a dashed run arrow","Curve"=>"Draw a curved arrow",
+                    "Line"=>"Draw a straight line",_=>"Select or move a player"};
+                Control(modes,"",()=>{_tool=tool;Render();},_tool==tool,tool,tip,true);
             }
             Break(tools,Compact?4:9);
             foreach(int i in Enumerable.Range(0,Inks.Length))
@@ -417,10 +464,10 @@ internal sealed partial class ScoutPage
                 Border(dot,0,Clear,10);Fill(dot,Inks[i]);swatch.Add(dot);
             }
             Break(tools,Compact?4:9);
-            Control(tools,Compact?"":"Erase",()=>{_tool="Erase";Render();},_tool=="Erase","Erase","Erase a drawing");
+            Control(tools,"",()=>{_tool="Erase";Render();},_tool=="Erase","Erase","Erase a drawing");
             Space(tools);
-            _undo=Control(tools,Compact?"":"Undo",()=>{Plan.Undo();Render();Changed();},icon:"Undo",
-                tip:"Undo the last edit in this plan. History clears when the board closes.");
+            _undo=Control(tools,"",()=>{Plan.Undo();Render();Changed();},icon:"Undo",
+                tip:"Undo the last edit in this plan");
             _undo.SetEnabled(Plan.CanUndo);
             _reset=Control(tools,_editing?"Reset frame":"Reset shape",()=>{
                 if(_editing)Plan.ResetFrame();else Plan.ResetShape();

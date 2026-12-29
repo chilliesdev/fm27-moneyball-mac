@@ -221,6 +221,9 @@ internal sealed partial class GameTabs
         {
             if(item.name is "MainNavigationBar" or "SecondaryNavigationBar" or
                 "ManagingClubButtons" or "RightAlignedContainer")break;
+            // Native subtab captions and dropdowns can be plain elements.
+            if(item.ClassListContains(ScoutPage.SecondaryTab+"false")||
+                item.ClassListContains(ScoutPage.PrimaryTab+"false"))return true;
             if(item.TryCast<Button>()!=null || item.name?.EndsWith("Button",StringComparison.Ordinal)==true ||
                 item.name is "ClubImage" or "PlayerName" || item.focusable)return true;
         }

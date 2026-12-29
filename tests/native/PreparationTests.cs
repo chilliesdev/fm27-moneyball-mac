@@ -9,6 +9,21 @@ internal static class PreparationTests
     {
         Engine();
         void Check(bool ok,string reason){if(!ok)throw new Exception(reason);}
+        var card=new BoardTeam{Source="FM report · predicted",Formation="4-3-3 DM Wide"};
+        card.Players.AddRange(Enumerable.Range(1,11).Select(i=>new BoardPlayer(i)));
+        Check(card.CardSummary()=="Predicted XI · 4-3-3 DM Wide","Report card lost its formation");
+        card.Source="Selected XI";card.Formation=null;
+        Check(card.CardSummary()=="Selected XI"&&BoardTeam.CardChanges(0,0)==null,"Redundant complete lineup counts");
+        Check(BoardTeam.CardChanges(1,0)=="1 moved"&&BoardTeam.CardChanges(0,2)=="2 unplaced"&&
+            BoardTeam.CardChanges(1,2)=="1 moved · 2 unplaced","Missing placement changes");
+        card.Players.RemoveAt(10);
+        Check(card.CardSummary()=="Selected XI · 10/11","Incomplete XI hidden");
+        card.OnPitch=true;
+        Check(card.CardSummary()=="Match XI · 10 players","Dismissal treated as an incomplete XI");
+        card.OnPitch=false;card.Estimated=true;
+        card.Players.Add(new(-1){Vacant=true});
+        Check(card.CardSummary()=="Estimated XI · 10/11","Vacant slot counted as a player");
+        Console.WriteLine("PASS compact team cards, partial and estimated lineups, dismissals and placement changes");
         foreach(var viewpoint in Projection.Requests())
         {
             var ball=viewpoint.Ball(viewpoint.Attack);
@@ -440,6 +455,21 @@ internal static class PreparationTests
                 if(p!=q)Check(Math.Abs(a.X-b.X)*w>=marker.Width+marker.Gap-.02||
                     Math.Abs(a.Y-b.Y)*h>=marker.Height+marker.Gap-.02,"Dense Final Third markers touch");
         }
+        var refresh=new PreparationRefresh();
+        Check(!refresh.Set(true,1,background:true)&&refresh.Pending&&!refresh.Visible,
+            "A background check must block editing immediately without flashing");
+        Check(!refresh.Tick(1.49f)&&!refresh.Set(false,1.49f)&&!refresh.Tick(2)&&!refresh.Pending,
+            "A fast check triggered a repaint after completion");
+        Check(!refresh.Set(true,3,background:true)&&!refresh.Set(true,3.4f,background:true)&&
+            refresh.Tick(3.5f)&&refresh.Visible&&!refresh.Tick(4)&&!refresh.Set(true,5,background:true),
+            "Repeated checks reset the delay or kept repainting the icon");
+        Check(refresh.Set(false,6)&&!refresh.Visible&&!refresh.Pending&&!refresh.Set(false,6),
+            "The refresh indicator did not clear exactly once");
+        Check(refresh.Set(true,7)&&refresh.Visible&&refresh.Set(false,8),
+            "Manual refresh must give immediate feedback");
+        Check(!refresh.Set(true,9,background:true)&&refresh.Set(true,9.1f)&&refresh.Visible,
+            "A retained lineup or manual refresh must override the background delay");
+        Console.WriteLine("PASS refresh indicator timing, immediate edit guard and repaint only on visibility changes");
         foreach(var stage in Enum.GetValues<PreparationStage>())
         foreach(int elapsed in new[]{6,11,15})
         {
