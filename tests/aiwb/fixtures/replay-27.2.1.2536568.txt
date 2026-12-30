@@ -1,0 +1,359 @@
+[Info   :AIWB role trace] Role menu Stored list and lookup IP=41 OOP=39. All 79 originals verified.
+[Info   :AIWB role trace] AIWB selector active in isolated client.
+[Info   :AIWB role trace] Role menu AIWB title via native formatter
+[Info   :AIWB role trace] Role menu match assignment slot=4 id=17
+[Info   :AIWB role trace] Role menu match assignment slot=8 id=17
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=185,193 movement=Recycle start=22.30,-23.50 requested=6.80,-10.82 actual=16.00,-17.46 pivot=-10.15 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=185,194 movement=Recycle start=-5.91,-25.57 requested=-6.80,-8.62 actual=-8.93,-13.75 pivot=-9.41 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=193,201 movement=Recycle start=16.00,-17.46 requested=6.80,-2.60 actual=10.43,-8.53 pivot=-5.08 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=194,203 movement=Underlap start=-8.93,-13.75 requested=-13.60,0.00 actual=-11.70,-4.12 pivot=-5.01 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=201,209 movement=WaitBehindWinger start=10.43,-8.53 requested=13.60,-5.08 actual=11.92,-5.71 pivot=-2.27 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=203,211 movement=Recycle start=-11.70,-4.12 requested=-6.80,7.01 actual=-14.41,2.89 pivot=-0.97 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=211,219 movement=Recycle start=-14.41,2.89 requested=-6.80,14.28 actual=-16.93,9.01 pivot=12.96 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=209,220 movement=WaitBehindWinger start=11.92,-5.71 requested=13.60,-2.27 actual=8.64,8.61 pivot=15.05 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=219,227 movement=OfferInPocket start=-16.93,9.01 requested=-13.60,34.50 actual=-14.84,23.02 pivot=27.42 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=220,229 movement=Recycle start=8.64,8.61 requested=6.80,25.82 actual=10.45,19.88 pivot=28.81 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=227,235 movement=OfferInPocket start=-14.84,23.02 requested=-13.60,34.50 actual=-14.94,18.76 pivot=24.65 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=235,243 movement=OfferInPocket start=-14.94,18.76 requested=-13.60,34.50 actual=-15.28,11.82 pivot=19.30 attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=634,642 movement=Recycle start=-30.36,-30.92 requested=-6.80,-24.73 actual=-21.04,-26.49 pivot=-22.66 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=636,646 movement=WaitBehindWinger start=15.89,-25.23 requested=13.60,-25.38 actual=13.63,-23.09 pivot=-19.36 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=642,650 movement=Recycle start=-21.04,-26.49 requested=-6.80,-16.86 actual=-12.48,-16.90 pivot=-17.34 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=646,655 movement=WaitBehindWinger start=13.63,-23.09 requested=13.60,-19.36 actual=13.60,-18.09 pivot=-14.51 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=655,663 movement=WaitBehindWinger start=13.60,-18.09 requested=13.60,-14.51 actual=10.19,-8.40 pivot=-12.02 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=663,674 movement=Recycle start=10.19,-8.40 requested=6.80,1.93 actual=5.53,1.44 pivot=-8.03 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=696,704 movement=CounterPress start=16.68,4.10 requested=20.45,10.95 actual=19.96,-2.29 pivot=-3.98 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=704,712 movement=CounterPress start=19.96,-2.29 requested=21.23,1.19 actual=25.46,-6.85 pivot=-8.27 attack=False
+[Info   :AIWB role trace] Role menu Skipped dynamic reflection probe rendering in the isolated client.
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=321,329 movement=Recycle start=24.97,-21.09 requested=6.80,-12.17 actual=20.95,-18.24 pivot=-20.51 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=324,334 movement=WaitBehindWinger start=-17.81,-20.72 requested=-13.60,-22.11 actual=-14.29,-20.74 pivot=-17.89 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=334,342 movement=WaitBehindWinger start=-14.29,-20.74 requested=-13.60,-17.89 actual=-13.66,-16.63 pivot=-13.64 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=356,364 movement=CounterPress start=9.40,0.33 requested=1.84,-6.75 actual=7.43,-12.37 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=356,364 movement=CounterPress start=-7.27,-10.94 requested=1.84,-6.75 actual=-1.55,-11.73 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=556,564 movement=WaitBehindWinger start=-14.25,-18.78 requested=-13.60,-20.07 actual=-11.49,-16.85 pivot=-14.02 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=556,564 movement=Underlap start=21.28,-18.09 requested=13.60,0.00 actual=18.05,-21.29 pivot=-14.02 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=564,573 movement=Underlap start=-11.49,-16.85 requested=-13.60,0.00 actual=-11.06,-15.73 pivot=-6.72 attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=650,661 movement=Underlap start=-18.43,-26.36 requested=-13.60,0.00 actual=-15.07,-17.52 pivot=-20.57 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=661,672 movement=WaitBehindWinger start=-15.07,-17.52 requested=-13.60,-20.57 actual=-13.86,-16.14 pivot=-14.27 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=666,674 movement=Underlap start=15.82,-16.36 requested=13.60,0.00 actual=14.18,-4.31 pivot=-14.13 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=880,888 movement=CounterPress start=21.45,-7.04 requested=20.58,-9.07 actual=18.56,-16.40 pivot=-22.46 attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=1040,1050 movement=Underlap start=-21.88,-26.77 requested=-13.60,0.00 actual=-20.56,-19.27 pivot=-26.49 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=1050,1059 movement=Underlap start=-20.56,-19.27 requested=-13.60,0.00 actual=-16.10,-6.91 pivot=-12.31 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=1059,1068 movement=OfferInPocket start=-16.10,-6.91 requested=-13.60,34.50 actual=-14.32,9.51 pivot=3.79 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=1509,1517 movement=Underlap start=-19.20,-24.29 requested=-13.60,0.00 actual=-16.14,-11.01 pivot=-17.53 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=1542,1552 movement=Underlap start=16.02,0.71 requested=13.60,8.54 actual=15.84,3.64 pivot=4.90 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=1554,1562 movement=Underlap start=15.84,3.64 requested=13.60,11.86 actual=16.01,8.85 pivot=10.54 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=1588,1596 movement=OfferInPocket start=-20.33,13.15 requested=-13.60,34.50 actual=-16.01,28.33 pivot=13.30 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=1596,1607 movement=OfferInPocket start=-16.01,28.33 requested=-13.60,34.50 actual=-18.73,26.42 pivot=15.92 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2206,2214 movement=Underlap start=4.55,1.69 requested=-13.60,9.67 actual=-2.97,4.91 pivot=3.75 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2214,2224 movement=Underlap start=-2.97,4.91 requested=-13.60,9.75 actual=-9.39,5.52 pivot=4.19 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=2217,2225 movement=Underlap start=26.14,0.42 requested=13.60,11.08 actual=18.96,3.84 pivot=4.03 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2521,2529 movement=OfferInPocket start=6.72,44.26 requested=-13.60,34.50 actual=5.37,48.02 pivot=43.15 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2529,2537 movement=OfferInPocket start=5.37,48.02 requested=-13.60,34.50 actual=5.19,47.80 pivot=39.80 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2537,2545 movement=OfferInPocket start=5.19,47.80 requested=-13.60,34.50 actual=0.72,42.31 pivot=36.65 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2719,2727 movement=OfferInPocket start=-21.27,13.27 requested=-13.60,34.50 actual=-14.68,22.23 pivot=33.22 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2849,2857 movement=OfferInPocket start=6.36,45.20 requested=-13.60,34.50 actual=7.16,44.91 pivot=45.17 attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2989,2998 movement=OfferInPocket start=5.31,46.52 requested=-13.60,34.50 actual=4.57,45.97 pivot=46.16 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=2998,3007 movement=OfferInPocket start=4.57,45.97 requested=-13.60,34.50 actual=4.41,43.37 pivot=43.84 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=3128,3136 movement=OfferInPocket start=4.66,45.26 requested=-13.60,34.50 actual=4.03,47.93 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=3136,3144 movement=CounterPress start=4.03,47.93 requested=-3.78,40.52 actual=-1.25,39.35 pivot=-4.58 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=3601,3609 movement=Underlap start=-28.23,-7.76 requested=-13.60,0.00 actual=-21.37,-6.66 pivot=-8.60 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=3604,3612 movement=Underlap start=10.89,-14.72 requested=13.60,0.00 actual=12.42,-5.33 pivot=-7.41 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=3612,3620 movement=Underlap start=12.42,-5.33 requested=13.60,0.00 actual=13.34,-4.70 pivot=-6.42 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=3672,3680 movement=CounterPress start=-11.84,12.05 requested=-10.83,7.88 actual=-8.48,1.64 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=3680,3688 movement=CounterPress start=-8.48,1.64 requested=-12.38,2.21 actual=-17.05,-7.67 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=4118,4126 movement=Underlap start=-25.44,-10.35 requested=-13.60,0.10 actual=-22.66,-11.32 pivot=-8.24 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=4190,4198 movement=OfferInPocket start=27.67,18.16 requested=13.60,34.50 actual=18.69,25.88 pivot=23.81 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=4326,4334 movement=OfferInPocket start=6.16,45.92 requested=-13.60,34.50 actual=4.43,47.85 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=4907,4915 movement=Underlap start=-22.51,-22.85 requested=-13.60,0.00 actual=-17.84,-10.89 pivot=-17.71 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=4915,4925 movement=Underlap start=-17.84,-10.89 requested=-13.60,0.00 actual=-13.71,-3.80 pivot=-12.14 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=5773,5782 movement=Underlap start=-21.84,-25.16 requested=-13.60,0.00 actual=-17.19,-11.54 pivot=-22.42 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=5782,5792 movement=Underlap start=-17.19,-11.54 requested=-13.60,0.00 actual=-13.79,-0.60 pivot=-11.61 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=5790,5800 movement=Underlap start=19.72,-13.52 requested=13.60,0.00 actual=16.38,-4.13 pivot=-6.77 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=5843,5852 movement=OfferInPocket start=26.46,0.36 requested=13.60,34.50 actual=18.57,7.12 pivot=13.55 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=5887,5895 movement=OfferInPocket start=11.29,28.33 requested=13.60,34.50 actual=11.60,36.58 pivot=28.11 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6428,6437 movement=Underlap start=-20.80,-26.62 requested=-13.60,0.00 actual=-16.85,-12.01 pivot=-18.17 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6437,6448 movement=Underlap start=-16.85,-12.01 requested=-13.60,0.00 actual=-13.80,-0.73 pivot=-15.35 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6448,6458 movement=Underlap start=-13.80,-0.73 requested=-13.60,0.00 actual=-13.60,-4.22 pivot=-9.06 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=6480,6491 movement=OfferInPocket start=8.53,18.61 requested=13.60,34.50 actual=10.11,22.60 pivot=14.46 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6852,6861 movement=OfferInPocket start=-13.40,0.46 requested=-13.60,34.50 actual=-13.37,17.90 pivot=21.21 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6861,6871 movement=OfferInPocket start=-13.37,17.90 requested=-13.60,34.50 actual=-13.31,32.09 pivot=26.40 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6871,6879 movement=OfferInPocket start=-13.31,32.09 requested=-13.60,34.50 actual=-10.45,39.20 pivot=25.19 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6879,6887 movement=OfferInPocket start=-10.45,39.20 requested=-13.60,34.50 actual=-5.75,39.08 pivot=27.86 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=-1 ticks=6887,6895 movement=OfferInPocket start=-5.75,39.08 requested=-13.60,34.50 actual=-9.58,35.82 pivot=29.58 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=6889,6898 movement=OfferInPocket start=8.59,33.30 requested=13.60,34.50 actual=10.18,37.13 pivot=30.68 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=8991,8999 movement=OfferInPocket start=3.21,43.76 requested=13.60,34.50 actual=3.56,37.52 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=9021,9031 movement=Underlap start=14.42,13.35 requested=13.60,6.00 actual=14.81,16.69 pivot=7.89 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=9153,9161 movement=Underlap start=14.85,-27.77 requested=13.60,0.00 actual=11.37,-25.09 pivot=-20.91 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=9186,9194 movement=OfferInPocket start=14.62,-0.30 requested=13.60,34.50 actual=11.54,-1.30 pivot=5.56 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10218,10226 movement=Underlap start=22.43,-23.43 requested=13.60,0.00 actual=18.41,-12.84 pivot=-15.22 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10226,10234 movement=Underlap start=18.41,-12.84 requested=13.60,0.00 actual=14.68,-2.86 pivot=-12.92 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10234,10242 movement=Underlap start=14.68,-2.86 requested=13.60,0.00 actual=13.50,0.10 pivot=-7.93 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10242,10251 movement=Underlap start=13.50,0.10 requested=13.60,0.00 actual=10.59,4.90 pivot=4.43 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10302,10312 movement=OfferInPocket start=5.89,23.47 requested=13.60,34.50 actual=9.35,24.66 pivot=16.40 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10312,10320 movement=Underlap start=9.35,24.66 requested=13.60,22.40 actual=12.22,23.44 pivot=18.13 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10331,10341 movement=Underlap start=9.13,24.45 requested=13.60,21.88 actual=10.92,29.68 pivot=19.26 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10396,10404 movement=OfferInPocket start=11.16,21.59 requested=13.60,34.50 actual=11.85,27.42 pivot=17.17 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10679,10687 movement=Underlap start=17.78,-17.48 requested=13.60,0.00 actual=18.53,-13.69 pivot=-18.78 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=10771 dir=-1 native=1048704 movement=FarPostRun changed=True onBall=False ball=29.08,40.58 player=-6.49,37.49 stock=-14.15,17.89 result=-3.66,47.00 pivot=19.81
+[Info   :AIWB role trace] Role menu aim slot=8 tick=10773 dir=-1 native=1048704 movement=FarPostRun changed=True onBall=False ball=29.38,41.19 player=-6.10,38.09 stock=-13.85,18.47 result=-3.66,47.00 pivot=21.25
+[Info   :AIWB role trace] Role menu aim slot=8 tick=10776 dir=-1 native=1048704 movement=FarPostRun changed=True onBall=False ball=29.45,42.24 player=-4.12,39.28 stock=-13.50,19.18 result=-3.66,47.00 pivot=23.37
+[Info   :AIWB role trace] Role menu aim slot=8 tick=10779 dir=-1 native=1048704 movement=FarPostRun changed=True onBall=False ball=29.84,42.07 player=-4.63,39.83 stock=-13.29,19.42 result=-3.66,47.00 pivot=25.42
+[Info   :AIWB role trace] Role menu follow slot=4 dir=-1 ticks=10774,10782 movement=OfferInPocket start=3.98,38.15 requested=13.60,34.50 actual=11.59,36.08 pivot=26.62 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=10782 dir=-1 native=1048704 movement=FarPostRun changed=True onBall=False ball=29.39,41.26 player=-2.78,41.22 stock=-16.77,12.83 result=-3.66,47.00 pivot=26.62
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12088 dir=1 native=1048704 movement=Recycle changed=True onBall=False ball=-0.43,-2.72 player=-19.78,-13.60 stock=-24.74,-7.42 result=-6.80,-9.71 pivot=-12.94
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12088 dir=1 native=2097280 movement=Recycle changed=True onBall=False ball=-0.43,-2.72 player=19.58,-13.80 stock=24.22,-7.42 result=6.80,-9.97 pivot=-12.94
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12091 dir=1 native=2097280 movement=Recycle changed=True onBall=False ball=-1.02,-9.29 player=17.92,-13.72 stock=24.19,-8.53 result=6.80,-8.91 pivot=-11.57
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12092 dir=1 native=1048704 movement=Recycle changed=True onBall=False ball=-1.12,-11.08 player=-17.51,-13.50 stock=-24.73,-9.00 result=-6.80,-8.91 pivot=-11.11
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12092 dir=1 native=2097280 movement=Recycle changed=True onBall=False ball=-1.12,-11.08 player=17.29,-13.69 stock=24.23,-9.00 result=6.80,-8.54 pivot=-11.11
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12093 dir=1 native=1048704 movement=Recycle changed=True onBall=False ball=-1.15,-11.30 player=-17.09,-13.40 stock=-24.81,-9.17 result=-6.80,-8.62 pivot=-11.17
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12093 dir=1 native=2097280 movement=Recycle changed=True onBall=False ball=-1.15,-11.30 player=16.68,-13.53 stock=24.15,-9.17 result=6.80,-7.76 pivot=-11.17
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12094 dir=1 native=1048704 movement=Recycle changed=True onBall=False ball=-1.17,-11.42 player=-16.68,-13.31 stock=-24.78,-9.24 result=-6.80,-8.18 pivot=-11.19
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12094 dir=1 native=2097280 movement=Recycle changed=True onBall=False ball=-1.17,-11.42 player=16.07,-13.32 stock=24.18,-9.24 result=6.80,-6.94 pivot=-11.19
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12095 dir=1 native=1048704 movement=Recycle changed=True onBall=False ball=1.58,-12.58 player=-16.07,-13.11 stock=-21.80,-14.58 result=-6.80,-7.33 pivot=-11.19
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12088,12096 movement=Recycle start=19.58,-13.80 requested=6.80,-9.97 actual=14.87,-12.75 pivot=-11.19 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12088,12097 movement=Recycle start=-19.78,-13.60 requested=-6.80,-9.71 actual=-14.84,-12.60 pivot=-11.43 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12096,12104 movement=Recycle start=14.87,-12.75 requested=6.80,-5.76 actual=13.73,-11.39 pivot=-11.26 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12097,12106 movement=Recycle start=-14.84,-12.60 requested=-6.80,-6.28 actual=-10.01,-7.20 pivot=-11.17 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12104,12112 movement=Recycle start=13.73,-11.39 requested=6.80,-2.20 actual=15.23,-10.02 pivot=-13.69 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12114 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=3.40,-17.97 player=13.71,-7.89 stock=22.34,-18.21 result=22.34,-18.21 pivot=-14.92
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12114 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=3.40,-17.97 player=-7.73,0.04 stock=-26.62,-17.88 result=-26.62,-17.88 pivot=-14.92
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12106,12114 movement=Recycle start=-10.01,-7.20 requested=-6.80,1.95 actual=-7.73,0.04 pivot=-14.92 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12115 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-0.20,-18.88 player=13.61,-7.26 stock=21.89,-18.52 result=21.89,-18.52 pivot=-15.41
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12115 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-0.20,-18.88 player=-7.84,0.37 stock=-27.07,-18.25 result=-27.07,-18.25 pivot=-15.41
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12117 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-6.26,-20.38 player=-9.23,-0.95 stock=-27.13,-18.30 result=-27.13,-18.30 pivot=-16.40
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12117 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-6.26,-20.38 player=14.27,-7.65 stock=21.83,-18.66 result=21.83,-18.66 pivot=-16.40
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12119 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-11.04,-21.56 player=15.16,-8.91 stock=21.58,-18.91 result=21.58,-18.91 pivot=-16.41
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12120 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-11.93,-20.76 player=-11.16,-2.82 stock=-27.95,-17.31 result=-27.95,-17.31 pivot=-16.35
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12120 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-11.93,-20.76 player=15.60,-9.54 stock=21.01,-18.05 result=21.01,-18.05 pivot=-16.35
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12112,12120 movement=Recycle start=15.23,-10.02 requested=6.80,2.39 actual=15.60,-9.54 pivot=-16.35 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12130 dir=1 native=2097280 movement=WaitBehindWinger changed=True onBall=False ball=-28.54,2.59 player=12.69,-6.68 stock=16.98,-2.92 result=13.60,-9.69 pivot=-9.69
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12124,12132 movement=Recycle start=-14.87,-3.47 requested=-6.80,1.15 actual=-10.89,-2.21 pivot=-7.64 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12134 dir=1 native=2097280 movement=WaitBehindWinger changed=True onBall=False ball=-28.58,3.05 player=11.06,-6.03 stock=16.98,-1.83 result=13.60,-6.23 pivot=-6.23
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12124,12134 movement=Recycle start=16.89,-11.57 requested=6.80,0.86 actual=11.06,-6.03 pivot=-6.23 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12138 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-28.31,3.22 player=-11.07,0.28 stock=-29.37,-4.87 result=-13.60,2.74 pivot=-3.26
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12138 dir=1 native=2097280 movement=WaitBehindWinger changed=True onBall=False ball=-28.31,3.22 player=12.63,-6.16 stock=17.05,-0.85 result=13.60,-3.26 pivot=-3.26
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12139 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-28.16,3.31 player=-10.87,0.99 stock=-29.37,-4.59 result=-13.60,3.52 pivot=-2.48
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12140 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-27.68,3.30 player=-11.05,1.36 stock=-29.37,-4.46 result=-13.60,4.30 pivot=-1.70
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12132,12140 movement=Recycle start=-10.89,-2.21 requested=-6.80,5.75 actual=-11.05,1.36 pivot=-1.70 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12140 dir=1 native=2097280 movement=WaitBehindWinger changed=True onBall=False ball=-27.68,3.30 player=12.99,-5.10 stock=19.33,-1.38 result=13.60,-1.70 pivot=-1.70
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12141 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-24.86,2.66 player=-11.48,1.86 stock=-29.16,-4.49 result=-13.60,4.94 pivot=-1.06
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12141 dir=1 native=2097280 movement=WaitBehindWinger changed=True onBall=False ball=-24.86,2.66 player=13.16,-4.57 stock=19.80,-1.51 result=13.60,-1.06 pivot=-1.06
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12142 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-22.38,2.07 player=-11.92,2.35 stock=-29.09,-4.13 result=-13.60,5.31 pivot=-0.69
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12143 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-20.12,1.52 player=-12.25,2.91 stock=-29.35,-3.37 result=-13.60,5.84 pivot=-0.16
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12134,12143 movement=WaitBehindWinger start=11.06,-6.03 requested=13.60,-6.23 actual=13.32,-3.29 pivot=-0.16 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12144 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-18.05,1.02 player=-12.07,3.53 stock=-29.22,-2.30 result=-13.60,6.38 pivot=0.38
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12145 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-17.09,1.06 player=-11.89,4.16 stock=-28.94,-0.91 result=-13.60,6.87 pivot=0.87
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12146 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-17.12,1.48 player=-11.72,4.79 stock=-28.94,0.56 result=-13.60,7.28 pivot=1.28
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12140,12148 movement=Underlap start=-11.05,1.36 requested=-13.60,4.30 actual=-11.47,5.36 pivot=1.28 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12160 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=-17.62,12.70 player=-16.82,1.06 stock=-24.93,-6.06 result=-16.62,12.70 pivot=4.00
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12160 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-17.62,12.70 player=11.16,-4.32 stock=11.85,-6.06 result=11.85,-6.06 pivot=4.00
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12161 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=-18.22,12.59 player=-16.92,0.24 stock=-25.05,-1.88 result=-17.22,12.59 pivot=4.63
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12162 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-18.66,12.52 player=-16.95,-0.43 stock=-25.47,-1.84 result=-25.47,-1.84 pivot=5.26
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12163 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-21.08,8.27 player=10.27,-4.91 stock=8.28,-11.08 result=8.28,-11.08 pivot=5.60
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12163 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-21.08,8.27 player=-17.27,-0.73 stock=-26.49,-11.08 result=-26.49,-11.08 pivot=5.60
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12164 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-23.18,4.21 player=-17.45,-1.45 stock=-28.15,-12.90 result=-28.15,-12.90 pivot=5.83
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12164 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-23.18,4.21 player=-17.45,-1.45 stock=-28.15,-12.43 result=-28.15,-12.43 pivot=5.83
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12165 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-24.95,0.60 player=9.76,-6.50 stock=5.05,-18.88 result=5.05,-18.88 pivot=5.65
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12166 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-26.52,-2.64 player=9.30,-7.70 stock=5.14,-16.81 result=5.14,-16.81 pivot=5.09
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12167 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-27.90,-5.48 player=8.64,-9.15 stock=5.31,-11.75 result=5.31,-11.75 pivot=4.54
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12160,12168 movement=CounterPress start=-16.82,1.06 requested=-16.62,12.70 actual=-21.08,-6.23 pivot=3.98 attack=False
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12191 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-30.27,0.42 player=-29.88,-19.43 stock=-31.00,-19.31 result=-31.00,-19.31 pivot=-10.45
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12192 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-29.86,0.64 player=-30.26,-19.39 stock=-31.00,-20.71 result=-31.00,-20.71 pivot=-9.87
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12193 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-28.02,2.43 player=-30.43,-19.70 stock=-31.00,-20.16 result=-31.00,-20.16 pivot=-9.75
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12194 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-26.47,4.05 player=-30.57,-19.37 stock=-31.00,-18.73 result=-31.00,-18.73 pivot=-9.62
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12195 dir=1 native=0 movement=FollowDefensiveShape changed=False onBall=False ball=-25.08,5.53 player=-30.71,-19.04 stock=-27.99,-16.93 result=-27.99,-16.93 pivot=-9.36
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12301 dir=1 native=0 movement=HoldWidth changed=False onBall=False ball=-5.31,-33.09 player=-21.21,-15.93 stock=-31.68,-15.57 result=-31.68,-15.57 pivot=-19.11
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12305 dir=1 native=1048704 movement=WaitBehindWinger changed=True onBall=False ball=-11.44,-14.60 player=-19.57,-16.50 stock=-31.68,-12.06 result=-13.60,-18.11 pivot=-18.11
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12306 dir=1 native=1048704 movement=WaitBehindWinger changed=True onBall=False ball=-12.82,-11.04 player=-19.59,-17.14 stock=-31.68,-6.32 result=-13.60,-17.66 pivot=-17.66
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12307 dir=1 native=1048704 movement=WaitBehindWinger changed=True onBall=False ball=-14.15,-7.76 player=-19.86,-17.35 stock=-30.69,-13.81 result=-13.60,-17.04 pivot=-17.04
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12305,12313 movement=WaitBehindWinger start=-19.57,-16.50 requested=-13.60,-18.11 actual=-25.63,-15.96 pivot=-14.68 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12313 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=-21.38,8.06 player=5.61,-18.57 stock=4.40,-12.95 result=13.60,0.00 pivot=-14.68
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12305,12313 movement=WaitBehindWinger start=11.59,-17.97 requested=13.60,-18.11 actual=5.61,-18.57 pivot=-14.68 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12318 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-22.26,6.71 player=2.63,-13.46 stock=7.58,-20.91 result=7.58,-20.91 pivot=-9.85
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12320 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-20.79,1.48 player=3.10,-13.81 stock=8.58,-12.74 result=8.58,-12.74 pivot=-6.63
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12322 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-19.48,-3.16 player=3.44,-14.81 stock=9.60,-20.68 result=9.60,-20.68 pivot=-3.41
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12313,12322 movement=Underlap start=5.61,-18.57 requested=13.60,0.00 actual=3.44,-14.81 pivot=-3.41 attack=False
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12341 dir=1 native=1048704 movement=WaitBehindWinger changed=True onBall=False ball=5.87,9.74 player=-15.08,2.47 stock=-22.94,3.08 result=-13.60,-0.47 pivot=-0.47
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12343 dir=1 native=1048704 movement=WaitBehindWinger changed=True onBall=False ball=5.29,9.66 player=-13.37,2.36 stock=-23.05,7.22 result=-13.60,0.89 pivot=0.89
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12341,12350 movement=WaitBehindWinger start=-15.08,2.47 requested=-13.60,-0.47 actual=-12.40,1.85 pivot=3.18 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12350,12359 movement=WaitBehindWinger start=-12.40,1.85 requested=-13.60,3.18 actual=-13.78,-0.27 pivot=-0.46 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12352,12362 movement=WaitBehindWinger start=26.07,7.98 requested=13.60,3.31 actual=20.35,4.79 pivot=-1.89 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12362,12371 movement=WaitBehindWinger start=20.35,4.79 requested=13.60,-1.89 actual=16.91,1.82 pivot=2.48 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12377 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-21.86,16.78 player=-23.19,7.09 stock=-29.37,11.20 result=-13.60,11.31 pivot=5.31
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12378 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-22.93,17.11 player=-23.71,7.20 stock=-29.37,11.49 result=-13.60,11.55 pivot=5.55
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12379 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-24.61,21.31 player=-23.71,7.52 stock=-29.21,18.39 result=-13.60,34.50 pivot=5.83
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12371,12379 movement=WaitBehindWinger start=-18.67,3.92 requested=-13.60,2.48 actual=-23.71,7.52 pivot=5.83 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12371,12379 movement=WaitBehindWinger start=16.91,1.82 requested=13.60,2.48 actual=13.19,6.80 pivot=5.83 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12380 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-26.03,25.29 player=-23.41,8.19 stock=-29.08,19.14 result=-13.60,34.50 pivot=6.10
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12381 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-27.18,28.80 player=-23.82,9.24 stock=-28.97,19.78 result=-13.60,34.50 pivot=6.84
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12385 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-30.41,39.53 player=-25.44,13.42 stock=-28.53,22.32 result=-13.60,34.50 pivot=12.13
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12389 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-32.47,46.62 player=-23.12,19.97 stock=-27.88,23.88 result=-13.60,34.50 pivot=18.13
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12379,12389 movement=OfferInPocket start=-23.71,7.52 requested=-13.60,34.50 actual=-23.12,19.97 pivot=18.13 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12393 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-32.86,47.45 player=-21.43,25.26 stock=-28.24,23.49 result=-13.60,34.50 pivot=23.64
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12395 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-32.96,47.67 player=-21.85,27.14 stock=-27.86,23.67 result=-13.60,34.50 pivot=25.33
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12389,12397 movement=OfferInPocket start=-23.12,19.97 requested=-13.60,34.50 actual=-23.61,28.38 pivot=26.42 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12401 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-25.19,43.57 player=-23.74,28.96 stock=-26.34,22.93 result=-13.60,34.50 pivot=26.84
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12403 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-22.70,41.95 player=-24.30,29.00 stock=-26.25,22.76 result=-13.60,34.50 pivot=26.51
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12403 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-22.70,41.95 player=13.27,24.04 stock=15.35,18.40 result=13.60,34.50 pivot=26.51
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12404 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-24.57,43.21 player=-24.98,29.61 stock=-26.45,23.11 result=-13.60,34.50 pivot=26.58
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12405 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-26.29,44.37 player=-25.66,30.22 stock=-26.69,23.81 result=-13.60,34.50 pivot=26.93
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12406 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-27.87,45.44 player=-26.33,30.83 stock=-26.67,23.78 result=-13.60,34.50 pivot=27.28
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12407 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-28.34,45.84 player=-27.01,31.43 stock=-26.67,23.84 result=-13.60,34.50 pivot=27.71
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12407 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-28.34,45.84 player=13.33,27.48 stock=13.42,19.46 result=13.60,34.50 pivot=27.71
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12410 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-28.41,46.27 player=13.82,31.59 stock=13.30,19.81 result=13.60,34.50 pivot=28.61
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12412 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-28.28,48.76 player=13.16,33.35 stock=12.62,20.64 result=13.60,34.50 pivot=28.61
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12405,12413 movement=OfferInPocket start=-25.66,30.22 requested=-13.60,34.50 actual=-23.37,32.48 pivot=28.98 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12413 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-28.24,49.67 player=12.35,33.88 stock=12.34,21.03 result=13.60,34.50 pivot=28.98
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12414 dir=1 native=2097280 movement=FarPostRun changed=True onBall=False ball=-27.43,50.43 player=11.54,34.42 stock=18.62,25.13 result=3.66,47.00 pivot=29.35
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12417 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-10.81,50.83 player=9.41,37.32 stock=21.94,14.03 result=13.60,34.50 pivot=29.49
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12420 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-7.81,50.16 player=8.49,37.25 stock=7.99,7.00 result=7.99,7.00 pivot=26.41
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12410,12420 movement=OfferInPocket start=13.82,31.59 requested=13.60,34.50 actual=8.49,37.25 pivot=26.41 attack=False
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12424 dir=1 native=0 movement=RecoverDiagonally changed=False onBall=False ball=-8.99,47.39 player=8.38,31.46 stock=8.48,7.00 result=8.48,7.00 pivot=
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12602 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=6.15,1.72 player=16.65,-18.51 stock=20.69,-4.51 result=13.60,0.00 pivot=-14.98
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12604 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=5.21,7.66 player=16.14,-18.29 stock=21.62,-12.41 result=13.60,0.00 pivot=-12.96
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12597,12605 movement=WaitBehindWinger start=-11.55,-16.37 requested=-13.60,-17.05 actual=-11.58,-18.09 pivot=-12.21 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12615 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=1.91,27.65 player=11.10,-5.53 stock=24.92,17.00 result=13.60,34.50 pivot=0.24
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12615,12623 movement=OfferInPocket start=11.10,-5.53 requested=13.60,34.50 actual=11.90,6.89 pivot=12.06 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12090 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-4.87,-4.89 player=-18.27,-14.06 stock=-25.76,-5.44 result=-13.60,0.00 pivot=-12.25
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12092 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-6.05,-5.68 player=-17.50,-13.13 stock=-26.07,-5.12 result=-13.60,0.00 pivot=-11.83
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12094 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-5.78,-5.44 player=-16.85,-11.93 stock=-26.02,-4.74 result=-13.60,0.00 pivot=-11.83
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12095 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-5.07,-4.98 player=-16.53,-11.33 stock=-25.81,-4.43 result=-13.60,0.00 pivot=-11.49
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12096 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-0.60,-1.82 player=-16.29,-10.71 stock=-15.63,-5.06 result=-13.60,0.00 pivot=-11.14
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12100 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=15.14,6.41 player=-15.39,-7.95 stock=-15.99,-2.16 result=-13.60,0.00 pivot=-8.50
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12102 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=21.93,8.77 player=-15.06,-6.63 stock=-15.98,0.54 result=-13.60,0.00 pivot=-6.75
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12106 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=33.71,11.37 player=-14.45,-4.03 stock=-16.29,2.42 result=-13.60,1.37 pivot=-4.63
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12096,12106 movement=Underlap start=-16.29,-10.71 requested=-13.60,0.00 actual=-14.45,-4.03 pivot=-4.63 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12110 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=32.71,12.37 player=-14.02,-1.18 stock=-15.91,4.03 result=-13.60,4.08 pivot=-1.92
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12106,12117 movement=Underlap start=-14.45,-4.03 requested=-13.60,1.37 actual=-13.46,1.32 pivot=1.33 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12447 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=32.85,-11.54 player=3.73,-13.67 stock=-16.89,-8.82 result=-13.60,0.00 pivot=-12.68
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12451 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=28.33,-0.73 player=0.58,-11.19 stock=-17.04,-6.39 result=-13.60,0.00 pivot=-11.00
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12453 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=27.33,-0.67 player=-1.91,-9.22 stock=-17.34,-5.86 result=-13.60,0.00 pivot=-10.03
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12454 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=27.08,-1.38 player=-3.16,-8.23 stock=-17.39,-6.09 result=-13.60,0.00 pivot=-9.54
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12447,12455 movement=Underlap start=3.73,-13.67 requested=-13.60,0.00 actual=-4.41,-7.25 pivot=-9.06 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12457 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=25.87,-3.01 player=25.87,-10.80 stock=29.37,-15.87 result=13.60,0.00 pivot=-8.22
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12458 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=25.72,-2.95 player=24.71,-9.78 stock=29.37,-14.35 result=13.60,0.00 pivot=-7.80
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12459 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=25.62,-2.91 player=23.41,-8.64 stock=29.37,-12.89 result=13.60,0.00 pivot=-7.39
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12460 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=25.85,-2.68 player=22.11,-7.49 stock=29.37,-11.38 result=13.60,0.00 pivot=-6.98
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12461 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=28.08,-1.09 player=20.81,-6.35 stock=29.37,-9.85 result=13.60,0.00 pivot=-6.63
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12462 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=30.09,0.33 player=19.60,-5.28 stock=29.37,-8.31 result=13.60,0.00 pivot=-6.18
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12457,12466 movement=Underlap start=25.87,-10.80 requested=13.60,0.00 actual=15.87,-2.00 pivot=-4.39 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12617 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-29.80,7.72 player=-12.93,-15.38 stock=-29.37,-0.94 result=-13.60,0.00 pivot=-13.49
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12621 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-28.50,11.54 player=-12.08,-10.70 stock=-29.37,3.75 result=-13.60,0.00 pivot=-7.57
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12622 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-28.29,12.58 player=-12.28,-9.26 stock=-29.37,4.72 result=-13.60,0.00 pivot=-6.00
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12623 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-28.13,13.49 player=-12.48,-7.83 stock=-29.37,5.65 result=-13.60,1.56 pivot=-4.44
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12624 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-28.00,14.22 player=-12.69,-6.40 stock=-29.37,6.85 result=-13.60,2.82 pivot=-3.18
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12625 dir=1 native=1048704 movement=Underlap changed=True onBall=False ball=-26.96,15.24 player=-12.89,-4.97 stock=-29.37,8.25 result=-13.60,4.08 pivot=-1.92
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12617,12625 movement=Underlap start=-12.93,-15.38 requested=-13.60,0.00 actual=-12.89,-4.97 pivot=-1.92 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12625,12633 movement=Underlap start=-12.89,-4.97 requested=-13.60,4.08 actual=-8.67,3.59 pivot=4.50 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12747 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=3.68,19.49 player=15.16,4.27 stock=25.45,12.64 result=13.60,34.50 pivot=2.18
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12748 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=0.81,20.74 player=14.95,5.34 stock=23.07,14.35 result=13.60,34.50 pivot=3.45
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12752 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-7.41,24.48 player=15.38,10.40 stock=22.42,10.75 result=13.60,34.50 pivot=6.53
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12753 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-8.10,24.81 player=15.30,11.76 stock=22.05,11.03 result=13.60,34.50 pivot=7.26
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12754 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-8.64,25.07 player=15.23,13.11 stock=22.07,11.24 result=13.60,34.50 pivot=7.70
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12755 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-8.83,26.15 player=15.15,14.47 stock=22.16,11.70 result=13.60,34.50 pivot=8.13
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12757 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-7.52,32.77 player=15.03,17.89 stock=20.65,15.07 result=13.60,34.50 pivot=8.99
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12759 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-6.24,38.44 player=14.63,20.00 stock=19.94,22.45 result=13.60,34.50 pivot=9.60
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12931,12939 movement=Underlap start=-31.43,-28.55 requested=-13.60,0.00 actual=-23.74,-16.24 pivot=-19.90 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12939,12948 movement=Underlap start=-23.74,-16.24 requested=-13.60,0.00 actual=-16.84,-5.19 pivot=-10.58 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12954 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-30.72,17.93 player=-13.99,-2.48 stock=-29.37,9.49 result=-13.60,34.50 pivot=-3.57
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12958 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-31.37,26.45 player=-13.92,4.12 stock=-29.37,17.52 result=-13.60,34.50 pivot=2.72
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12959 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-31.46,28.26 player=-13.90,6.16 stock=-29.13,18.87 result=-13.60,34.50 pivot=4.30
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12960 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-31.21,30.39 player=-13.88,8.19 stock=-29.09,19.12 result=-13.60,34.50 pivot=5.87
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12961 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-30.97,32.28 player=-13.86,10.23 stock=-29.04,19.41 result=-13.60,34.50 pivot=7.24
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12962 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-30.75,34.33 player=-13.84,12.27 stock=-28.75,21.05 result=-13.60,34.50 pivot=8.61
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12963 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-30.55,36.27 player=-13.82,14.30 stock=-28.70,21.33 result=-13.60,34.50 pivot=9.98
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12966 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-29.59,41.78 player=-13.70,19.90 stock=-27.30,23.22 result=-13.60,34.50 pivot=14.64
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12958,12966 movement=OfferInPocket start=-13.92,4.12 requested=-13.60,34.50 actual=-13.70,19.90 pivot=14.64 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12968 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-28.84,45.01 player=-13.31,22.35 stock=-26.65,23.64 result=-13.60,34.50 pivot=17.93
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12969 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-28.43,46.35 player=-12.77,23.28 stock=-26.65,23.64 result=-13.60,34.50 pivot=19.21
+[Info   :AIWB role trace] Role menu aim slot=8 tick=12970 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-28.08,47.50 player=-12.24,24.22 stock=-26.42,23.85 result=-13.60,34.50 pivot=20.50
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=12966,12974 movement=OfferInPocket start=-13.70,19.90 requested=-13.60,34.50 actual=-10.00,27.19 pivot=24.96 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12974 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-26.09,51.24 player=12.71,18.13 stock=13.66,17.36 result=13.60,34.50 pivot=24.96
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12977 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-26.16,51.06 player=12.66,22.83 stock=13.62,17.38 result=13.60,34.50 pivot=27.81
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12978 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-25.55,50.70 player=12.64,24.40 stock=13.89,17.39 result=13.60,34.50 pivot=28.76
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12979 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-23.24,49.39 player=12.62,25.96 stock=15.55,16.91 result=13.60,34.50 pivot=29.71
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12980 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-21.15,48.20 player=12.60,27.53 stock=15.69,17.01 result=13.60,34.50 pivot=30.63
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12983 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-18.60,49.62 player=11.26,30.13 stock=15.63,17.98 result=13.60,34.50 pivot=32.91
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12984 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=-13.56,49.00 player=10.53,30.78 stock=21.49,22.75 result=13.60,34.50 pivot=32.91
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12988 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=2.57,45.20 player=11.74,34.13 stock=21.19,23.09 result=13.60,34.50 pivot=30.73
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=12978,12988 movement=OfferInPocket start=12.64,24.40 requested=13.60,34.50 actual=11.74,34.13 pivot=30.73 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=12989 dir=1 native=2097280 movement=OfferInPocket changed=True onBall=False ball=3.31,48.74 player=11.85,34.79 stock=20.69,24.03 result=13.60,34.50 pivot=29.98
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=13408,13416 movement=Underlap start=-22.79,-27.17 requested=-13.60,0.00 actual=-17.61,-18.88 pivot=-16.02 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13445 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-32.95,47.80 player=-6.40,18.49 stock=-28.26,23.37 result=-13.60,34.50 pivot=22.32
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13448 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-31.35,45.23 player=-7.97,22.64 stock=-28.56,21.70 result=-13.60,34.50 pivot=24.73
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13449 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-30.34,43.15 player=-8.59,24.04 stock=-28.55,21.67 result=-13.60,34.50 pivot=25.41
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13451 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-28.67,39.71 player=-8.64,26.08 stock=-28.45,21.67 result=-13.60,34.50 pivot=26.77
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13454 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-16.46,44.30 player=-8.02,29.29 stock=-17.20,19.20 result=-13.60,34.50 pivot=29.27
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13455 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-11.42,46.19 player=-8.21,30.53 stock=-16.46,19.32 result=-13.60,34.50 pivot=29.84
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13456 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-6.61,47.64 player=-8.43,31.28 stock=-16.43,19.44 result=-13.60,34.50 pivot=30.00
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=13448,13456 movement=OfferInPocket start=-7.97,22.64 requested=-13.60,34.50 actual=-8.43,31.28 pivot=30.00 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=13457 dir=1 native=1048704 movement=OfferInPocket changed=True onBall=False ball=-2.04,48.71 player=-8.69,31.55 stock=-18.03,19.53 result=-13.60,34.50 pivot=29.79
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=13456,13467 movement=OfferInPocket start=-8.43,31.28 requested=-13.60,34.50 actual=-10.39,32.64 pivot=27.88 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=13979,13989 movement=Underlap start=-33.77,-22.18 requested=-13.60,0.00 actual=-25.36,-16.87 pivot=-17.70 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=14127 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=13.45,16.25 player=-3.20,36.61 stock=23.27,21.76 result=13.60,31.50 pivot=35.21
+[Info   :AIWB role trace] Role menu aim slot=4 tick=14261 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=6.10,15.33 player=16.11,19.50 stock=4.83,1.37 result=5.10,15.33 pivot=18.72
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=14261,14269 movement=CounterPress start=16.11,19.50 requested=5.10,15.33 actual=11.74,6.64 pivot=5.87 attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=14513,14521 movement=Underlap start=-19.04,-25.18 requested=-13.60,0.00 actual=-16.45,-13.18 pivot=-21.47 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=14581,14592 movement=OfferInPocket start=14.96,21.99 requested=13.60,34.50 actual=13.52,34.74 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=14758,14768 movement=Underlap start=-23.25,-5.67 requested=-13.60,0.00 actual=-18.44,-0.30 pivot=-4.34 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=14806 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=-7.47,12.53 player=7.03,17.41 stock=22.68,4.63 result=13.60,4.87 pivot=-1.13
+[Info   :AIWB role trace] Role menu aim slot=4 tick=14807 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=-6.65,14.64 player=7.14,18.24 stock=22.73,5.18 result=13.60,5.42 pivot=-0.58
+[Info   :AIWB role trace] Role menu aim slot=4 tick=14808 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=-7.17,14.85 player=7.37,18.58 stock=22.69,5.50 result=13.60,5.98 pivot=-0.02
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=14808,14817 movement=Underlap start=7.37,18.58 requested=13.60,5.98 actual=8.50,25.32 pivot=10.02 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=14813,14823 movement=OfferInPocket start=-7.79,16.44 requested=-13.60,34.50 actual=-12.21,31.57 pivot=14.23 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=14817,14827 movement=OfferInPocket start=8.50,25.32 requested=13.60,34.50 actual=7.05,30.31 pivot=17.22 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15283,15291 movement=OfferInPocket start=4.52,44.34 requested=-13.60,34.50 actual=5.07,47.31 pivot=47.46 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15291,15299 movement=OfferInPocket start=5.07,47.31 requested=-13.60,34.50 actual=3.10,40.30 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15305,15313 movement=OfferInPocket start=20.84,38.53 requested=13.60,34.50 actual=17.08,29.28 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15313,15322 movement=OfferInPocket start=17.08,29.28 requested=13.60,34.50 actual=14.83,19.00 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15333,15341 movement=OfferInPocket start=-7.39,4.53 requested=-13.60,34.50 actual=-10.24,15.48 pivot=10.38 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15356,15364 movement=OfferInPocket start=14.71,13.79 requested=13.60,34.50 actual=14.91,12.54 pivot=19.13 attack=True
+[Info   :AIWB role trace] Role menu aim slot=8 tick=15372 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=-6.01,21.97 player=-13.92,13.36 stock=-7.36,-1.96 result=-5.01,21.97 pivot=16.71
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15364,15372 movement=OfferInPocket start=14.91,12.54 requested=13.60,34.50 actual=13.76,20.33 pivot=16.71 attack=False
+[Info   :AIWB role trace] Role menu aim slot=8 tick=15373 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=-6.06,18.87 player=-13.29,12.77 stock=-7.23,-2.54 result=-5.06,18.87 pivot=16.37
+[Info   :AIWB role trace] Role menu aim slot=8 tick=15374 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=-6.07,16.00 player=-12.05,12.59 stock=-7.32,-2.64 result=-5.07,16.00 pivot=15.99
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15373,15382 movement=CounterPress start=-13.29,12.77 requested=-5.06,18.87 actual=-4.86,10.90 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15382,15390 movement=CounterPress start=-4.86,10.90 requested=-5.17,11.13 actual=-9.51,0.96 pivot= attack=False
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15770,15778 movement=Underlap start=-24.99,-29.04 requested=-13.60,0.00 actual=-22.08,-19.62 pivot=-28.43 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=15787 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=5.70,-10.83 player=18.67,-24.49 stock=25.98,-18.21 result=13.60,0.00 pivot=-26.98
+[Info   :AIWB role trace] Role menu aim slot=4 tick=15787 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=5.70,-10.83 player=18.67,-24.49 stock=26.31,-18.10 result=13.60,0.00 pivot=-26.98
+[Info   :AIWB role trace] Role menu aim slot=4 tick=15789 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=7.27,-6.03 player=17.94,-24.95 stock=26.39,-16.94 result=13.60,0.00 pivot=-25.24
+[Info   :AIWB role trace] Role menu aim slot=4 tick=15790 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=7.96,-4.21 player=17.58,-25.18 stock=26.57,-15.97 result=13.60,0.00 pivot=-24.26
+[Info   :AIWB role trace] Role menu aim slot=4 tick=15790 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=7.96,-4.21 player=17.58,-25.18 stock=26.63,-15.97 result=13.60,0.00 pivot=-24.26
+[Info   :AIWB role trace] Role menu aim slot=4 tick=15791 dir=1 native=2097280 movement=Underlap changed=True onBall=False ball=8.42,-4.49 player=17.45,-24.35 stock=26.74,-14.78 result=13.60,0.00 pivot=-22.93
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15787,15795 movement=Underlap start=18.67,-24.49 requested=13.60,0.00 actual=16.57,-18.80 pivot=-20.70 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15795,15804 movement=Underlap start=16.57,-18.80 requested=13.60,0.00 actual=13.35,-6.24 pivot=-8.29 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15797,15806 movement=Underlap start=-15.33,-17.15 requested=-13.60,0.00 actual=-14.01,-4.04 pivot=-5.05 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15806,15815 movement=Underlap start=-14.01,-4.04 requested=-13.60,0.95 actual=-13.70,8.17 pivot=4.03 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15828,15836 movement=OfferInPocket start=7.42,22.47 requested=13.60,34.50 actual=14.39,24.58 pivot=19.33 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15862,15870 movement=OfferInPocket start=8.01,33.44 requested=13.60,34.50 actual=10.00,36.53 pivot=24.11 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=15930,15938 movement=Underlap start=-7.82,-7.93 requested=-13.60,3.05 actual=-12.38,0.83 pivot=-0.25 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=15948,15956 movement=OfferInPocket start=10.97,3.74 requested=13.60,34.50 actual=10.29,13.56 pivot=10.28 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=17008,17018 movement=Underlap start=-4.38,0.85 requested=13.60,8.84 actual=4.66,5.04 pivot=3.76 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=17010,17019 movement=Underlap start=-33.92,0.16 requested=-13.60,8.59 actual=-24.92,3.43 pivot=3.54 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=17120,17129 movement=Underlap start=20.84,-5.18 requested=13.60,0.00 actual=14.71,1.61 pivot=1.41 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=17129,17137 movement=OfferInPocket start=14.71,1.61 requested=13.60,34.50 actual=14.23,13.31 pivot=8.02 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=17137,17147 movement=OfferInPocket start=14.23,13.31 requested=13.60,34.50 actual=14.55,23.15 pivot=18.11 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=17528,17536 movement=Underlap start=13.60,-7.35 requested=13.60,0.00 actual=13.56,4.21 pivot=4.82 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=17538,17546 movement=OfferInPocket start=-8.04,9.21 requested=-13.60,34.50 actual=-11.23,19.78 pivot=11.37 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=17599,17608 movement=OfferInPocket start=-13.13,16.00 requested=-13.60,34.50 actual=-13.43,21.67 pivot=19.66 attack=True
+[Info   :AIWB role trace] Role menu aim slot=4 tick=17776 dir=1 native=0 movement=CounterPress changed=True onBall=False ball=23.66,-4.60 player=12.94,-10.74 stock=21.74,-16.05 result=22.66,-4.60 pivot=-8.96
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=17776,17785 movement=CounterPress start=12.94,-10.74 requested=22.66,-4.60 actual=16.80,-13.26 pivot=-14.71 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=18148,18156 movement=Underlap start=32.96,-16.30 requested=13.60,0.00 actual=26.66,-14.63 pivot=-15.35 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=19551,19562 movement=Underlap start=-4.07,-0.62 requested=13.60,7.58 actual=7.08,4.72 pivot=2.88 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=19562,19570 movement=Underlap start=7.08,4.72 requested=13.60,8.88 actual=11.48,5.57 pivot=5.59 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=19808,19817 movement=OfferInPocket start=-19.04,-8.29 requested=-13.60,34.50 actual=-16.47,5.61 pivot=11.02 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=19988,19996 movement=OfferInPocket start=5.19,47.80 requested=-13.60,34.50 actual=6.42,47.11 pivot=45.69 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=19996,20005 movement=OfferInPocket start=6.42,47.11 requested=-13.60,34.50 actual=2.40,39.84 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=20010,20020 movement=Underlap start=21.95,33.60 requested=13.60,6.00 actual=21.30,21.68 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=20020,20029 movement=Underlap start=21.30,21.68 requested=13.60,6.00 actual=19.11,14.43 pivot= attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=20073,20081 movement=OfferInPocket start=-8.46,13.75 requested=-13.60,34.50 actual=-10.69,23.29 pivot=16.78 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=20081,20089 movement=OfferInPocket start=-10.69,23.29 requested=-13.60,34.50 actual=-18.33,25.35 pivot=20.60 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=20089,20097 movement=OfferInPocket start=-18.33,25.35 requested=-13.60,34.50 actual=-21.09,28.34 pivot=27.51 attack=True
+[Info   :AIWB role trace] Role menu follow slot=8 dir=1 ticks=20097,20105 movement=OfferInPocket start=-21.09,28.34 requested=-13.60,34.50 actual=-16.29,32.41 pivot=35.45 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=20095,20105 movement=OfferInPocket start=14.69,23.83 requested=13.60,34.50 actual=11.82,30.44 pivot=35.45 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=20115,20123 movement=OfferInPocket start=12.19,37.55 requested=13.60,34.50 actual=9.33,40.36 pivot=29.13 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=20195,20203 movement=CounterPress start=17.00,20.63 requested=19.64,27.88 actual=15.27,17.42 pivot=13.42 attack=False
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=21496,21504 movement=OfferInPocket start=25.14,17.86 requested=13.60,34.50 actual=16.74,22.69 pivot=18.57 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=21512,21520 movement=Underlap start=6.48,26.48 requested=13.60,23.16 actual=10.10,24.90 pivot=14.67 attack=True
+[Info   :AIWB role trace] Role menu follow slot=4 dir=1 ticks=21520,21528 movement=OfferInPocket start=10.10,24.90 requested=13.60,34.50 actual=13.80,33.00 pivot=16.58 attack=True

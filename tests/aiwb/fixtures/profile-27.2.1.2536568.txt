@@ -1,0 +1,10 @@
+[Info   :AIWB role trace] Role menu profile slot=8 packed=0537 stars=0F0F
+[Info   :AIWB role trace] Role menu profile slot=64 packed=053C stars=0F0F
+[Info   :AIWB role trace] Role menu profile slot=4 packed=0533 stars=0F0F
+[Info   :AIWB role trace] Role menu profile slot=32 packed=0538 stars=0F0F
+[Info   :AIWB role trace] Role menu profile slot=4 packed=0533 stars=0E0E
+[Info   :AIWB role trace] Role menu profile slot=32 packed=0538 stars=0E0E
+[Info   :AIWB role trace] Role menu profile slot=8 packed=0537 stars=0E0E
+[Info   :AIWB role trace] Role menu profile AIWB key resolved
+[Info   :AIWB role trace] Role menu AIWB attribute highlight lookup
+[Info   :AIWB role trace] Role menu search roles caller=268DB4 index=3 mask=49010000000000C

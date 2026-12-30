@@ -4,8 +4,8 @@ set -euo pipefail
 # Keep the normal FM preferences intact. Only layout tests request a small window.
 case "$#" in
     1) mode=desktop ;;
-    2) mode=$2; [[ "$mode" == --responsive ]] || exit 2 ;;
-    *) echo "Usage: bash tools/visualiser/launch.sh /absolute/test.fm [--responsive]" >&2; exit 2 ;;
+    2) mode=$2; [[ "$mode" == --responsive || "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-role ]] || exit 2 ;;
+    *) echo "Usage: bash tools/visualiser/launch.sh /absolute/test.fm [--responsive|--aiwb-trace|--aiwb-native|--aiwb-role]" >&2; exit 2 ;;
 esac
 test -f "$1"
 guard="$(cd "$(dirname "$0")" && pwd)/launch_guard.py"
@@ -55,6 +55,11 @@ APP="$Q/shadow/FMAuto44.app"
 mv "$Q/shadow/fm.app" "$APP"
 plutil -replace CFBundleIdentifier -string com.moneyball.auto44 "$APP/Contents/Info.plist"
 plutil -replace CFBundleName -string 'FM27 Auto 44' "$APP/Contents/Info.plist"
+if [[ "$mode" == --aiwb-role ]]; then
+    # Unity's SerializedType.get_Value tries to load an absent Android
+    # assembly on this Mac build. Avoid that startup exception in the clone.
+    python3 tools/aiwb-trace/mac_assets.py "$APP" "$Q/BepInEx/interop"
+fi
 codesign --force --sign - --entitlements "$Q/shadow/ents.plist" "$APP"
 sed -i '' '/^xattr -dr/d;s|SHADOW_APP="$SHADOW_DIR/$(basename "$APP")"|SHADOW_APP="$SHADOW_DIR/FMAuto44.app"|; /if \[ -n "$REASON" \]; then/a\
     exit 73
@@ -65,8 +70,21 @@ sed -i '' '/^# --- 4)/i\
 [ "$RUN_APP" = "$MOD_DIR/shadow/FMAuto44.app" ] || exit 74
 ' "$Q/run_fm27_bepinex.sh"
 grep -q 'exit 74' "$Q/run_fm27_bepinex.sh"
-python3 tools/visualiser/build.py
-cp "$Q/staging/MatchQA.dll" "$Q/BepInEx/plugins/"
+unset FM27_AIWB_NATIVE FM27_AIWB_ROLE
+if [[ "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-role ]]; then
+    # Do not stage the tactic automation driver for AIWB clients.
+    if [[ "$mode" != --aiwb-trace ]]; then export FM27_AIWB_NATIVE=1; fi
+    if [[ "$mode" == --aiwb-role ]]; then export FM27_AIWB_ROLE=1; fi
+    FM27_BEPINEX_DIR="$Q/BepInEx" dotnet build tools/aiwb-trace -c Release -o "$Q/staging" \
+        -p:UseSharedCompilation=false -p:NuGetAudit=false --disable-build-servers
+    if [[ "$mode" != --aiwb-trace ]]; then
+        xcrun clang -arch arm64 -dynamiclib tools/aiwb-trace/RoleScore.S tools/aiwb-trace/Inversion.c -o "$Q/staging/libAiwbScore.dylib"
+    fi
+    cp "$Q/staging/AiwbTrace.dll" "$Q/BepInEx/plugins/"
+else
+    python3 tools/visualiser/build.py
+    cp "$Q/staging/MatchQA.dll" "$Q/BepInEx/plugins/"
+fi
 python3 "$guard" --recheck
 defaults export com.SportsInteractive.FootballManager27 "$Q/original.plist"
 defaults import com.moneyball.auto44 "$Q/original.plist"
