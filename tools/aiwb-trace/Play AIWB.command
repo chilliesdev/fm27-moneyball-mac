@@ -5,6 +5,7 @@ import filecmp
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 
 def main():
@@ -33,9 +34,18 @@ def main():
         sys.exit("No matching save. FM was not started.")
     print("Load Local → Live Test. Use Save Game As with a new local name.")
     print("Quit in FM and keep this window open until the archive check finishes.", flush=True)
-    subprocess.run(["/bin/bash", "tools/visualiser/launch.sh", str(saves[int(choice)-1]), "--aiwb-role"],
-                   cwd=repo, check=True)
-    subprocess.run([sys.executable, "tools/aiwb-trace/archive.py"], cwd=repo, check=True)
+    started = time.time_ns()
+    archive = [sys.executable, "tools/aiwb-trace/archive.py"]
+    try:
+        subprocess.run(["/bin/bash", "tools/visualiser/launch.sh", str(saves[int(choice)-1]), "--aiwb-role"],
+                       cwd=repo, check=True)
+    except subprocess.CalledProcessError as error:
+        if error.returncode not in (-11, 139):
+            raise
+        print("FM crashed. Checking for completed shutdown before recovery.", flush=True)
+        subprocess.run([*archive, "--quit-fault", str(started)], cwd=repo, check=True)
+        sys.exit("FM exited abnormally. Check the retained session above.")
+    subprocess.run(archive, cwd=repo, check=True)
 
 
 if __name__ == "__main__":

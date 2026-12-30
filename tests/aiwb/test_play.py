@@ -47,6 +47,13 @@ class PlayTest(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-1], "tools/aiwb-trace/archive.py")
             self.assertEqual(self.save.read_bytes(), b"test")
 
+    def test_quit_fault_requests_recovery_and_reports_failure(self):
+        for code in (-11, 139):
+            with patch("subprocess.run", side_effect=[subprocess.CalledProcessError(code, "FM"), None]) as run, \
+                    patch("builtins.input", return_value="1"), self.assertRaisesRegex(SystemExit, "abnormally"):
+                self.play()
+            self.assertEqual(run.call_args.args[0][-2], "--quit-fault")
+
     def test_duplicate_input_hidden_but_distinct_same_size_save_kept(self):
         live = self.save.with_name("Live Test.fm")
         live.write_bytes(self.save.read_bytes())

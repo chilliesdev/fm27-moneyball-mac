@@ -23,7 +23,7 @@ public static class Fm27TrialRole
     {
         if (!Role.Available(position, true) || !float.IsFinite(depth) ||
             !float.IsFinite(halfLength) || halfLength is < 45 or > 60 ||
-            Math.Abs(depth) > halfLength) return native;
+            depth < -halfLength / 3 || depth > halfLength) return native;
         var side = position is Slot.DefenderLeft or Slot.WingBackLeft
             ? Slot.LeftSidedPosition : Slot.RightSidedPosition;
         if (native != (side | Slot.DefensiveMidfielderCentre)) return native;

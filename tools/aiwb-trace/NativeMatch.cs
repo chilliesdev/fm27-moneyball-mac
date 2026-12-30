@@ -173,7 +173,7 @@ internal sealed partial class NativeTeam
                             "IWB phase test disagreed with the full calculation");
                     uint target = InvertPlayer(p, state, point - 0x170, point, context, image + 0x4840970);
                     uint expected = bit == 2 || depth <= -19.5f ? 0 :
-                        (left ? 1u << 20 : 1u << 21) | (bit != 58 ? 128u : depth < 17.5f ? 1024u : 8192u);
+                        (left ? 1u << 20 : 1u << 21) | (bit != 58 || depth < -17.5f ? 128u : depth < 17.5f ? 1024u : 8192u);
                     Require(target == expected, $"Inversion failed at {slot}/{bit}/{direction}/{depth}");
                 }
                 WriteInt32(side, 0x730, 1);

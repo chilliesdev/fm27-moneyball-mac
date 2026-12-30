@@ -19,14 +19,22 @@ internal static class MatchSpacing
         var input = new PlayInput(0, slot, direction, halfWidth, halfLength, true, native, default, default,
             default, -1, false, 0, null, default, null, false, false, false);
         if (!ReadShape(player, team, 0, ref input)) return target;
-        if (input.Wing is Point wing && wing.Depth > input.Pivot) return native;
-        if (input.Midfield is not Point mid || mid.Depth <= input.Pivot + 3) return target;
-        return (target & Slot.AttackingMidfielderCentre) != 0
-            ? (target & ~Slot.AttackingMidfielderCentre) | Slot.MidfielderCentre : native;
+        // Stagger within the half-space. Never demote the runner to the
+        // DM line just because a midfielder is in the same channel.
+        if ((target & Slot.AttackingMidfielderCentre) == 0) return target;
+        if ((input.Wing is Point wing && wing.Depth > input.Pivot) ||
+            (input.Midfield is Point mid && mid.Depth >= halfLength - 21))
+            return (target & ~Slot.AttackingMidfielderCentre) | Slot.MidfielderCentre;
+        return target;
     }
 
     internal static bool ReadShape(nint player, nint team, nint holder, ref PlayInput f)
+        => ReadShape(player, team, holder, ref f, default, out _);
+
+    internal static bool ReadShape(nint player, nint team, nint holder, ref PlayInput f,
+        Span<Point> teammates, out int recorded)
     {
+        recorded = 0;
         int count = ReadByte(team, 0x746);
         // FM walks the squad array and filters inactive entries by signed
         // player index. Only the number of active players is capped at 11.
@@ -60,6 +68,7 @@ internal static class MatchSpacing
             if (other == player) { found = true; continue; }
             var pos = (Slot)ReadInt32(other, 0x1268);
             if (!(Math.Abs(at.Across) <= f.HalfWidth && Math.Abs(at.Depth) <= f.HalfLength)) continue;
+            if (recorded < teammates.Length) teammates[recorded++] = at;
             if ((pos & Slot.DefensiveMidfielderCentre) != 0) pivot = Math.Max(pivot, at.Depth);
             if ((pos & Slot.DefenderCentre) != 0 && at.Depth < f.Ball.Depth) centreBacks++;
             if ((pos & opposite) != 0 && at.Depth > f.HalfLength / 3) high = true;

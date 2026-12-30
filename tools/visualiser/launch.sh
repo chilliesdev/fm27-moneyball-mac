@@ -88,6 +88,15 @@ fi
 python3 "$guard" --recheck
 defaults export com.SportsInteractive.FootballManager27 "$Q/original.plist"
 defaults import com.moneyball.auto44 "$Q/original.plist"
+if [[ "$mode" == --aiwb-role && "${FM27_AIWB_2D:-}" == 1 ]]; then
+    # Match QA only. Use the 2D Classic and Full Match settings observed
+    # on 27.2.1 in the disposable client, including at kickoff.
+    defaults write com.moneyball.auto44 CameraModeKey -string 8d33f29f-443b-420f-babb-70c5b0a288a4
+    defaults write com.moneyball.auto44 HighlightModeKey -int 0
+    defaults write com.moneyball.auto44 DynamicHighlightModeKey -int 0
+    defaults write com.moneyball.auto44 ShowReplaysKey -int 0
+    defaults write com.moneyball.auto44 LiveDuringHighlightSpeedKey -float 10
+fi
 export FM27_GAME="$GAME" CFFIXED_USER_HOME="$Q/home" HOME="$Q/home" TMPDIR="$Q/data/Temporary"
 cd "$Q"
 exec sandbox-exec -f "$Q/guard.sb" "$Q/run_fm27_bepinex.sh" --user_data_location="$Q/data" -logFile "$Q/player.log" -screen-fullscreen 0 -screen-width "$width" -screen-height "$height"

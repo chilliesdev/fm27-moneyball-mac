@@ -132,13 +132,14 @@ def check_match(plugin, arm64_offset, key, require):
         cpu.emu_start(0x4840204, 0x4840970, count=2000)
         require(cpu.reg_read(UC_ARM64_REG_PC) == 0x4840970 and cpu.reg_read(UC_ARM64_REG_X0) == channel | 128,
                 "Target lookup missed the native rotation")
-        if bit == 58:
+        if bit == 58 and depth >= -17.5:
             cpu.reg_write(UC_ARM64_REG_X0, channel | (8192 if depth >= 17.5 else 1024))
         cpu.emu_start(0x4840970, 0x484097c, count=10)
-        target = (8192 if depth >= 17.5 else 1024) if bit == 58 else 128
+        target = (8192 if depth >= 17.5 else 1024) if bit == 58 and depth >= -17.5 else 128
         require(read(stack + 0x114, "I") == (channel | target,), "Tactical position not consumed")
 
     checks = 0
+    progression = []
     for position in (4, 8, 32, 64):
         left = position in (8, 64)
         channel = 1 << (20 if left else 21)
@@ -175,6 +176,15 @@ def check_match(plugin, arm64_offset, key, require):
                         require(phase == expected and cpu.reg_read(UC_ARM64_REG_SP) == end - 4096,
                                 "Native timing branch or stack restoration mismatch")
                     checks += 1
+                if bit == 58:
+                    # Pass the actual FM inversion decisions into the managed
+                    # adapter. The ball travels 1 m per tick in both directions.
+                    for tick in range(81):
+                        depth = 20.5 - abs(40 - tick)
+                        put(point, "ff", 0, depth * direction)
+                        put(match + 0x154ec, "I", 100 + tick)
+                        native = call(entry, *args)
+                        progression.append(f"{position} {direction} {tick} {depth} {native}")
                 put(side + 0x730, "I", 1)
                 require(call(entry, *args) == 0, "Inversion remained active in defence")
                 checks += 1
@@ -194,6 +204,11 @@ def check_match(plugin, arm64_offset, key, require):
                 put(point, "ff", 0, 35 * direction)
                 require(call(entry, *args) == (0 if bit == 2 else channel | 128),
                         "Detached target inputs no longer yield the native pivot")
+    project = Path(__file__).resolve().parent
+    sweep = subprocess.run(["dotnet", "run", "--project", project, "-c", "Release",
+                            "--no-build", "--", "--progression"],
+                           input="\n".join(progression), text=True, stdout=subprocess.PIPE, check=True)
+    print(sweep.stdout.strip())
     print("PASS emulated inversion with 32 detached target inputs")
     print("PASS native dispatcher and 192 emulated attacking probes, including 96 target lookups")
     print(f"PASS emulated match: 128 ID conversions, 32 assignments and {checks} native inversion checks")

@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import re
 import sys
+import warnings
 from collections import defaultdict
 
 
@@ -28,13 +29,19 @@ def intervals(path, *, timing=False):
         if pivot is not None and not abs(pivot) <= 60:
             raise ValueError("Invalid pivot")
         observable = (points, pivot, data.get("attack"))
-        if key in seen:
-            if seen[key] != observable:
-                raise ValueError("Two simulations for the same interval, separate the fixtures")
+        # FM can recalculate the restart after a half-time talk. Delay
+        # emission until we know whether the endpoint was reproducible.
+        if key in seen and seen[key] != observable:
+            seen[key] = None
+        else:
+            seen[key] = observable
+    for (slot, start, end, direction, movement), sample in seen.items():
+        if sample is None:
+            warnings.warn(f"Excluded conflicting {movement} samples for slot {slot} at {start}-{end}")
             continue
-        seen[key] = observable
-        row = slot, data["movement"], *points, pivot, data.get("attack") == "True"
-        yield (start, end, data["dir"], row) if timing else row
+        points, pivot, attack = sample
+        row = slot, movement, *points, pivot, attack == "True"
+        yield (start, end, direction, row) if timing else row
 
 
 def crossings(path):
@@ -80,7 +87,49 @@ def attacking(path):
     return dict(totals)
 
 
+def progression(path, *, repeat=False):
+    # One fixture per launch. Compare positions at the same tick. Never
+    # treat an unobserved pivot as halfway or a target as a completed run.
+    totals = defaultdict(lambda: [0, 0, 0, 0])
+    previous = {}
+    for line in Path(path).read_text().splitlines():
+        if "Role menu progress slot=" not in line:
+            continue
+        data = dict(re.findall(r"(\w+)=([^\s]+)", line))
+        slot = int(data["slot"])
+        width = float(data["halfWidth"])
+        side = -1 if slot in (8, 64) else 1
+        if repeat:
+            # Compare adjacent four-second bins on one flank and in one
+            # direction. Two observations do not prove continuous possession.
+            key = slot, data["dir"]
+            tick = int(data["tick"])
+            last = previous.pop(key, None)
+            if "pivot" not in data or data["movement"] not in ("Underlap", "Recycle", "WaitBehindWinger"):
+                continue
+            previous[key] = tick
+            if last is None or tick // 16 != last // 16 + 1 or not 12 <= tick - last <= 20:
+                continue
+        counts = totals[slot, data["movement"]]
+        counts[0] += 1
+        if "pivot" not in data:
+            continue
+        counts[1] += 1
+        for i, key in enumerate(("requested", "actual"), 2):
+            x, y = map(float, data[key].split(","))
+            counts[i] += width * .2 <= side * x < width * .6 and y > float(data["pivot"])
+    return dict(totals)
+
+
 if __name__ == "__main__":
+    positions = progression(sys.argv[1])
+    if positions:
+        print("Middle third: Slot Movement Samples KnownPivot RequestedInsideAhead ActualInsideAhead")
+        for key, totals in sorted(positions.items()):
+            print(*key, *totals)
+        print("Repeat observation 3-5 s later, excluding holds and missing pivot")
+        for key, totals in sorted(progression(sys.argv[1], repeat=True).items()):
+            print(*key, *totals)
     samples = evidence(sys.argv[1])
     print("Slot Action Samples Closer ForwardAndInward")
     for (slot, action), sample in sorted(samples.items()):

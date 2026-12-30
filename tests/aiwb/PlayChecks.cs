@@ -31,16 +31,16 @@ internal static class PlayChecks
             }
             Expect(data with { Native = Slot.None }, Movement.HoldWidth);
             Expect(data with { Ball = new(0, -18) }, Movement.HoldWidth);
-            Expect(data, Movement.Underlap, 13.6, 11);
+            Expect(data, Movement.Underlap, 13.6, 15);
             Expect(data with { Native = Slot.None, Tick = 101, Ball = new(0, 24) }, Movement.OfferInPocket, 13.6, 34.5);
             Expect(data with { Native = Slot.None, Tick = 102, Ball = new(0, -18) }, Movement.HoldWidth);
             Expect(data with { Native = Slot.None, Tick = 103 }, Movement.HoldWidth);
-            Expect(data, Movement.Underlap, 13.6, 11, id: 5);
+            Expect(data, Movement.Underlap, 13.6, 15, id: 5);
             Expect(data with { Tick = 101, Blocked = true }, Movement.HoldWidth, id: 5);
             Expect(data with { Tick = 102, Native = Slot.None }, Movement.HoldWidth, id: 5);
             Expect(data with { OnBall = true }, Movement.Underlap);
-            Expect(data with { Wing = new(sign*12, 23) }, Movement.WaitBehindWinger, 13.6, 5);
-            Expect(data with { Midfield = new(sign*11, 22) }, Movement.Recycle, 6.8, 18);
+            Expect(data with { Wing = new(sign*12, 18) }, Movement.WaitBehindWinger, 13.6, 12);
+            Expect(data with { Midfield = new(sign*11, 22) }, Movement.Recycle, 13.6, 15);
             var final = data with { Tick = 104, Ball = new(-sign*26, 36) };
             Expect(final, Movement.OfferInPocket, 13.6, 34.5);
             final = final with { Player = new(sign*14, 33), OtherHigh = true };
@@ -55,11 +55,11 @@ internal static class PlayChecks
             Expect(loss with { Tick = 123 }, Movement.RecoverDiagonally);
             Expect(data with { Tick = 124 }, Movement.HoldWidth);
             Expect(data with { Tick = 125, Carrier = -1 }, Movement.HoldWidth);
-            Expect(data with { Tick = 126, Carrier = 2 }, Movement.Underlap, 13.6, 11);
+            Expect(data with { Tick = 126, Carrier = 2 }, Movement.Underlap, 13.6, 15);
             Expect(loss with { Tick = 127 }, Movement.CounterPress, 10, 4);
             Expect(loss with { Tick = 128, Ball = new(-sign*11, 4) }, Movement.RecoverDiagonally);
             Expect(loss with { Tick = 129 }, Movement.RecoverDiagonally);
-            Expect(data, Movement.Underlap, 13.6, 11, id: 6);
+            Expect(data, Movement.Underlap, 13.6, 15, id: 6);
             Expect(loss, Movement.CounterPress, 10, 4, id: 6);
             var moving = loss with { Tick = 114, Ball = new(sign*3, 4), Player = new(sign*10, 4) };
             Expect(moving, Movement.CounterPress, 2, 4, id: 6);
@@ -68,7 +68,7 @@ internal static class PlayChecks
             Expect(moving with { Tick = 119 }, Movement.RecoverDiagonally, id: 6);
             Expect(loss, Movement.FollowDefensiveShape, id: 2);
             Expect(loss, Movement.FollowDefensiveShape);
-            Expect(data with { Tick = 250 }, Movement.Underlap, 13.6, 11);
+            Expect(data with { Tick = 250 }, Movement.Underlap, 13.6, 15);
             Expect(data with { Ball = new(double.NaN, 2) }, Movement.FollowDefensiveShape);
             Expect(data with { Direction = 0 }, Movement.FollowDefensiveShape);
             Expect(data with { Slot = Slot.DefenderCentre }, Movement.FollowDefensiveShape);
@@ -81,7 +81,7 @@ internal static class PlayChecks
             check(Read(108, id: 4) == null, "Separate players");
             var observed = Read(108);
             check(observed is { Tick: 100, Action: Movement.Underlap } prior &&
-                prior.Start == data.Player && prior.Requested == new Point(sign * (double)13.6f, 11),
+                prior.Start == data.Player && prior.Requested == new Point(sign * (double)13.6f, 15),
                 "Report original target even when player has not moved");
             check(Read(121) == null && Read(110) == null, "Skip stale and backwards samples");
             check(Read(118, onBall: true) != null && Read(126) == null, "No target sample for stock decisions");

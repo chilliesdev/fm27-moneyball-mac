@@ -9,7 +9,7 @@ The BepInEx plugin registers AIWB as a separate in-possession role in the isolat
 1. Start Steam. Leave FM closed. Double-click [Play AIWB.command](../../tools/aiwb-trace/Play%20AIWB.command) in Finder.
 2. Enter the number beside **AIWB Hull Kickoff** for the Hull–Newcastle match. This save starts with both full-backs set to AIWB in a 4-3-3. For a 5-3-2 after the match, choose **AIWB Wing Match 48760**.
 3. Select **Load Game → Local → Live Test**. Check **Tactics → In Possession**. Use **Save Game As** with a new local name to keep progress.
-4. Quit through FM. Leave Terminal open until it confirms the archive in `~/Documents/FM27 AIWB Tests`. The next launch lists the new saves. A failed launch or abnormal exit stops automatic archiving. Keep the test folder if that happens.
+4. Use **Quit to Start Screen**, then **Quit**. Leave Terminal open until it confirms the archive in `~/Documents/FM27 AIWB Tests`. The next launch lists the new saves. If FM faults on exit, the launcher checks for a current log ending in Unity input shutdown. Only a segmentation fault with this marker can start recovery. The launcher checks the archive and keeps the failed client beside the test folder. Other failures leave the test folder in place.
 
 The movement hook assumes Balanced mentality. FM chooses passes and shots. Recovery uses FM's own defensive target. The tests have not established exact turnover timing, trait effects, suitability across leagues or long-term training results. Profiles without scouting knowledge can lack stars.
 
@@ -21,12 +21,38 @@ From the repository root, with FM closed, use the installed BepInEx interop file
 bash tools/visualiser/launch.sh "/absolute/path/to/test.fm" --aiwb-role
 ```
 
+For a full 2D test at 10× from kickoff, prefix that command with `FM27_AIWB_2D=1`. This changes only the disposable client.
+
 1. Load **Local → Live Test**. In Tactics, select **In Possession** and choose **Advanced Inverted Wing-Back** for a full-back or wing-back. Keep a separate defensive role.
 2. Use **Save Game As** with a new local name. Quit the isolated client normally. Wait for the launcher to exit.
 3. Run `python3 tools/aiwb-trace/archive.py`. It checks the client has stopped, copies the local games and logs into a new folder under `~/Documents/FM27 AIWB Tests`, compares file hashes, clears the test preference domain and moves the disposable client to Trash. If any check fails, keep the test folder for inspection.
 4. For the next session, use the same command with the archived .fm path. The launcher always names the new copy **Live Test**.
 
-## Latest full match
+## Progression and spacing revision
+
+The earlier Hull preview placed the right AIWB at (15, 9.40) without checking the MPM. The earlier match trace also showed a recycle request at 0.05 m beyond halfway when the ball was 15.27 m beyond halfway. A midfielder only 3 m beyond the pivot could cancel the underlap.
+
+The [spacing tests](../../tests/aiwb/ProgressionChecks.cs) replace one eligible back at a time in 225 recorded FM projections. They hold the other ten positions fixed. Using 12 m horizontal and 6 m vertical clearance for badges and names on the supplied board, 1,047 of 2,124 progression and final-third placements conflicted before the change. None conflicted after it. In all 24 comparable middle-third projections, AIWB was higher than PWB. A separate replay of middle-third teammate positions through the match adapter tested both directions. All 2,124 requested targets kept at least 4 m clear. On the live Hull board, Armstrong (MPM) and Van Der Brempt (AIWB) displayed separate badges and names. McAtee (AP) and Salinas (AIWB) also had clearance. Other screen scales remain unverified.
+
+The ARM64 test sends 648 native inversion results to the C# adapter for both directions and all four slots. Four synthetic teammate arrangements exercise 2,592 decisions as the ball advances and recedes. For a live check use the isolated kickoff copy, watch open play and run `python3 tests/aiwb/observations.py "<session>/LogOutput.log"` on the archived log. The first table counts off-ball observations in the middle third, at most once per four simulation seconds per slot and direction after tick 1,080. It separates requested positions from actual positions inside the same-side channel ahead of a measured pivot. Missing pivot data contributes only to the sample count. FM can simulate ahead or recalculate an interval. Use one fixture per launch.
+
+The second table checks the next sample on the same flank in the same direction. It requires adjacent four-second bins in log order, 3–5 seconds apart, a known pivot and an underlap, recycle or wait on both observations. It does not establish continuous possession. The separate `follow` analysis discards contradictory endpoints and counts exact duplicates once.
+
+### Hull v Newcastle, 4-3-3
+
+Both trials used copies of **AIWB Hull Kickoff** with Armstrong set to Midfield Playmaker, McAtee as Advanced Playmaker and Eichhorn as the pivot. Both backs used AIWB in possession and PFB out of possession.
+
+In the first trial (0–2), 211 of 370 eligible positions were inside the same-side half-space and ahead of the pivot. Of 141 repeat checks, 126 met both conditions. At tick 1520 Van Der Brempt started 24.43 m wide and 22.43 m behind halfway. After 2.5 s he had advanced 17.37 m but was still 21.27 m wide. Full Match and 2D Classic were selected at 02:08.
+
+The new underlap aims up to a quarter of a lane farther inside (3.4 m on a 68 m pitch). The adjustment fades as the player reaches the half-space or draws level with the target. It keeps the same phase trigger, target depth and teammate clearance. FM controls movement speed.
+
+In the second trial (1–2), Full Match ran in 2D Classic at 10× from kickoff. Both players finished as AIWB. Van Der Brempt scored in the 16th minute. Of 555 middle-third observations with a known pivot, 121 were holds. For the other 434, 430 requested positions and 259 actual positions were inside and ahead. The four exceptions in the targets occurred when the pivot was beyond the 29.5 m progression limit. Both backs stayed short of the pocket in those requests.
+
+Repeat checks met both conditions 79/90 times on the right and 79/89 on the left. For wide starts (at least 20.4 m out on the same side), the counts were 32/43 in the first match and 34/45 in the second. The fixtures developed differently. These counts do not show a reliable speed gain. Salinas moved from 29.30 m wide to 18.29 m wide in four seconds at ticks 1648–1664 in the second match.
+
+Direct exit after the first match faulted on the Backtrace breadcrumbs thread after Unity input shutdown. Returning to the start screen and then quitting succeeded in the second trial. The launcher can retain a completed session after this fault. The underlying crash remains unresolved.
+
+## Previous full match
 
 In session 12, the launcher opened a copy of **AIWB Hull Kickoff**. The [replay log](../../tests/aiwb/fixtures/replay-27.2.1.2536568.txt) shows all 79 original roles and match ID 17 for both full-backs. Hull replaced the injured Muñoz with Buonanotte. Both backs kept AIWB and PFB with three combined stars. Hull beat Newcastle 2–0 at 90+2. Salinas and Van Der Brempt finished as AIWB with ratings of 6.6. FM returned to the inbox and exited with code 0. The archive passed verification. The original save and kickoff copy were unchanged. This result was not saved over the kickoff.
 
@@ -88,7 +114,7 @@ The first frame assumes settled possession or defence. A loss starts one press w
 
 `Step(frame, phase)` follows a supplied phase even if the ball stays still. It rejects a phase that conflicts with possession. The phase names come from FM27's `TeamInstructionPhaseID`. This UI enum does not provide live IWB timing. The replay overload `Step(frame)` infers the phase from equal pitch thirds.
 
-`Preview` returns three baseline targets without changing the runner. The model uses five lanes. It aims 6 m past the pivot, capped 3 m short of the pocket. The pocket is 1.5 m outside the box. An exposed opposite flank delays the run by 1 s. These distances and timings are design choices.
+`Preview` returns three baseline targets without changing the runner. The model uses five lanes. In progression it aims 10 m beyond the pivot with a minimum of 8 m beyond halfway. The moving target also aims at least 6 m beyond the ball. The target stops 5 m short of the pocket before spacing adjustments. The pocket is 1.5 m outside the box. An exposed opposite flank delays the run by 1 s. These distances and timings are design choices.
 
 ## FM27 instruction choices
 
@@ -305,21 +331,21 @@ The [attribute hook](../../tools/aiwb-trace/NativeAttributes.cs) distinguishes t
 
 The match player stores its own integer role ID. On this build, the native converters use 1 through 96 except 17. Bit 58 survives in the match player's two IP rows but converts to 0. The [trial hook](../../tools/aiwb-trace/NativeMatch.cs) checks both converters and assigns 17 only for an exact AIWB match in an eligible slot. This ID is experimental. It is separate from compact formation index 51.
 
-The [ARM64 match test](../../tests/aiwb/match_roles.py) executes the installed assignment function and the native IWB movement calculation on synthetic records. It runs all four slots, both directions, three built-in controls and AIWB. The native trigger returned no inversion at −19.5 m and an inside DM position at −19 m for the 105 m setup. After that trigger the hook requests a same-side CM position, then a same-side AM position in the final third. The phase boundary for the latter uses a third of the pitch. The tests preserve the defensive Full-Back and check the defensive switch.
+The [ARM64 match test](../../tests/aiwb/match_roles.py) executes the installed assignment function and the native IWB movement calculation on synthetic records. It runs all four slots, both directions, three built-in controls and AIWB. The native trigger returned no inversion at −19.5 m and an inside DM position at −19 m for the 105 m setup. The hook waits until the middle third before requesting a same-side CM position, then a same-side AM position in the final third. The phase boundary for the latter uses a third of the pitch. The tests preserve the defensive Full-Back and check the defensive switch.
 
 FM first asks whether to invert. That call tests the DM bit, so it must keep the original result. The following call reads the target slot. The dispatcher changes only that second answer. Other consumers, including the teammate count and rotation cache, retain the native answer.
 
 The tests cover 128 ID conversions, 32 assignments and 224 inversion calls. They also enter two fragments of the attacking routine. Of 192 requests, 96 reached the target lookup and stored the expected position. These tests model the hooks in the emulator. They do not run the C# callbacks inside a match. Some callers test for IWB or PWB before invoking the routine. Only a played match can confirm that AIWB reaches the movement path.
 
-The [spacing hook](../../tools/aiwb-trace/MatchSpacing.cs) reads active teammates for the current request. It uses the player's physical flank and the highest DM as the pivot. Without a DM it uses halfway. A winger inside the channel above the pivot holds AIWB at DM. A midfielder more than 3 m above the pivot drops the requested target by one line. The 96 detached spacing checks cover both directions and all four slots. Live spacing, deliveries, counter-pressing and regains need match verification. The standalone runner still handles several decisions that the hook cannot make.
+The [spacing hook](../../tools/aiwb-trace/MatchSpacing.cs) reads active teammates for the current request. It uses the player's physical flank and the highest DM as the pivot. Without a DM it uses halfway. AIWB stays on the CM line during progression. A cutting winger or a high midfielder can delay the move to AM. The [target calculation](HalfSpace.cs) checks teammates in the channel and looks for a clear passing lane. A high midfielder can leave room to stagger behind them, and a dropping midfielder leaves space to run beyond them. Live spacing, deliveries, counter-pressing and regains need match verification. The standalone runner still handles several decisions that the hook cannot make.
 
 ### Revised match targets and tactical preview
 
 The [match hooks](../../tools/aiwb-trace/NativeTargets.cs) read the results of FM's attack and defence position routines. They require both the full role key and match ID 17. They preserve FM's height field and keep its target during build-up, normal defence, recovery and possession by the player. The [movement adapter](../../tools/aiwb-trace/MatchPlay.cs) checks the native inversion result and the ball's third. It uses a four-tick-per-second clock, estimates passes from carrier changes and treats a wide carrier near goal as a possible delivery. These estimates need live verification. The adapter currently assumes Balanced mentality. FM still chooses the ball carrier's actions.
 
-The [visualiser hook](../../tools/aiwb-trace/Visualiser.cs) passes a private copy of the projection to FM's renderer. It preserves the deep target and changes only eligible AIWB rows for the manager's side. The preview uses the ball's third and the highest defensive midfielder. It is separate from match decisions.
+The [visualiser hook](../../tools/aiwb-trace/Visualiser.cs) passes a private copy of the projection to FM's renderer. It preserves the deep target and changes only eligible AIWB rows for the manager's side. The preview uses the ball’s third, the highest defensive midfielder and the other projected teammates. It leaves more space for badges and names than the match calculation.
 
-The [recorded projection](../../tests/aiwb/fixtures/preview-27.2.1.2536568.txt) matches the three phases shown on Hull's tactics board. In build-up the backs stayed 27 m from the centre line at −27.74 m depth. In progression they moved inside to 15 m on each side at 8.98 m depth, 6 m beyond the pivot. In the final third both reached 32.29 m depth on the 100.58 m preview pitch. A preview uses a short simulation of its own. Do not count those assignment or positioning calls as fixture evidence.
+The earlier [recorded projection](../../tests/aiwb/fixtures/preview-27.2.1.2536568.txt) matches the three phases shown on Hull's tactics board. In build-up the backs stayed 27 m from the centre line at −27.74 m depth. In progression they moved inside to 15 m on each side at 8.98 m depth, 6 m beyond the pivot. In the final third both reached 32.29 m depth on the 100.58 m preview pitch. A preview uses a short simulation of its own. Do not count those assignment or positioning calls as fixture evidence.
 
 The [bridge test](../../tests/aiwb/bridge/BridgeTest.cs) uses the installed Dobby library on four local C functions. It checks 160,000 calls and restoration across two attach and detach cycles. The emulator checks both native argument lists and the coordinates the dispatcher consumes. Neither test runs a match.
 

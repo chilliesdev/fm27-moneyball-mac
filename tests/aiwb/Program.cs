@@ -17,6 +17,7 @@ AssemblyLoadContext.Default.Resolving += (context, name) => name.Name switch
     _ => null
 };
 if (args is ["--bridge", var library]) BridgeTest.Run(interop, library);
+else if (args is ["--progression"]) ProgressionChecks.NativeSweep();
 else if (args is ["--fm27-attributes"])
 {
     Console.WriteLine(Convert.ToHexString(Fm27Attributes.CreateHighlightRecord()));
@@ -112,6 +113,7 @@ static class Checks
         MenuChecks.Run(Check);
         SpacingChecks.Run(Check);
         PlayChecks.Run(Check);
+        ProgressionChecks.Run(Check);
         Readback();
         foreach (Slot slot in slots)
         {
@@ -173,6 +175,7 @@ static class Checks
             var other = side == Slot.LeftSidedPosition ? Slot.RightSidedPosition : Slot.LeftSidedPosition;
             var pivot = side | Slot.DefensiveMidfielderCentre;
             Slot At(float depth, float length = 52.5f) => Fm27TrialRole.Advance(slot, pivot, depth, length);
+            Check(At(-17.501f) == pivot && At(-17.5f) == At(0), "No early CM assignment");
             Check(At(0) == (side | Slot.MidfielderCentre) && At(17.49f) == At(0), "Inside progression");
             Check(At(17.5f) == (side | Slot.AttackingMidfielderCentre) && At(35) == At(17.5f), "Pocket");
             Check(At(19, 60) == At(0) && At(20, 60) == At(35), "Pitch length");
@@ -413,6 +416,7 @@ static class Checks
             }
             if (row[0] != "IP") continue;
             var labels = row[1].Split(' ');
+            ProgressionChecks.Board(Check, tracks, labels, row);
             for (int i = 0; i < 11; i++)
             {
                 if (!labels[i].EndsWith("/IWB")) continue;
@@ -434,12 +438,15 @@ static class Checks
                     var middle = runner.Step(frame with { Ball = new(across, 0) });
                     var high = runner.Step(frame with { Ball = new(across, 33.1914) });
                     Check(build.Target == anchor, "Recorded wide anchor");
-                    Check(preview == new PhaseTargets(build.Target, middle.Target, high.Target), "All nine visualiser zones");
+                    var settled = runner.Step(frame with { Player = preview.Progression, Ball = new(across, 0) });
+                    Check(preview == new PhaseTargets(build.Target, settled.Target, high.Target), "All nine visualiser zones");
+                    Check(middle.Target.Depth == settled.Target.Depth && Math.Abs(middle.Target.Across) >= 11.25 &&
+                        Math.Abs(middle.Target.Across) <= Math.Abs(settled.Target.Across), "Initial diagonal stays inside");
                     const ulong key = Fm27TrialRole.Key;
                     Check(!AiwbTrace.PreviewTarget.TryGet(key, slot, false, 75, 100.58, -33.1914,
                         anchor, null, out var deep) && deep == build.Target, "Keep FM build-up dot");
                     Check(AiwbTrace.PreviewTarget.TryGet(key, slot, false, 75, 100.58, 0,
-                        track[lane + 3], 0, out var progress) && progress == middle.Target, "Progression dot");
+                        track[lane + 3], 0, out var progress) && progress == settled.Target, "Progression dot");
                     Check(AiwbTrace.PreviewTarget.TryGet(key, slot, false, 75, 100.58, 33.1914,
                         track[lane + 6], null, out var final) && final == high.Target, "Final third dot");
                     Check(Math.Sign(middle.Target.Across) == Math.Sign(anchor.Across) &&
@@ -449,6 +456,7 @@ static class Checks
                 samples++;
             }
         }
+        ProgressionChecks.Report(Check);
         Check(samples == 10, "FM27 27.2.1 IWB recordings");
         var original = new Point(-25, -16);
         void Unchanged(ulong role = Fm27TrialRole.Key, Slot slot = Slot.DefenderLeft,
@@ -467,9 +475,9 @@ static class Checks
         Unchanged(ball: 52.501);
         Unchanged(pivot: double.PositiveInfinity);
         Unchanged(width: 45);
-        foreach (var (ball, depth) in new[] { (-17.5, 10.0), (17.499, 10.0), (17.5, 34.5) })
+        foreach (var (ball, depth) in new[] { (-17.5, 14.0), (17.499, 23.499), (17.5, 34.5) })
             Check(AiwbTrace.PreviewTarget.TryGet(Fm27TrialRole.Key, Slot.DefenderLeft, false,
-                68, 105, ball, original, 4, out var result) && result == new Point(-13.6, depth),
+                68, 105, ball, original, 4, out var result) && result.Distance(new Point(-13.6, depth)) < .001,
                 "Visualiser boundaries and pivot");
     }
 }

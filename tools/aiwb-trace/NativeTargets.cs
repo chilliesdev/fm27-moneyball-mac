@@ -10,6 +10,20 @@ internal sealed partial class NativeTeam
     private DefensiveTarget defendOriginal;
     private readonly int[] targetSamples = new int[16 * 40];
 
+    // First off-ball middle-third observation per four seconds and flank.
+    // A repeated simulation of the same interval must not exhaust the log.
+    private readonly int[] progression = new int[8 * 2048];
+    private readonly int[] underlaps = new int[8 * 4096];
+
+    private bool FollowSample(int flank, MovementSample prior)
+    {
+        // The opening minutes can consume the entire per-action quota.
+        // Keep one underlap per two-second bin for the rest of the match.
+        if (prior.Action == Movement.Underlap && prior.Tick is >= 1080 and < 32768)
+            return active && Interlocked.Exchange(ref underlaps[(flank % 8) * 4096 + prior.Tick / 8], 1) == 0;
+        return TargetSample(flank, 16 + (int)prior.Action);
+    }
+
     private void HookTargets()
     {
         Hook<PositionTarget>(0x483e358, Attack, out attackOriginal);
@@ -100,7 +114,8 @@ internal sealed partial class NativeTeam
         var input = new PlayInput(tick, slot, direction, w, h, attack, Slot.None, player, ball, stock,
             -1, holder == p, 0, null, default, null, false, false, roam);
         bool valid = MatchPlay.Valid(input);
-        if (!valid || !MatchSpacing.ReadShape(p, team, holder, ref input))
+        Span<Point> teammates = stackalloc Point[10];
+        if (!valid || !MatchSpacing.ReadShape(p, team, holder, ref input, teammates, out int count))
         {
             if (TargetSample(flank, valid ? 28 : 29))
                 TracePlugin.Menu($"skip slot={(uint)slot} tick={tick} valid={valid} count={ReadByte(team, 0x746)} index={ReadByte(p, 0x23dd)}");
@@ -126,13 +141,21 @@ internal sealed partial class NativeTeam
 
         }
         int identity = HashCode.Combine(match, team, p, slot);
-        var result = decisions.Apply(identity, input, out var movement, out var sample);
+        var result = decisions.Apply(identity, input, out var movement, out var sample, teammates[..count]);
+        if (active && attack && !input.OnBall && tick is >= 1080 and < 32768 &&
+            by >= -h / 3 && by < h / 3 &&
+            Interlocked.Exchange(ref progression[(flank % 8) * 2048 + tick / 16], 1) == 0)
+        {
+            // Record measured and requested positions separately, including
+            // holds and blocked calls. No player IDs or native addresses.
+            TracePlugin.Menu(FormattableString.Invariant($"progress slot={(uint)slot} dir={direction} tick={tick} movement={movement} blocked={input.Blocked} ball={by:F2} halfWidth={w:F2} actual={x:F2},{y:F2} requested={result.Across*direction:F2},{result.Depth*direction:F2} pivot={(input.HasPivot ? input.Pivot : (double?)null):F2}"));
+        }
         if (TargetSample(flank, 4 + (int)movement))
         {
             bool changed = result.Coordinates != stock.Coordinates;
             TracePlugin.Menu(FormattableString.Invariant($"aim slot={(uint)slot} tick={tick} dir={direction} native={(uint)input.Native} movement={movement} changed={changed} onBall={input.OnBall} ball={bx:F2},{by:F2} player={x:F2},{y:F2} stock={stock.Across*direction:F2},{stock.Depth*direction:F2} result={result.Across*direction:F2},{result.Depth*direction:F2} pivot={(input.HasPivot ? input.Pivot : (double?)null):F2}"));
         }
-        if (sample is { } prior && TargetSample(flank, 16 + (int)prior.Action))
+        if (sample is { } prior && FollowSample(flank, prior))
             TracePlugin.Menu(FormattableString.Invariant($"follow slot={(uint)slot} dir={direction} ticks={prior.Tick},{tick} movement={prior.Action} start={prior.Start.Across:F2},{prior.Start.Depth:F2} requested={prior.Requested.Across:F2},{prior.Requested.Depth:F2} actual={x:F2},{y:F2} pivot={(input.HasPivot ? input.Pivot : (double?)null):F2} attack={attack}"));
         return result;
     }

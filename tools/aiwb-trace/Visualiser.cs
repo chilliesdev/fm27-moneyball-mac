@@ -60,18 +60,25 @@ internal static class Visualiser
                 var rows = Read(result, "ProjectedPlayerPositions", out var listKey)?.Get()?.TryCast<Values>();
                 if (rows == null || rows.Count is < 1 or > 22) return;
                 double? pivot = null;
+                Span<Point> teammates = stackalloc Point[rows.Count];
+                int count = 0;
                 var selected = new List<(int Index, Slot Slot, DynamicReference Row)>();
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var row = rows[i]?.Get()?.TryCast<DynamicReference>();
                     if (row == null || !bool.TryParse(Plain(Read(row, "IsOpponent", out _)), out bool opponent) ||
                         opponent || !uint.TryParse(Plain(Read(row, "Position", out _)), out uint mask)) continue;
-                    if ((mask & ~0x300000U) == (uint)Slot.DefensiveMidfielderCentre &&
-                        Number(row, "GraphPointY", out _, out double dm))
-                        pivot = Math.Max(pivot ?? dm, dm);
                     if (ulong.TryParse(Plain(Read(row, "Role", out _)), out ulong role) &&
                         role == Fm27TrialRole.Key && Role.Available((Slot)mask, true))
+                    {
                         selected.Add((i, (Slot)mask, row));
+                        continue;
+                    }
+                    if (!Number(row, "GraphPointY", out _, out double py)) continue;
+                    if ((mask & ~0x300000U) == (uint)Slot.DefensiveMidfielderCentre)
+                        pivot = Math.Max(pivot ?? py, py);
+                    if (Number(row, "GraphPointX", out _, out double px))
+                        teammates[count++] = new Point(px, py);
                 }
                 if (selected.Count == 0) return;
                 Values updated = null;
@@ -80,7 +87,8 @@ internal static class Visualiser
                     if (!Number(row, "GraphPointX", out uint kx, out double x) ||
                         !Number(row, "GraphPointY", out uint ky, out double y)) return;
                     bool change = PreviewTarget.TryGet(Fm27TrialRole.Key, slot, false, __instance.PitchWidth,
-                        __instance.PitchLength, depth, new Point(x, y), pivot, out var target);
+                        __instance.PitchLength, depth, new Point(x, y), pivot, out var target, teammates[..count]);
+                    teammates[count++] = target;
                     if (Interlocked.Increment(ref samples) <= 36)
                         TracePlugin.Menu(FormattableString.Invariant($"preview slot={(uint)slot} depth={depth:F2} original={x:F2},{y:F2} target={target.Across:F2},{target.Depth:F2}"));
                     if (!change) continue;

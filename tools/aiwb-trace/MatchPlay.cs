@@ -67,7 +67,7 @@ internal sealed class MatchPlay
         return sample;
     }
 
-    internal MatchVector Apply(in PlayInput f, out Movement action)
+    internal MatchVector Apply(in PlayInput f, out Movement action, ReadOnlySpan<Point> teammates)
     {
         bool left = slot is Slot.DefenderLeft or Slot.WingBackLeft;
         int flank = left ? -1 : 1;
@@ -105,7 +105,7 @@ internal sealed class MatchPlay
             Mentality = f.Attacking ? TacticMentalities.Attacking : TacticMentalities.Balanced,
             DeliveryReady = f.Carrier >= 0 && f.Ball.Depth >= length - 22
         };
-        var move = runner.Step(frame, phase);
+        var move = runner.Step(frame, phase, teammates);
         action = move.Movement;
         // Retain the native position for build-up, normal defence, the ball
         // carrier, and diagonal recovery. Never move an actual player record.
@@ -121,7 +121,7 @@ internal sealed class MatchDecisions
 {
     private readonly Dictionary<int, MatchPlay> spells = new();
 
-    internal MatchVector Apply(int identity, in PlayInput f, out Movement action, out MovementSample? sample)
+    internal MatchVector Apply(int identity, in PlayInput f, out Movement action, out MovementSample? sample, ReadOnlySpan<Point> teammates = default)
     {
         action = Movement.FollowDefensiveShape;
         sample = null;
@@ -133,7 +133,7 @@ internal sealed class MatchDecisions
                 if (spells.Count >= 128) spells.Clear();
                 spells[identity] = play = new MatchPlay(f);
             }
-            var result = play.Apply(f, out action);
+            var result = play.Apply(f, out action, teammates);
             sample = play.Observe(f, action, result);
             return result;
         }

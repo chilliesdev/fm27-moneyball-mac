@@ -137,7 +137,7 @@ public sealed class Runner
             throw new ArgumentException("Invalid build-up anchor or pivot");
         double channel = side * width / 5;
         double pocket = goal - BoxDepth - 1.5;
-        double advance = Math.Min(pocket - 3, Math.Max(0, pivotDepth + 6));
+        double advance = HalfSpace.Progression(goal, pivotDepth, 0);
         return new(buildUp, new(channel, advance), new(channel, pocket));
     }
 
@@ -146,7 +146,9 @@ public sealed class Runner
         f.Ball.Depth < -goal / 3 ? Phase.BuildUp :
         f.Ball.Depth < goal / 3 ? Phase.Progression : Phase.FinalThird);
 
-    public Decision Step(Frame f, Phase phase)
+    public Decision Step(Frame f, Phase phase) => Step(f, phase, default);
+
+    public Decision Step(Frame f, Phase phase, ReadOnlySpan<Point> teammates)
     {
         bool valid = f.InPossession
             ? phase is Phase.BuildUp or Phase.Progression or Phase.FinalThird
@@ -178,21 +180,35 @@ public sealed class Runner
                 Action.SafePass | (f.Pressured || f.LaneBlocked ? Action.None : Action.Carry));
         }
 
-        var (channel, advance) = shape.Progression;
+        double channel = shape.Progression.Across;
+        double advance = HalfSpace.Progression(goal, f.PivotDepth, f.Ball.Depth);
         var pocket = shape.FinalThird.Depth;
-        bool occupied = f.Winger is Point winger && InsideChannel(winger) && winger.Depth > f.PivotDepth;
+        bool final = phase == Phase.FinalThird;
+        bool occupied = f.Winger is Point winger && InsideChannel(winger) &&
+            winger.Depth > f.PivotDepth && winger.Depth >= advance - 5 && (final || winger.Depth <= advance + 5);
         if (f.LaneBlocked || occupied)
         {
             ResetRun();
             if (occupied && f.WideSupportNeeded &&
                 f.WingerRole is InPossessionRole.InsideForward or InPossessionRole.InsideWinger)
                 return new(Movement.SupportWide, new(side * width * .4, advance), Action.SafePass);
-            return new(Movement.WaitBehindWinger, new(channel, Math.Min(advance, f.PivotDepth)), Action.SafePass);
+            if (!occupied)
+                return new(Movement.WaitBehindWinger, new(channel, Math.Min(advance, f.PivotDepth)), Action.SafePass);
+            // A cutting winger can leave a second midfielder behind them.
+            // Find room to receive without running through either player.
+            double wait = Math.Min(advance, f.Winger.GetValueOrDefault().Depth - 6);
+            var support = HalfSpace.Separate(new(channel, wait), width, goal * 2, f.PivotDepth,
+                teammates, false, final, wait);
+            return new(Movement.WaitBehindWinger, support, Action.SafePass);
         }
-        if (f.Midfielder is Point mid && InsideChannel(mid) && mid.Depth > f.PivotDepth + 3)
+        // A dropping playmaker frees the higher lane. Only stagger behind a
+        // midfielder who is already high enough to leave room past the pivot.
+        if (f.Midfielder is Point mid && InsideChannel(mid) &&
+            mid.Depth >= Math.Max(f.PivotDepth + 11, (final ? pocket : advance) - 3))
         {
             ResetRun();
-            return new(Movement.Recycle, new(side * width / 10, Math.Min(pocket - 4, mid.Depth - 4)),
+            var stagger = new Point(channel, Math.Min(final ? pocket - 4 : advance, mid.Depth - 6));
+            return new(Movement.Recycle, HalfSpace.Separate(stagger, width, goal * 2, f.PivotDepth, teammates, false, final),
                 Action.SafePass | Action.WallPass);
         }
         if (phase == Phase.Progression)
@@ -202,10 +218,22 @@ public sealed class Runner
             if (!f.Pressured) options |= Action.Carry | Action.CutInside;
             if (Enabled(PI_TAKE_MORE_RISKS)) options |= Action.ThroughBall;
             if (Enabled(PI_CROSS_FROM_DEEP)) options |= Action.EarlyCross;
-            return new(Movement.Underlap, shape.Progression, options);
+            // From deep and wide, aiming straight at the centre of the
+            // pocket leaves the first few strides almost parallel to the
+            // touchline. Aim up to a quarter-channel further inside. Fade
+            // that lead as we enter the lane or draw level with the target.
+            double outside = side * f.Player.Across - width * .30;
+            double lead = Math.Min(width * .05, (advance - f.Player.Depth) / 5);
+            channel -= side * Math.Max(0, Math.Min(outside, lead));
+            return new(Movement.Underlap, HalfSpace.Separate(new(channel, advance), width, goal * 2,
+                f.PivotDepth, teammates, false, false), options);
         }
 
-        return FinalThird(f, shape.FinalThird);
+        var decision = FinalThird(f, shape.FinalThird);
+        return decision.Movement == Movement.OfferInPocket
+            ? decision with { Target = HalfSpace.Separate(decision.Target, width, goal * 2,
+                f.PivotDepth, teammates, false, true) }
+            : decision;
     }
 
     private Decision FinalThird(Frame f, Point target)

@@ -8,7 +8,7 @@ internal static class PreviewTarget
     // The projection response is in metres from the centre. The raw request
     // uses percentages. Only adjust a confirmed AIWB on the manager's XI.
     internal static bool TryGet(ulong role, Slot slot, bool opponent, double width, double length,
-        double ballDepth, Point original, double? pivot, out Point target)
+        double ballDepth, Point original, double? pivot, out Point target, ReadOnlySpan<Point> teammates = default)
     {
         target = original;
         if (role != Fm27TrialRole.Key || opponent || !Role.Available(slot, true) ||
@@ -18,9 +18,9 @@ internal static class PreviewTarget
             return false;
         int side = slot is Slot.DefenderLeft or Slot.WingBackLeft ? -1 : 1;
         if (ballDepth < -length / 6) return false; // retain FM's deep anchor
-        // Preview needs a valid wide anchor. Only its two higher targets are used here.
-        var phases = new Runner(slot, length, width).Preview(new Point(side * width * .4, original.Depth), pivot ?? 0);
-        target = ballDepth >= length / 6 ? phases.FinalThird : phases.Progression;
+        bool final = ballDepth >= length / 6;
+        double depth = final ? length / 2 - 18 : HalfSpace.Progression(length / 2, pivot ?? 0, ballDepth);
+        target = HalfSpace.Separate(new(side * width / 5, depth), width, length, pivot ?? 0, teammates, true, final);
         return true;
     }
 }

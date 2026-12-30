@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../mod/AdvancedInvertedWingBack/Fm27Attributes.cs" Link="Fm27Attributes.cs" />
     <Compile Include="../../mod/AdvancedInvertedWingBack/Role.cs" Link="Role.cs" />
+    <Compile Include="../../mod/AdvancedInvertedWingBack/HalfSpace.cs" Link="HalfSpace.cs" />
     <Compile Include="../../mod/AdvancedInvertedWingBack/Movement.cs" Link="Movement.cs" />
     <Compile Include="../../mod/AdvancedInvertedWingBack/Fm27TrialRole.cs" Link="Fm27TrialRole.cs" />
     <Reference Include="BepInEx.Core;BepInEx.Unity.IL2CPP;0Harmony;Il2CppInterop.Runtime;Il2CppInterop.Common">
