@@ -158,3 +158,44 @@ class CareerGuard(unittest.TestCase):
             self.assertEqual(entry.read_text(), "original")
             self.assertEqual(self.save.read_bytes(), b"original")
             self.assertTrue((backup / "removed/plugin").is_dir())
+
+    def test_plugin_update_and_recovery(self):
+        import install_steam as installer
+        import json
+        mod = self.data.parent / "mod"
+        guard = mod / "AIWB"
+        plugins = mod / "plugins"
+        plugin = plugins / "AIWB"
+        built = self.data.parent / "build"
+        money = self.data.parent / "mod/FM27MoneyballButton/bin/Release/net6.0"
+        stage = self.data.parent / "stage"
+        for folder in (guard, plugin, built, money, stage):
+            folder.mkdir(parents=True)
+        targets = [plugin / "AiwbTrace.dll", plugins / "FM27MoneyballButton.dll"]
+        manifest = guard / "manifest.json"
+        for target, folder in zip(targets, [built, money]):
+            target.write_bytes(b"old")
+            (folder / target.name).write_bytes(b"new")
+        def hashes():
+            return {str(p.relative_to(mod)): steam.digest(p) for p in targets}
+        manifest.write_text(json.dumps(hashes()))
+        def verify(_, expected):
+            self.assertEqual(hashes(), expected)
+            if targets[0].read_bytes() == b"new" and fail:
+                raise ValueError("failed final check")
+        with patch.multiple(installer, GUARD=guard, MOD=mod, PROFILE=self.data, PLUGIN=plugin,
+                            PLUGINS=plugins, BUILT=built, HERE=self.data.parent / "tools/aiwb-trace"), \
+                patch.object(installer.launch_guard, "check") as check, patch.object(steam, "check_build", verify):
+            fail = True
+            with self.assertRaisesRegex(ValueError, "failed final check"):
+                installer.update_plugins(stage)
+            self.assertTrue(all(p.read_bytes() == b"old" for p in targets))
+            self.assertEqual(json.loads(manifest.read_text()), hashes())
+            fail = False
+            with patch.object(installer, "datetime") as clock:
+                clock.now.return_value.strftime.return_value = "second-backup"
+                installer.update_plugins(stage)
+            self.assertTrue(all(p.read_bytes() == b"new" for p in targets))
+            self.assertEqual(json.loads(manifest.read_text()), hashes())
+            self.assertEqual(check.call_count, 2)
+            self.assertEqual(self.save.read_bytes(), b"original")

@@ -112,6 +112,7 @@ static class Checks
         TrialRole();
         MenuChecks.Run(Check);
         SpacingChecks.Run(Check);
+        RotationChecks.Run(Check);
         PlayChecks.Run(Check);
         ProgressionChecks.Run(Check);
         Readback();

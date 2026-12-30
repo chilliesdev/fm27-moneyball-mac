@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -19,7 +18,8 @@ internal sealed class WorldCache
     private readonly Dictionary<string,Snapshot> _next=new();
     private readonly Task<Dictionary<string,Snapshot>> _load;
     private Task _saving;
-    private bool _dirty;
+    private int _changed;
+    internal bool CheckpointDue=>_changed>=4096;
 
     internal WorldCache(string[] keys,string career,string path=null)
     {
@@ -57,11 +57,19 @@ internal sealed class WorldCache
     internal int CachedCount=>_load.IsCompletedSuccessfully?_load.Result.Count:0;
     internal bool CanCheck(string id)=>_load.IsCompletedSuccessfully&&_load.Result.ContainsKey(id);
 
+    // Skip the five verification fields when the cheaper live check
+    // already proved that the cache is stale.
+    internal bool CanCheck(string id,int club,int apps,double? minutes)
+    {
+        if(!CanCheck(id)||!minutes.HasValue)return false;
+        var entry=_load.Result[id];
+        return entry.Club==club && entry.Apps==apps && minutes==entry.Values[Array.IndexOf(_keys,"Minutes")];
+    }
+
     internal bool TryRead(string id,int club,int apps,double? minutes,Dictionary<string,object> checks)
     {
-        if(!CanCheck(id))return false;
+        if(!CanCheck(id,club,apps,minutes))return false;
         var entry=_load.Result[id];
-        if(entry.Club!=club||entry.Apps!=apps||minutes==null||minutes!=entry.Values[Array.IndexOf(_keys,"Minutes")])return false;
         foreach(var pair in checks)
         {
             int j=Array.IndexOf(_keys,pair.Key);
@@ -72,7 +80,6 @@ internal sealed class WorldCache
             double d=entry.Values[i];
             checks[_keys[i]]=!double.IsFinite(d)?null:_keys[i]=="IsGoalkeeper"?(d>0).ToString():d;
         }
-        _next[id]=entry;
         return true;
     }
     internal void Store(string id,int club,int apps,Dictionary<string,object> stats)
@@ -84,28 +91,30 @@ internal sealed class WorldCache
             data[i]=value switch{double d=>d,"True"=>1,"False"=>0,_=>double.NaN};
         }
         _next[id]=new Snapshot(club,apps,data);
-        _dirty=true;
+        _changed++;
     }
     internal Task Loaded=>_load;
     internal Task Saving=>_saving??Task.CompletedTask;
     internal void Save()
     {
-        if(!_dirty||_saving?.IsCompleted==false)return;
+        if(_changed==0||_saving?.IsCompleted==false)return;
         // A delta pass contributes only changed players. Retain the other
         // snapshots for a later cold start. Never modify the load task result
         // concurrently with the writer.
         if(!_load.IsCompletedSuccessfully)return;
         foreach(var (id,entry) in _next)_load.Result[id]=entry;
         _next.Clear();
-        var rows=_load.Result.ToArray();
-        _dirty=false;
+        // Only this method merges changes. While the writer runs, new
+        // observations go to _next and the loaded table stays read-only.
+        var rows=_load.Result;
+        _changed=0;
         _saving=Task.Run(()=>{
             try
             {
                 string tmp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
                 using(var writer=new BinaryWriter(File.Create(tmp),Encoding.UTF8))
                 {
-                    writer.Write(_schema);writer.Write(rows.Length);
+                    writer.Write(_schema);writer.Write(rows.Count);
                     foreach(var (id,entry) in rows)
                     {
                         writer.Write(int.Parse(id));writer.Write(entry.Club);writer.Write(entry.Apps);

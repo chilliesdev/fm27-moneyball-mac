@@ -66,6 +66,8 @@ internal sealed partial class NativeTeam
     private MatchVector ResolveTarget(nint p, nint state, nint source, nint point, nint context, MatchVector stock, bool attack)
     {
         var slot = (Slot)ReadInt32(p, CurrentSlot);
+        if (attack && MidfieldRotation.CanRotate(slot) && point != 0 && state != 0 && source != 0 && context != 0)
+            return RotateMidfield(p, state, source, context, stock);
         int flank = slot switch
         {
             Slot.DefenderRight => 0, Slot.DefenderLeft => 1,
@@ -157,6 +159,24 @@ internal sealed partial class NativeTeam
         }
         if (sample is { } prior && FollowSample(flank, prior))
             TracePlugin.Menu(FormattableString.Invariant($"follow slot={(uint)slot} dir={direction} ticks={prior.Tick},{tick} movement={prior.Action} start={prior.Start.Across:F2},{prior.Start.Depth:F2} requested={prior.Requested.Across:F2},{prior.Requested.Depth:F2} actual={x:F2},{y:F2} pivot={(input.HasPivot ? input.Pivot : (double?)null):F2} attack={attack}"));
+        return result;
+    }
+
+    private MatchVector RotateMidfield(nint p, nint state, nint source, nint context, MatchVector stock)
+    {
+        var match = ReadIntPtr(p, 0x280);
+        var team = ReadIntPtr(p, 0x288);
+        if (match == IntPtr.Zero || team == IntPtr.Zero || ReadIntPtr(team, 0x630) != match || ReadByte(match, 0x1556a) == 4 ||
+            (ReadByte(state, 0x50) & 4) != 0 || ReadIntPtr(p, 0x20b0) != IntPtr.Zero) return stock;
+        var pitch = ReadIntPtr(match, 0x153f8);
+        var forward = ReadIntPtr(match, 0x15428);
+        if (pitch == IntPtr.Zero || forward == IntPtr.Zero) return stock;
+        int dir = team == forward ? 1 : -1;
+        var ball = new Point(Number(source, 0x170) * dir, Number(source, 0x174) * dir);
+        var result = MidfieldRotation.Match(p, team, ReadIntPtr(context, 0x158), dir,
+            Number(pitch, 0x278), Number(pitch, 0x27c), ball, stock);
+        if (result.Coordinates != stock.Coordinates && TargetSample(dir > 0 ? 0 : 4, 39))
+            TracePlugin.Menu(FormattableString.Invariant($"Midfield rotation slot={ReadInt32(p, CurrentSlot)} tick={ReadInt32(match, 0x154ec)} original={stock.Across*dir:F2} target={result.Across*dir:F2}"));
         return result;
     }
 

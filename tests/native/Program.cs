@@ -12,8 +12,8 @@ if(args.Length==2&&args[0]=="--scan-replay")
     using var file=new StreamReader(new System.IO.Compression.GZipStream(File.OpenRead(args[1]),System.IO.Compression.CompressionMode.Decompress));
     var header=JsonSerializer.Deserialize<JsonElement>(file.ReadLine());
     var identity=header[1].GetString();
-    int bound=DirectoryScan.LastIndex(args[1],identity);
     var replay=new DirectoryScan();
+    int bound=DirectoryScan.LastIndex(args[1],identity,replay);
     var indices=new System.Collections.Generic.HashSet<int>();
     while(file.ReadLine() is string line)
     {
@@ -21,17 +21,23 @@ if(args.Length==2&&args[0]=="--scan-replay")
         foreach(var row in block.RootElement.EnumerateArray())indices.Add(row[0].GetInt32());
     }
     if(bound!=indices.Max())throw new Exception("Missing last player");
-    int seen=0,steps=0;
+    int seen=0,steps=0,firstBatch=0;
+    var visited=new System.Collections.Generic.HashSet<int>();
     do
     {
         if(++steps>10000)throw new Exception("Discovery did not finish");
         while(replay.Next(out int index,out bool first))
         {
+            if(first && (!visited.Add(index) || (visited.Count<=indices.Count && !indices.Contains(index))))
+                throw new Exception("Duplicate or incorrectly prioritised probe");
+            if(first&&visited.Count<=16000&&indices.Contains(index))firstBatch++;
             if(first&&index is >14019 and <=14848){replay.Miss(index,first);continue;}
             if(indices.Contains(index)){seen++;replay.High=Math.Max(index,replay.High);}
         }
     }while(!replay.Finished(false,bound,0));
-    if(seen!=indices.Count)throw new Exception("Skipped player during replay");
+    if(seen!=indices.Count || visited.Count!=replay.End || replay.Probes!=visited.Count)
+        throw new Exception("Skipped player or gap during replay");
+    Console.WriteLine($"PASS first 16,000 probes · {indices.Count(i=>i<=16000)} sequential vs {firstBatch} with prior IDs");
     Console.WriteLine($"PASS sparse directory replay · {seen} players through {bound}");
 }
 var fixtureFile=Path.GetTempFileName();
@@ -49,6 +55,15 @@ try
         DirectoryScan.LastIndex(fixtureFile,career.Replace("665","33"))!=0||
         DirectoryScan.LastIndex(fixtureFile,career.Replace("3=103","3=999"))!=0)
         throw new Exception("Unsafe scan bounds");
+    var hints=new DirectoryScan();
+    if(DirectoryScan.LastIndex(fixtureFile,career,hints)!=337330 ||
+        !hints.Next(out int firstHint,out _) || firstHint!=337330 ||
+        !hints.Next(out int nextHint,out _) || nextHint!=13 ||
+        !hints.Next(out int gap,out _) || gap!=1)throw new Exception("Known references before gaps");
+    WriteFixture("[[13,{}],[13,{}]]");
+    var ignored=new DirectoryScan();
+    if(DirectoryScan.LastIndex(fixtureFile,career,ignored)!=0 || !ignored.Next(out gap,out _) || gap!=1)
+        throw new Exception("Duplicate hints trusted");
     WriteFixture("[[337330,{}]]");
     if(DirectoryScan.LastIndex(fixtureFile,career)!=0)throw new Exception("Truncated snapshot trusted");
     WriteFixture("broken");
@@ -148,15 +163,16 @@ double Smooth(int frames, double frame=1.0/30)
 }
 var steady=Smooth(100);
 var slow=budget.Next(.075,true,false);
-if(steady>1.5 || slow>=steady*.6 || Smooth(8)>slow || Smooth(100)!=steady)
+if(steady is <3 or >3.11 || slow>1.45 || Smooth(8)>slow || Smooth(100)!=steady)
     throw new Exception("Scan must back off after a stall and recover gradually");
 if(budget.Next(.033,false,false)>1.35 || budget.Next(.033,true,true)>.45 ||
-   Smooth(120,1.0/60)>.8 || Smooth(120,.1)<=0)
+   Smooth(120,1.0/60)>1.6 || Smooth(120,.1)<=0)
     throw new Exception("Background work must respect frame rate and profile priority");
 Console.WriteLine("PASS scan and update pacing");
 if(FrameBudget.FieldLimit(.1,57)!=57 || FrameBudget.FieldLimit(1,57)!=92 ||
-   FrameBudget.FieldLimit(1.45,57)!=114)
-    throw new Exception("Limit queued callbacks to two complete stat rows");
+   FrameBudget.FieldLimit(1.45,57)!=114 || FrameBudget.FieldLimit(steady,57)!=228 ||
+   FrameBudget.FieldLimit(slow,57)>114)
+    throw new Exception("Limit queued callbacks during recovery and stable discovery");
 Console.WriteLine("PASS callback limit");
 var slice=Smooth(150);
 budget.Finish(slice,20);
@@ -268,6 +284,9 @@ try
     await cache.Saving;
     var next=new WorldCache(keys,"Hull",path);
     await next.Loaded;
+    if(next.CanCheck("42",123,11,906)||next.CanCheck("42",123,12,905)||
+       next.CanCheck("42",12,11,905)||next.CanCheck("42",123,11,null)||!next.CanCheck("42",123,11,905))
+        throw new Exception("Requested extra checks for an invalidated cache row");
     if(next.TryRead("42",123,11,906,new())||next.TryRead("42",123,12,905,new())||
        next.TryRead("42",12,11,905,new())||next.TryRead("42",123,11,905,new(){{"OverallGoals",1d}})||
        next.TryRead("42",123,11,905,new(){{"OverallGoals",null}}))
@@ -283,6 +302,16 @@ try
     await combined.Loaded;
     if(!combined.CanCheck("42")||!combined.CanCheck("43"))
         throw new Exception("Delta checkpoint discarded earlier players");
+    for(int i=0;i<4096;i++)
+        combined.Store((1000+i).ToString(),123,11,new(){{"Minutes",905d},{"OverallGoals",0d}});
+    if(!combined.CheckpointDue)throw new Exception("Partial scan never saved");
+    combined.Save();
+    await combined.Saving;
+    var resumed=new WorldCache(keys,"Hull",path);
+    await resumed.Loaded;
+    if(combined.CheckpointDue||resumed.CachedCount!=4098||!resumed.CanCheck("5095",123,11,905)||
+       resumed.TryRead("5095",123,11,905,new(){{"OverallGoals",3d}}))
+        throw new Exception("Partial stats were lost or reused without verification");
     var different=new WorldCache(keys,"Elsewhere",path);
     await different.Loaded;
     if(different.CanCheck("42"))throw new Exception("Cache leaked between careers");

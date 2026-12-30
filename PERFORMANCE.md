@@ -101,3 +101,18 @@ Version 5.8.2 restored 171,442 players in 8.05 seconds without a full player che
 ### Normal launch with 5.8.2
 
 With the meter removed and the original cache restored, FM27 loaded only Moneyball 5.8.2. The original career opened at 19:30 on 26 November 2031. Moneyball restored 171,442 players in 4.90 seconds and checked the fixture calendar in 9.1 seconds. The Squad tab showed 13 results with the 900-minute filter. The original save's SHA-256 checksum and Moneyball preferences stayed unchanged.
+
+## Player discovery with an older directory, 30 December 2026
+
+The local Moneyball build used a copy of the Hull City career dated 9 May 2032 on FM27 27.2.1.2536568. The earlier directory could guide the scan, but it was too old to restore rankings. Moneyball read known player IDs first, then checked gaps. It verified player data before reuse. Counts are provisional players found in the progress log.
+
+| Run | 1 minute | 5 minutes | 10 minutes | Dispatch time per frame at 1 minute |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier installed build, range across sessions | 3,236–3,896 | 15,609–16,701 | 26,805–30,850 | 0.81–0.88 ms |
+| Test build with copied cache | 9,389 | 34,553 | — | 0.99 ms |
+| Repeat with partial cache | 15,413 | — | — | 1.26 ms |
+| Second repeat with partial cache | 15,395 | 72,128 | 130,893 | 1.41 ms |
+
+A dash means the run did not reach that sample. The first test entered a match. The next client crashed during a formation change. The last run used the fixtures screen for the first ten minutes. It reached 155,062 players at twelve minutes with zero reported scan errors before the client stalled in role selection. Other activity on the Mac varied. These measurements show early progress and dispatch cost. They do not measure total frame time or guarantee the same speed on a new career.
+
+The offline replay used 186,017 players with indices up to 337,330. The first 16,000 lookups found 16,000 known indices with the old directory and 912 in sequential order. The replay also checked empty ranges, retries and complete coverage.

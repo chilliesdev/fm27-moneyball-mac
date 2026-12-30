@@ -25,6 +25,15 @@ internal sealed partial class NativeTeam : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void Compute(IntPtr team);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ValidatePosition(IntPtr lineup, int index);
+    private ValidatePosition validatePositionOriginal;
+    private const int PositionValidator = 0x4b2a77c, FormationReader = 0x4989a98;
+    private Pack unpackOriginal;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int ChangeShape(nint controller, nint value, int inPossession);
+    private ChangeShape changeOriginal;
+    [ThreadStatic] private static bool changingShape;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void Encode(IntPtr record, ulong mask);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate ulong Decode(IntPtr record);
@@ -144,6 +153,13 @@ internal sealed partial class NativeTeam : IDisposable
             (0x4b2820c,"27D52A8B53A51AB4"), (0x4b260c0,"1690EDC559AD6700"),
             (0x4b28d24,"F4A5A2B64F9EE5BD"), (0x4b27fec,"B13349008041896A"),
             (0x560518,"9B0F1AD1C97511B0"), (0x5605d0,"A525AB8E708E77E7"),
+            (0x4989a98,"7B46DD8D46C8A576"), (0x4989b78,"ECD1C125284EF82A"),
+            (0x529724,"FF6363E68CE25DD9"), (0x5297f0,"3A31CC57ED4AD4E0"),
+            (0x529810,"E540F74532708A16"), (0x4989928,"574BB81E7918617F"),
+            (0x4989bd0,"F2B1408E857B1CB4"), (0x498a6d4,"58079BF2194A1BD2"),
+            (0x4b29e94,"EA5CAC370144ECB7"),
+            (0x4b2a77c,"5BB7D9533F237E29"), (0x4b2a96c,"3EEC58885AEC2761"),
+            (0x4b2aa6c,"72B564B5221672DE"), (0x4b29d1c,"6D6D18D74FEFBA81"),
             (0x4b220c8,"4BEB9C7290304214"), (0x4991e84,"8A46C61FC3A2E2A1")
         })
         {
@@ -177,14 +193,24 @@ internal sealed partial class NativeTeam : IDisposable
 
     // Observation mode delegates every selection to FM. In selector mode
     // the extra role needs its own entry in FM's instruction storage.
-    public void ObserveSelection()
+    // Enter the actual reverse P/Invoke stubs on the startup thread.
+    // First-use compilation during an edit on FM's Application thread
+    // has faulted in CoreCLR's GC write barrier. Null probes return here
+    // before the hooks are installed and never enter the simulation.
+    public unsafe void ObserveSelection()
     {
-        Hook<Lookup>(0x5605d0, ObserveLookup, out lookupOriginal);
-        Hook<Choose>(0x560518, ObserveChoose, out chooseOriginal);
+        Lookup lookup = ObserveLookup;
+        Choose choose = ObserveChoose;
+        var read = (delegate* unmanaged[Cdecl]<nint, nint, nint>)GetFunctionPointerForDelegate(lookup);
+        var select = (delegate* unmanaged[Cdecl]<nint, nint, ulong, int>)GetFunctionPointerForDelegate(choose);
+        Require(read(0, 0) == 0 && select(0, 0, 0) == 0, "Selection callback startup");
+        Hook<Lookup>(0x5605d0, lookup, out lookupOriginal);
+        Hook<Choose>(0x560518, choose, out chooseOriginal);
     }
 
     private int ObserveChoose(IntPtr tactic, IntPtr player, ulong mask)
     {
+        if (chooseOriginal == null && tactic == IntPtr.Zero && player == IntPtr.Zero) return 0;
         if (active && mask == Key)
         {
             try { return SelectTrial(tactic, player); }
@@ -198,6 +224,7 @@ internal sealed partial class NativeTeam : IDisposable
 
     private IntPtr ObserveLookup(IntPtr tactic, IntPtr player)
     {
+        if (lookupOriginal == null && tactic == IntPtr.Zero && player == IntPtr.Zero) return IntPtr.Zero;
         var row = lookupOriginal(tactic, player);
         if (requested != 0 && row != IntPtr.Zero)
         {
@@ -216,6 +243,71 @@ internal sealed partial class NativeTeam : IDisposable
             catch (Exception) { fault = true; }
         }
         return row;
+    }
+
+    private unsafe void HookTactics()
+    {
+        ChangeShape change = ChangeFormation;
+        var edit = (delegate* unmanaged[Cdecl]<nint, nint, int, int>)GetFunctionPointerForDelegate(change);
+        Require(edit(0, 0, 0) == 0, "Formation callback startup");
+        Hook<ChangeShape>(0x529724, change, out changeOriginal);
+        Hook<Pack>(FormationReader, ReadFormation, out unpackOriginal);
+        Hook<ValidatePosition>(PositionValidator, ValidateTacticPosition, out validatePositionOriginal);
+    }
+
+    // The editor copies the current tactic, reads a preset into that
+    // copy, then applies it. Tactic loads and slot switches are separate.
+    private int ChangeFormation(nint controller, nint value, int inPossession)
+    {
+        if (changeOriginal == null && controller == 0 && value == 0) return 0;
+        bool previous = changingShape;
+        changingShape = active && inPossession == 1;
+        try { return changeOriginal(controller, value, inPossession); }
+        finally { changingShape = previous; }
+    }
+
+    // The formation loader inlines eleven compact readers. None calls
+    // ReadRole. Restore the IP selection before the caller validates its XI.
+    private void ReadFormation(IntPtr address, IntPtr records, int copyShape, int name)
+    {
+        var lineup = address + 0x120;
+        var backs = changingShape && copyShape == 1 && name == 0 && address != IntPtr.Zero && records != IntPtr.Zero
+            ? TacticValidation.SelectedBacks(lineup) : Slot.None;
+        unpackOriginal(address, records, copyShape, name);
+        if ((active || address == team) && address != IntPtr.Zero && records != IntPtr.Zero)
+            TacticValidation.RestorePacked(lineup, records);
+        if (backs == Slot.None) return;
+        try
+        {
+            foreach (var slot in new[] { Slot.DefenderRight, Slot.DefenderLeft, Slot.WingBackRight, Slot.WingBackLeft })
+            {
+                if ((backs & slot) == 0) continue;
+                var row = TacticValidation.DefaultBack(lineup, slot);
+                if (row != 0 && AssignTrial(row, slot, address + 0x7b0, out var flags))
+                    TracePlugin.Menu($"formation retained AIWB slot={(uint)slot} flags={flags}");
+            }
+        }
+        catch (Exception error) { TracePlugin.Failed(error); }
+    }
+
+    // FM validates each IP row against an inline stock-only mask on tactic
+    // changes. The failure branch resets the role, duty and instructions.
+    // Check the incoming XI itself, never a previous tactic or player.
+    private void ValidateTacticPosition(IntPtr lineup, int index)
+    {
+        if ((!active && lineup != team + 0x120) || lineup == IntPtr.Zero || (uint)index >= 11)
+        {
+            validatePositionOriginal(lineup, index);
+            return;
+        }
+        if (TacticValidation.Selected(lineup, index)) return;
+
+        // Repairing any other slot can OR the default role into every
+        // custom back in this XI. Undo only that exact change.
+        Span<ulong> before = stackalloc ulong[11];
+        TacticValidation.Capture(lineup, before);
+        validatePositionOriginal(lineup, index);
+        TacticValidation.RestoreNeighbours(lineup, before);
     }
 
     private void WriteRole(IntPtr record, ulong mask)
@@ -373,7 +465,10 @@ internal sealed partial class NativeTeam : IDisposable
             Select(4, null);
             Require(ReadInt64(team, Options + 8) == 1L << 7, "Full-Back choices changed");
             Select(key, null);
-            Require((ulong)ReadInt64(team, Options + 32) == ip, "AIWB choices changed");
+            var validate = GetDelegateForFunctionPointer<ValidatePosition>(image + PositionValidator);
+            validate(team + 0x120, 1);
+            Require(selected(team + Position) == Key && (ulong)ReadInt64(team, Options + 32) == ip,
+                "Tactic validation changed AIWB or its instructions");
         }
         else Prepare(slot, key, ip, oop);
         compile(team);
@@ -412,6 +507,7 @@ internal sealed partial class NativeTeam : IDisposable
         Hook<Decode>(0x4ac77d8, ReadRole, out decodeOriginal);
         Hook<Validate>(0x4b220c8, ValidateChoice, out validateOriginal);
         Hook<Compute>(0x4991e84, CompileChoices, out computeOriginal);
+        HookTactics();
         HookEditor();
         foreach (var pair in controls)
         {
@@ -438,6 +534,17 @@ internal sealed partial class NativeTeam : IDisposable
         }
         Require(!fault && channels >= 256 && writes == 256 && reads == 256 && runs == 256,
             $"Hook counts {channels}/{writes}/{reads}/{runs}");
+        var unpack = GetDelegateForFunctionPointer<Pack>(image + FormationReader);
+        foreach (int slot in slots)
+        {
+            Prepare(slot, Key, 0, 0);
+            pack(team, team + Packed, 0, 0);
+            WriteInt64(team, Position + 64, 4);
+            unpack(team, team + Packed, 0, 0);
+            Require(ReadInt32(team, Position) == slot && selected(team + Position) == Key,
+                "Packed tactic lost AIWB");
+        }
+        log("Native XI: AIWB retained through formation load and position validation.");
         CheckEditor(slots);
         CheckAttributes(log);
         CheckMatch(log);

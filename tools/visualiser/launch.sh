@@ -59,7 +59,7 @@ cp "$DATA/games/config.xml" "$Q/data/games/"
 cat >"$Q/guard.sb" <<EOF
 (version 1)
 (allow default)
-(deny file-write* (subpath "$Q/data/cloud") (subpath "$Q/backups") (subpath "$DATA") (subpath "$MOD") (subpath "$HOME/Library/Application Support/Steam/userdata") (literal "$HOME/Library/Preferences/com.SportsInteractive.FootballManager27.plist"))
+(deny file-write* (subpath "$Q/data/cloud") (subpath "$Q/backups") (subpath "$DATA") (subpath "$MOD") (subpath "$HOME/Library/Application Support/FM27 AIWB") (subpath "$HOME/Library/Application Support/Steam/userdata") (literal "$HOME/Library/Preferences/com.SportsInteractive.FootballManager27.plist"))
 EOF
 APP="$Q/shadow/FMAuto44.app"
 mv "$Q/shadow/fm.app" "$APP"
@@ -93,7 +93,25 @@ if [[ "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-r
     if [[ "$mode" == --aiwb-steam ]]; then
         mkdir "$Q/BepInEx/plugins/AIWB"
         cp "$Q/staging/"{AiwbTrace.dll,libAiwbScore.dylib} "$Q/BepInEx/plugins/AIWB/"
-        cp "$MOD/BepInEx/plugins/"{FM27MoneyballButton.dll,moneyball.config.txt} "$Q/BepInEx/plugins/"
+        cp "$MOD/BepInEx/plugins/moneyball.config.txt" "$Q/BepInEx/plugins/"
+        if [[ "${FM27_QA_LOCAL_MONEYBALL:-}" == 1 ]]; then
+            # Test both working-tree builds before updating the Steam install.
+            FM27_BEPINEX_DIR="$Q/BepInEx" dotnet build mod/FM27MoneyballButton -c Release -o "$Q/staging/moneyball" \
+                -p:UseSharedCompilation=false -p:NuGetAudit=false --disable-build-servers
+            cp "$Q/staging/moneyball/FM27MoneyballButton.dll" "$Q/BepInEx/plugins/"
+            for cache in moneyball.world.gz moneyball.live moneyball.fixtures; do
+                file="$MOD/BepInEx/plugins/$cache"
+                if [[ -f "$file" && ! -L "$file" ]]; then cp -c "$file" "$Q/BepInEx/plugins/"; fi
+            done
+            if [[ -n "${FM27_QA_TACTIC:-}" ]]; then
+                test -f "$FM27_QA_TACTIC" && test ! -L "$FM27_QA_TACTIC" || exit 73
+                mkdir -p "$Q/data/tactics"
+                cp -c "$FM27_QA_TACTIC" "$Q/data/tactics/Live Test.fmf"
+            fi
+            shasum -a 256 "$Q/BepInEx/plugins/"{AIWB/AiwbTrace.dll,FM27MoneyballButton.dll}
+        else
+            cp "$MOD/BepInEx/plugins/FM27MoneyballButton.dll" "$Q/BepInEx/plugins/"
+        fi
         export FM27_AIWB_PROFILE="$Q/data" PYTHONDONTWRITEBYTECODE=1
         printf '%s\n' 27.2.1.2536568 > "$Q/data/.aiwb-profile"
         PYTHONPATH=tools/aiwb-trace python3 -B -c 'import steam,sys; q=steam.Path(sys.argv[1]); steam.lock_games(q/"data", q/"backups")' "$Q"

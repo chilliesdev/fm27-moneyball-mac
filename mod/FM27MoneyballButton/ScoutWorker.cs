@@ -38,9 +38,9 @@ internal sealed class PlayerRecord
 internal sealed class DirectoryScan
 {
     // A snapshot can be too old to restore statistics but still indicate
-    // how far to scan. Only read person indices from the same career. Run
-    // off Unity's thread and bound memory to one compressed-directory block.
-    internal static int LastIndex(string path,string identity)
+    // where to look first. Keep only indices, never stale player data.
+    // Parse off Unity's thread and discard the entire hint on a bad block.
+    internal static int LastIndex(string path,string identity,DirectoryScan scan=null)
     {
         if(string.IsNullOrEmpty(identity)||!File.Exists(path))return 0;
         try
@@ -48,10 +48,26 @@ internal sealed class DirectoryScan
             using var input=new GZipStream(File.OpenRead(path),CompressionMode.Decompress);
             var buffer=new byte[2*1024*1024];
             int used=0,count=0,last=0,expected=0;
+            int[] indices=null;
             while(used<buffer.Length)
             {
                 int read=input.Read(buffer,used,buffer.Length-used);
-                if(read==0)return used==0&&count==expected?last:0;
+                if(read==0)
+                {
+                    if(used!=0||count!=expected||last==0)return 0;
+                    if(scan!=null)
+                    {
+                        var seen=new System.Collections.BitArray(last+1);
+                        foreach(int index in indices)
+                        {
+                            if(seen[index])return 0;
+                            seen[index]=true;
+                        }
+                        scan._known=indices;
+                        scan._scheduled=seen;
+                    }
+                    return last;
+                }
                 int start=0,end=used+read;
                 for(int i=used;i<end;i++)
                 {
@@ -69,6 +85,7 @@ internal sealed class DirectoryScan
                             old[3].Split(',').Intersect(now[3].Split(',')).Take(3).Count()!=3)return 0;
                         expected=header[2].GetInt32();
                         if(expected is <1 or >1000000)return 0;
+                        if(scan!=null)indices=new int[expected];
                         continue;
                     }
                     var json=new Utf8JsonReader(line.Span);
@@ -78,6 +95,7 @@ internal sealed class DirectoryScan
                         if(!json.Read()||!json.TryGetInt32(out int index)||index is <1 or >2000000)return 0;
                         last=Math.Max(last,index);
                         if(++count>expected||!json.Read()||json.TokenType!=JsonTokenType.StartObject)return 0;
+                        if(indices!=null)indices[count-1]=index;
                         json.Skip();
                         if(!json.Read()||json.TokenType!=JsonTokenType.EndArray)return 0;
                     }
@@ -92,6 +110,10 @@ internal sealed class DirectoryScan
         return 0;
     }
 
+    private int[] _known=Array.Empty<int>();
+    private System.Collections.BitArray _scheduled;
+    private int _nextKnown;
+    internal int Probes { get; private set; }
     internal const int Page=512;
     internal int Cursor=1, End=Page, High;
     private readonly Queue<int> _missed=new();
@@ -103,8 +125,17 @@ internal sealed class DirectoryScan
     {
         first=!_missed.TryDequeue(out index);
         if(!first)return true;
+        if(_nextKnown<_known.Length)
+        {
+            index=_known[_nextKnown++];
+            Probes++;
+            return true;
+        }
+        // Fill every gap, including new players and previously empty IDs.
+        while(Cursor<=End && _scheduled!=null && Cursor<_scheduled.Length && _scheduled[Cursor])Cursor++;
         if(Cursor>End)return false;
         index=Cursor++;
+        Probes++;
         return true;
     }
     // A gap or missing callbacks in one page do not prove the end of FM's
@@ -124,6 +155,7 @@ internal sealed class DirectoryScan
 
 internal sealed class PlayerDirectory
 {
+    internal readonly DirectoryScan Scan=new();
     internal int ScanThrough;
     internal string Previous;
     internal bool Rollback, Fixtures;
@@ -229,7 +261,7 @@ internal sealed class ScoutWorker : IDisposable
             {
                 _restored=PlayerDirectory.Decode(result);
                 if(_restored.Roster.Count==0)
-                    _restored.ScanThrough=DirectoryScan.LastIndex(Snapshot,restoreIdentity);
+                    _restored.ScanThrough=DirectoryScan.LastIndex(Snapshot,restoreIdentity,_restored.Scan);
                 // Do not hold the large JSON document on the game thread.
                 return JsonSerializer.SerializeToElement(new {ack=true,restored=_restored.Roster.Count});
             }

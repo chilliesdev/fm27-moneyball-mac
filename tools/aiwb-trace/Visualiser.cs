@@ -61,7 +61,8 @@ internal static class Visualiser
                 if (rows == null || rows.Count is < 1 or > 22) return;
                 double? pivot = null;
                 Span<Point> teammates = stackalloc Point[rows.Count];
-                int count = 0;
+                int count = 0, midfielders = 0, cm = -1;
+                DynamicReference centre = null;
                 var selected = new List<(int Index, Slot Slot, DynamicReference Row)>();
                 for (int i = 0; i < rows.Count; i++)
                 {
@@ -74,6 +75,13 @@ internal static class Visualiser
                         selected.Add((i, (Slot)mask, row));
                         continue;
                     }
+                    if (MidfieldRotation.InCentralGroup((Slot)mask)) midfielders++;
+                    if (MidfieldRotation.CanRotate((Slot)mask))
+                    {
+                        cm = i;
+                        centre = row;
+                        continue;
+                    }
                     if (!Number(row, "GraphPointY", out _, out double py)) continue;
                     if ((mask & ~0x300000U) == (uint)Slot.DefensiveMidfielderCentre)
                         pivot = Math.Max(pivot ?? py, py);
@@ -82,6 +90,34 @@ internal static class Visualiser
                 }
                 if (selected.Count == 0) return;
                 Values updated = null;
+                void Replace(int index, DynamicReference row, uint kx, uint ky, Point target)
+                {
+                    if (updated == null)
+                    {
+                        updated = new Values();
+                        for (int j = 0; j < rows.Count; j++) updated.Add(rows[j]);
+                    }
+                    var replacement = Copy(row);
+                    replacement[kx] = TypedValue.Create((float)target.Across);
+                    replacement[ky] = TypedValue.Create((float)target.Depth);
+                    updated[index] = TypedValue.CreateFromBoxed(replacement);
+                }
+                if (centre != null)
+                {
+                    if (Number(centre, "GraphPointX", out uint cx, out double x) &&
+                        Number(centre, "GraphPointY", out uint cy, out double y))
+                    {
+                        var position = new Point(x, y);
+                        if (midfielders == 1 && selected.Count == 1 &&
+                            MidfieldRotation.TryGet(selected[0].Slot, __instance.PitchWidth, __instance.PitchLength,
+                                depth, position, teammates[..count], true, out var shifted))
+                        {
+                            position = shifted;
+                            Replace(cm, centre, cx, cy, shifted);
+                        }
+                        teammates[count++] = position;
+                    }
+                }
                 foreach (var (i, slot, row) in selected)
                 {
                     if (!Number(row, "GraphPointX", out uint kx, out double x) ||
@@ -91,16 +127,7 @@ internal static class Visualiser
                     teammates[count++] = target;
                     if (Interlocked.Increment(ref samples) <= 36)
                         TracePlugin.Menu(FormattableString.Invariant($"preview slot={(uint)slot} depth={depth:F2} original={x:F2},{y:F2} target={target.Across:F2},{target.Depth:F2}"));
-                    if (!change) continue;
-                    if (updated == null)
-                    {
-                        updated = new Values();
-                        for (int j = 0; j < rows.Count; j++) updated.Add(rows[j]);
-                    }
-                    var replacement = Copy(row);
-                    replacement[kx] = TypedValue.Create((float)target.Across);
-                    replacement[ky] = TypedValue.Create((float)target.Depth);
-                    updated[i] = TypedValue.CreateFromBoxed(replacement);
+                    if (change) Replace(i, row, kx, ky, target);
                 }
                 if (updated == null) return;
                 var projection = Copy(result);

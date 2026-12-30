@@ -68,6 +68,92 @@ def check_entries():
     print(f"PASS {len(entries)} FM27 native entry and call site checks")
 
 
+def check_unpack():
+    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    with PLUGIN.open("rb") as file:
+        base = arm64_offset(file)
+        for start, size in ((0x4989000, 0x5000), (0x5532000, 0x2000)):
+            cpu.mem_map(start, size, UC_PROT_READ | UC_PROT_EXEC)
+            file.seek(base + start)
+            cpu.mem_write(start, file.read(size))
+    xi, packed, end = 0x10000, 0x12000, 0x14000
+    cpu.mem_map(xi, 0x5000, UC_PROT_READ | UC_PROT_WRITE)
+    for pos, slot in ((51, 4), (55, 8), (56, 32), (60, 64)):
+        cpu.mem_write(packed, struct.pack("<H", pos | (20 << 6)) * 11)
+        for reg, value in ((UC_ARM64_REG_X0, xi), (UC_ARM64_REG_X1, packed), (UC_ARM64_REG_X2, 0),
+                           (UC_ARM64_REG_X3, 0), (UC_ARM64_REG_SP, end), (UC_ARM64_REG_LR, end)):
+            cpu.reg_write(reg, value)
+        cpu.emu_start(0x4989a98, end, count=10000)
+        require(cpu.reg_read(UC_ARM64_REG_PC) == end, "Unpack did not return")
+        for i in range(11):
+            position, word = struct.unpack("<I60xQ", cpu.mem_read(xi + 0x120 + i * 72, 72))
+            require(position == slot and word == 0x200000, "Unexpected packed formation fallback")
+    print("PASS reproduced loss of compact AIWB index 51 in 44 native formation reads")
+
+
+def check_change_formation():
+    """Check the editor's phase dispatch and the arguments to the IP reader."""
+    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    with PLUGIN.open("rb") as file:
+        base = arm64_offset(file)
+        for start in (0x529000, 0x4989000):
+            cpu.mem_map(start, 4096, UC_PROT_READ | UC_PROT_EXEC)
+            file.seek(base + start)
+            cpu.mem_write(start, file.read(4096))
+    sp, preset = 0x18000, 0x14000
+    cpu.mem_map(0x10000, 0x10000, UC_PROT_READ | UC_PROT_WRITE)
+
+    def run(start, stop):
+        cpu.emu_start(start, stop, count=100)
+        require(cpu.reg_read(UC_ARM64_REG_PC) == stop, "Unexpected Change Formation branch")
+
+    for phase in (0, 1):
+        cpu.reg_write(UC_ARM64_REG_SP, sp)
+        cpu.reg_write(UC_ARM64_REG_X23, phase)
+        run(0x529800, 0x529808 if phase else 0x52982c)
+        # The UI supplies the chosen preset number. Stop at the preset
+        # lookup and substitute a detached 24-byte result.
+        cpu.reg_write(UC_ARM64_REG_X0, 3)
+        if not phase:
+            run(0x529830, 0x529838)
+            require(cpu.reg_read(UC_ARM64_REG_X0) == sp + 0x68, "OOP tactic copy")
+            continue
+        run(0x52980c, 0x49898fc)
+        require(cpu.reg_read(UC_ARM64_REG_X0) == 3, "IP preset number")
+        cpu.reg_write(UC_ARM64_REG_X0, preset)
+        run(0x4989900, 0x4989924)
+        run(0x4989928, 0x4989a98)
+        args = [cpu.reg_read(reg) for reg in (UC_ARM64_REG_X0, UC_ARM64_REG_X1,
+                                               UC_ARM64_REG_X2, UC_ARM64_REG_X3)]
+        require(args == [sp + 0x68, sp - 0x60, 1, 0], "IP formation reader signature")
+    print("PASS Change Formation dispatch and IP tactic copy")
+
+
+def check_tactic_reset():
+    """Reproduce FM's unmodified IP fallback on detached XIs up to instruction reset."""
+    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    cpu.mem_map(0x4b29000, 0x3000, UC_PROT_READ | UC_PROT_EXEC)
+    with PLUGIN.open("rb") as file:
+        file.seek(arm64_offset(file) + 0x4b29000)
+        cpu.mem_write(0x4b29000, file.read(0x3000))
+    lineup = 0x10000
+    cpu.mem_map(lineup, 0x5000, UC_PROT_READ | UC_PROT_WRITE)
+    for slot in (4, 8, 32, 64):
+        for index in range(11):
+            row = lineup + index * 72
+            cpu.mem_write(lineup, bytes(11 * 72))
+            cpu.mem_write(row, struct.pack("<I60xQ", slot, UI_TEST_KEY | 0x200000))
+            cpu.reg_write(UC_ARM64_REG_X0, lineup)
+            cpu.reg_write(UC_ARM64_REG_X1, index)
+            cpu.reg_write(UC_ARM64_REG_SP, 0x14000)
+            cpu.reg_write(UC_ARM64_REG_LR, 0x13000)
+            cpu.emu_start(0x4b2a77c, 0x4b2aa98, count=20000)
+            fallback, = struct.unpack("<Q", cpu.mem_read(row + 64, 8))
+            require(cpu.reg_read(UC_ARM64_REG_PC) == 0x4b2aa98 and fallback == (4 if slot in (4, 8) else 8),
+                    f"Unexpected FM tactic fallback {slot=} {index=} {fallback=}")
+    print("PASS reproduced stock AIWB reset across all 44 XI rows and back positions")
+
+
 def check_back_lists():
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     pc, row, end = 0x10000, 0x20000, 0x30000
@@ -1083,6 +1169,9 @@ def main():
                         help="Check a disposable four-position AIWB dropdown trial")
     args = parser.parse_args()
     check_entries()
+    check_unpack()
+    check_change_formation()
+    check_tactic_reset()
     check_role_titles()
     check_search_results()
     check_back_lists()
@@ -1090,6 +1179,7 @@ def main():
     labels = Path(__file__).resolve().parents[2] / "mod/FM27MoneyballButton/PreparationRoles.cs"
     ip = labels.read_text().split("Defend=new()")[0]
     known = {int(n): code for n, code in re.findall(r'\[(\d+)\]=new\("(.*?)"', ip)}
+    require(known.pop(UI_TEST_KEY.bit_length() - 1, None) == "AIWB", "Missing mod IP label")
     require(len(known) == 50, "Recheck IP role coverage")
     convert = converters()
     require(convert(0) == 0, "NoRole mismatch")

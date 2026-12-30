@@ -136,6 +136,47 @@ def install(stage):
     print("Installed Steam AIWB. Local profile", PROFILE)
 
 
+def update_plugins(stage):
+    """Replace just the two managed plugins on an existing pinned install."""
+    manifest = GUARD / "manifest.json"
+    digest(manifest)
+    original = json.loads(manifest.read_text())
+    steam.check_build(MOD, original)
+    updated = original.copy()
+    sources = {
+        PLUGIN / "AiwbTrace.dll": BUILT / "AiwbTrace.dll",
+        PLUGINS / "FM27MoneyballButton.dll": HERE.parents[1] / "mod/FM27MoneyballButton/bin/Release/net6.0/FM27MoneyballButton.dll",
+    }
+    for target, source in sources.items():
+        key = str(target.relative_to(MOD))
+        copy(source, stage / target.name)
+        updated[key] = digest(stage / target.name)
+    if updated == original:
+        print("Both plugins are already up to date.")
+        return
+    (stage / manifest.name).write_text(json.dumps(updated, indent=2))
+    backup = PROFILE.parent / datetime.now().strftime("Plugin-backup-%Y%m%d-%H%M%S")
+    backup.mkdir(mode=0o700)
+    for target in [*sources, manifest]:
+        copy(target, backup / target.name)
+    print("Plugin backup", backup, flush=True)
+    steam.check_build(MOD, original)
+    require(json.loads(manifest.read_text()) == original, "Installation changed")
+    launch_guard.check()
+    replaced = []
+    try:
+        for target in [*sources, manifest]:
+            (stage / target.name).replace(target)
+            replaced.append(target)
+        steam.check_build(MOD, json.loads(manifest.read_text()))
+    except BaseException:
+        for target in reversed(replaced):
+            copy(backup / target.name, stage / target.name)
+            (stage / target.name).replace(target)
+        raise
+    print("Updated AIWB and Moneyball. Start FM27 through Steam.")
+
+
 def rollback_install(stage):
     backup = Path((GUARD / "rollback.txt").read_text())
     check_folder(backup)
@@ -152,8 +193,10 @@ def rollback_install(stage):
     print("Restored Moneyball. Kept AIWB careers and backups separate.")
 
 
-if __name__ == "__main__":
-    require(sys.argv[1:] in ([], ["--rollback"]), "Use --rollback to restore Moneyball")
+def main():
+    actions = {(): install, ("--rollback",): rollback_install, ("--update",): update_plugins}
+    action = actions.get(tuple(sys.argv[1:]))
+    require(action, "Use --update to update both plugins or --rollback to restore Moneyball")
     os.umask(0o077)
     fd = launch_guard.acquire()
     try:
@@ -161,6 +204,13 @@ if __name__ == "__main__":
         PROFILE.parent.mkdir(mode=0o700, exist_ok=True)
         check_folder(PROFILE.parent)
         with tempfile.TemporaryDirectory(dir=PROFILE.parent) as stage:
-            (rollback_install if sys.argv[1:] else install)(Path(stage))
+            action(Path(stage))
     finally:
         os.close(fd)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except launch_guard.UnsafeLaunch as error:
+        sys.exit(f"FM27 installation blocked. {error}. Quit FM27 before updating.")

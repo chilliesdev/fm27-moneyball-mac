@@ -12,6 +12,22 @@ The launcher checks the client version, game files, plugin hashes, free space an
 
 Save locally and wait for completion before quitting. An intermittent crash on the Backtrace breadcrumbs thread can occur after Unity shutdown, including after returning to the start screen. The AIWB workaround for reflection rendering also applies in this profile.
 
+### Update an existing Steam AIWB installation
+
+Quit FM27. With both Release builds available, run [Update AIWB and Moneyball.command](../../tools/aiwb-trace/Update%20AIWB%20and%20Moneyball.command). The updater backs up both plugins and the manifest before replacement. It leaves the career folders alone.
+
+FM27 has separate readers for compact roles and whole formations. The formation reader can discard AIWB before the position check assigns FB or WB. The plugin restores the saved AIWB index only for the matching back position. If you saved a tactic after FM had already changed the role to FB, select AIWB again and save a new copy.
+
+**Change Formation** rebuilds the roles in the selected tactic. The plugin keeps AIWB if the same back position occurs once in each shape and the new shape supplies a default role. It does not transfer AIWB between saved tactics or from a full-back to a wing-back. You can still select FB yourself.
+
+On 30 December, the isolated Hull test retained the right AIWB when switching from 4-3-3 DM Wide to 4-2-3-1 DM Wide. Both the pitch and team sheet showed AIWB. The left IFB reverted to FM’s default FB. Loading an AIWB tactic and switching away and back in a match also kept the role.
+
+Two tests faulted in the CoreCLR garbage collector. In the second, the application thread was compiling the role selection callback while the crash reporter stalled. The plugin now calls the selection, lookup and formation callbacks with empty inputs before installing them. This moves their first compilation to startup. It does not guarantee stability.
+
+In the next Auto 44 run, changing formation and selecting AP both succeeded. The 4-2-3-1 DM Wide preview showed Fabbian at AM(C) in the left half-space and Van Der Brempt in the right half-space. The in-match preview showed the same shape at 01:59. The match engine set the AP's lateral target 13.6 m left of centre. This measures the target only. After switching back to 4-3-3 DM Wide, the pitch and team sheet still showed AIWB at 04:59. The tester used Instant Result for the remainder, returned to the start screen without saving and exited normally. The test career file matched its backup.
+
+With one AIWB and one central midfielder at M(C) or AM(C), the midfielder moves into the opposite half-space in progression and the final third when there is room. This includes the Advanced Playmaker above two DMs in a 4-2-3-1. The match adjustment retains FM's forward target and applies off the ball. Two AIWBs or a midfield pair keep FM's midfield positioning.
+
 ### Install or restore the pinned Moneyball launcher
 
 Requires the existing Moneyball Steam launch option and supported launcher. Close FM. From the repository root run the following commands for a fresh install.
@@ -363,7 +379,7 @@ The [spacing hook](../../tools/aiwb-trace/MatchSpacing.cs) reads active teammate
 
 The [match hooks](../../tools/aiwb-trace/NativeTargets.cs) read the results of FM's attack and defence position routines. They require both the full role key and match ID 17. They preserve FM's height field and keep its target during build-up, normal defence, recovery and possession by the player. The [movement adapter](../../tools/aiwb-trace/MatchPlay.cs) checks the native inversion result and the ball's third. It uses a four-tick-per-second clock, estimates passes from carrier changes and treats a wide carrier near goal as a possible delivery. These estimates need live verification. The adapter currently assumes Balanced mentality. FM still chooses the ball carrier's actions.
 
-The [visualiser hook](../../tools/aiwb-trace/Visualiser.cs) passes a private copy of the projection to FM's renderer. It preserves the deep target and changes only eligible AIWB rows for the manager's side. The preview uses the ball’s third, the highest defensive midfielder and the other projected teammates. It leaves more space for badges and names than the match calculation.
+The [visualiser hook](../../tools/aiwb-trace/Visualiser.cs) passes a private copy of the projection to FM's renderer. It preserves the deep target and adjusts eligible AIWBs and the balancing central midfielder on the manager's side. The preview uses the ball’s third, the highest defensive midfielder and the other projected teammates. It leaves more space for badges and names than the match calculation.
 
 The earlier [recorded projection](../../tests/aiwb/fixtures/preview-27.2.1.2536568.txt) matches the three phases shown on Hull's tactics board. In build-up the backs stayed 27 m from the centre line at −27.74 m depth. In progression they moved inside to 15 m on each side at 8.98 m depth, 6 m beyond the pivot. In the final third both reached 32.29 m depth on the 100.58 m preview pitch. A preview uses a short simulation of its own. Do not count those assignment or positioning calls as fixture evidence.
 

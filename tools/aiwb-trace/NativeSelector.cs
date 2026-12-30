@@ -47,6 +47,7 @@ internal sealed partial class NativeTeam
         Hook<Decode>(0x4ac77d8, ReadRole, out decodeOriginal);
         Hook<Validate>(0x4b220c8, ValidateChoice, out validateOriginal);
         Hook<Compute>(0x4991e84, CompileChoices, out computeOriginal);
+        HookTactics();
         HookEditor();
         HookAttributes();
         HookMatch();
@@ -172,29 +173,36 @@ internal sealed partial class NativeTeam
         var old = selected(row);
         if (!Role.Available(slot, true) || old == 0 || (old & AvailableRoles) != old ||
             (old & (old - 1)) != 0) return 0;
+        if (!AssignTrial(row, slot, team + 0x7b0, out var desired)) return 0;
+        changed(tactic);
+        TracePlugin.Menu($"native selection slot={(uint)slot} previous={old} requested={Key} flags={desired}");
+        return 1;
+    }
+
+    private bool AssignTrial(nint row, Slot slot, nint version, out ulong desired)
+    {
+        desired = 0;
         var before = ReadInt64(row, 64);
         var flags = instructions(row + 8, Key);
-        if (flags == IntPtr.Zero) return 0;
+        if (flags == IntPtr.Zero) return false;
         long prior = ReadInt64(flags);
         var locked = new Runner(slot, 105, 68).InPossessionInstructions;
         ulong allowed = locked;
         foreach (var pi in Role.Instructions.Keys)
             if (Fm27TrialRole.AcceptsInstruction(slot, Key, pi)) allowed |= 1UL << (int)pi;
-        var desired = ((ulong)prior & allowed) | locked;
+        desired = ((ulong)prior & allowed) | locked;
         clear(row, AvailableRoles | Key);
         add(row, Key);
         setDuty(row, 1);
         WriteInt64(flags, (long)desired);
-        checkRow(row, team + 0x7b0);
+        checkRow(row, version);
         if (selected(row) != Key || (ulong)ReadInt64(flags) != desired)
         {
             WriteInt64(row, 64, before);
             WriteInt64(flags, prior);
             TracePlugin.Menu("AIWB validation failed");
-            return 0;
+            return false;
         }
-        changed(tactic);
-        TracePlugin.Menu($"native selection slot={(uint)slot} previous={old} requested={Key} flags={desired}");
-        return 1;
+        return true;
     }
 }

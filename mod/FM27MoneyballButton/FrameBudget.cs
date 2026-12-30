@@ -15,7 +15,7 @@ internal sealed class FrameBudget
     // Sending a shared player request is cheap. The callbacks still run on
     // the game thread, so limit their size independently of dispatch time.
     internal static int FieldLimit(double ms,int rowSize) =>
-        Math.Clamp((int)(ms*92),rowSize,2*rowSize);
+        Math.Clamp((int)(ms*92),rowSize,ms>1.5?4*rowSize:2*rowSize);
 
     internal int RetryDelay(int pending, bool clockChanged)
     {
@@ -45,8 +45,12 @@ internal sealed class FrameBudget
         }
         else if(_recovery>0)_recovery--;
         else _scale=Math.Min(1,_scale+.015);
+        // Expand only the first scan on stable frames. Drop the extra
+        // allowance immediately on a miss or a foreground profile read.
+        bool fast=initial && !foreground && _recovery==0;
         double cap=foreground?.45:initial?1.45:1.35;
         double slice=Math.Min(cap,target*45)*_scale;
+        if(fast) slice+=Math.Min(1.65,target*50)*Math.Max(0,(_scale-.6)/.4);
         double repay=Math.Min(_excess,slice);
         _excess-=repay;
         return slice-repay;

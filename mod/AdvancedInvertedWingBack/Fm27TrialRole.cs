@@ -17,6 +17,9 @@ public static class Fm27TrialRole
     public const ulong DutyMask = 0x400000000UL | 0x6e00000UL;
     public static bool IsMatchRole(ulong word) => (word & ~DutyMask) == Key;
 
+    public static bool KeepSelection(Slot slot, ulong word) =>
+        Role.Available(slot, true) && IsMatchRole(word);
+
     // FM decides whether to move inside. Never advance a non-inverting player,
     // an opposite-side result, or a nonstandard pitch we cannot interpret.
     public static Slot Advance(Slot position, Slot native, float depth, float halfLength)

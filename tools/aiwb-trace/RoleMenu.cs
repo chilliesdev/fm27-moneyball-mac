@@ -29,6 +29,9 @@ internal static class RoleMenu
     internal static bool IncludeInSearch(int filter, ulong role) =>
         filter == 0x70526f49 && role == 1UL << 55;
 
+    internal static uint PackedSlot(ushort word) =>
+        (word & 63) switch { 51 => 4, 55 => 8, 56 => 32, 60 => 64, _ => 0 };
+
     // FM compares only the first max(requested ranks, tied ranks) rows.
     // The caller handles inversion of the "Is Not" comparison.
     internal static bool InResults(nint rows, uint position, ulong requested, ulong tied)
@@ -44,7 +47,7 @@ internal static class RoleMenu
             if (row == 0) continue;
             ushort packed = (ushort)ReadInt16(row, 16);
             if (!AdvancedInvertedWingBack.Fm27TrialRole.TryDecode(packed, out _)) continue;
-            uint slot = (packed & 63) switch { 51 => 4, 55 => 8, 56 => 32, 60 => 64, _ => 0 };
+            uint slot = PackedSlot(packed);
             if (position == 0 || slot == position) return true;
         }
         return false;

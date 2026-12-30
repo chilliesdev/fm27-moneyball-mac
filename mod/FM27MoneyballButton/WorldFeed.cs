@@ -93,6 +93,7 @@ internal sealed partial class LiveFeed
         _started=true;
         _nextRead=0;
         _scanThrough=directory?.ScanThrough??0;
+        if(_scanThrough>0)_directory=directory.Scan;
         if(_scanThrough>0)Plugin.Logger.LogInfo($"World scan through at least {_scanThrough:N0}. No old results imported.");
         if(directory?.Roster.Count>0)
         {
@@ -138,6 +139,7 @@ internal sealed partial class LiveFeed
 
     private void ClearWorld()
     {
+        if(_passes==0)_cache?.Save();
         _budget=new();
         _release.Clear();
         _knownClubs=new();_leagueSamples=new();_rollback=false;Verified.Clear();_created="";_started=_restored=PriorityChanged=CheckpointDue=false;_waitingSince=0;
@@ -407,7 +409,7 @@ internal sealed partial class LiveFeed
         {
             p.Pending=true;
             if(_restored||p.Complete||_passes>0){p.Urgent=true;(Visible(p)?_priority:_urgent).Enqueue(p.Index);}
-            else if(_cache?.CanCheck(p.Id)==true)_verify.Enqueue(p.Index);
+            else if(_cache?.CanCheck(p.Id,p.Club,p.Apps,p.Minutes)==true)_verify.Enqueue(p.Index);
             else _detail.Enqueue(p.Index);
         }
     }
@@ -582,6 +584,9 @@ internal sealed partial class LiveFeed
             else break;
         }
         Details(100);
+        // Keep completed raw reads across match screen and game reloads.
+        // Rankings remain provisional until the entire live pass succeeds.
+        if(_passes==0 && _cache?.CheckpointDue==true)_cache.Save();
         if(ms>0)_budget.Finish(ms,(System.Diagnostics.Stopwatch.GetTimestamp()-frameStart)*1000.0/System.Diagnostics.Stopwatch.Frequency);
         _frames++;_fields+=available-budget;
         _work+=(System.Diagnostics.Stopwatch.GetTimestamp()-start)*1000.0/System.Diagnostics.Stopwatch.Frequency;
@@ -623,7 +628,7 @@ internal sealed partial class LiveFeed
         {
             if((int)(_now-_began)/20>_logged){
                 _logged=(int)(_now-_began)/20;
-                Plugin.Logger.LogInfo($"World · {Status} · {_frames} frames · {_work/_frames:0.00} ms dispatch/frame · {_fields:N0} fields · {_directory.Cursor} references · {_updated} updates · {_outstanding} pending · {_errors} errors");
+                Plugin.Logger.LogInfo($"World · {Status} · {_frames} frames · {_work/_frames:0.00} ms dispatch/frame · {_fields:N0} fields · {_directory.Probes} references · {_updated} updates · {_hits} cache hits · {_outstanding} pending · {_errors} errors");
             }
             _progress=_now+1;
             Status=!_checking?(_incomplete>0?$"{_records.Count-_incomplete:N0} players   ·   {_incomplete:N0} pending":$"Live   ·   {_records.Count:N0} players"):_discovering?(_restored&&_passes==0?$"Checking players   ·   {_verified:N0} / {_records.Count:N0}":$"Finding players   ·   {_records.Count:N0}") :
