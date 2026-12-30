@@ -1,0 +1,124 @@
+[Info   :AIWB role trace] AIWB trace active. Observing role setup, lookups and tactic events.
+[Info   :AIWB role trace] Setup IP=40 OOP=39
+[Info   :AIWB role trace] IP asset 0 AdvancedPlaymaker mask=131072
+[Info   :AIWB role trace] IP asset 1 AdvancedWingBack mask=274877906944
+[Info   :AIWB role trace] IP asset 2 AttackingMidfielder mask=512
+[Info   :AIWB role trace] IP asset 3 BallPlayingCentreBack mask=16777216
+[Info   :AIWB role trace] IP asset 4 BallPlayingGoalkeeper mask=4096
+[Info   :AIWB role trace] IP asset 5 BoxToBoxMidfielder mask=65536
+[Info   :AIWB role trace] IP asset 6 BoxToBoxPlaymaker mask=70368744177664
+[Info   :AIWB role trace] IP asset 7 CentreBack mask=2
+[Info   :AIWB role trace] IP asset 8 CentralMidfielder mask=32
+[Info   :AIWB role trace] IP asset 9 CentreForward mask=2048
+[Info   :AIWB role trace] IP asset 10 ChannelForward mask=2147483648
+[Info   :AIWB role trace] IP asset 11 ChannelMidfielder mask=72057594037927936
+[Info   :AIWB role trace] IP asset 12 DeepLyingForward mask=1024
+[Info   :AIWB role trace] IP asset 13 DeepLyingPlaymaker mask=32768
+[Info   :AIWB role trace] IP asset 14 DefensiveMidfielder mask=16
+[Info   :AIWB role trace] IP asset 15 FalseNine mask=1099511627776
+[Info   :AIWB role trace] IP asset 16 FullBack mask=4
+[Info   :AIWB role trace] IP asset 17 Goalkeeper mask=1
+[Info   :AIWB role trace] IP asset 18 HalfBack mask=34359738368
+[Info   :AIWB role trace] IP asset 19 InsideForward mask=134217728
+[Info   :AIWB role trace] IP asset 20 InsideFullBack mask=4503599627370496
+[Info   :AIWB role trace] IP asset 21 InsideWingBack mask=17592186044416
+[Info   :AIWB role trace] IP asset 22 InsideWinger mask=562949953421312
+[Info   :AIWB role trace] IP asset 23 AdvancedCentreBack mask=16384
+[Info   :AIWB role trace] IP asset 24 MidfieldPlaymaker mask=144115188075855872
+[Info   :AIWB role trace] IP asset 25 NoNonsenseCentreBack mask=536870912
+[Info   :AIWB role trace] IP asset 26 NoNonsenseGoalkeeper mask=9007199254740992
+[Info   :AIWB role trace] IP asset 27 OverlappingCentreBack mask=18014398509481984
+[Info   :AIWB role trace] IP asset 28 PlaymakingWingBack mask=36028797018963968
+[Info   :AIWB role trace] IP asset 29 Poacher mask=524288
+[Info   :AIWB role trace] IP asset 30 SecondStriker mask=2199023255552
+[Info   :AIWB role trace] IP asset 31 TargetForward mask=262144
+[Info   :AIWB role trace] IP asset 32 FreeRole mask=4294967296
+[Info   :AIWB role trace] IP asset 33 WideCentreBack mask=2251799813685248
+[Info   :AIWB role trace] IP asset 34 WideCentralMidfielder mask=281474976710656
+[Info   :AIWB role trace] IP asset 35 WideForward mask=35184372088832
+[Info   :AIWB role trace] IP asset 36 WideMidfielder mask=64
+[Info   :AIWB role trace] IP asset 37 PlaymakingWinger mask=8796093022208
+[Info   :AIWB role trace] IP asset 38 WingBack mask=8
+[Info   :AIWB role trace] IP asset 39 Winger mask=128
+[Info   :AIWB role trace] Private registry: AIWB IP=41 OOP=39. Two rebuilds preserved all 79 originals.
+[Info   :AIWB role trace] Private registry: AIWB removed. Source IP=40 OOP=39 unchanged.
+[Info   :AIWB role trace] Private registry: FM formatter preserved AIWB name, code and description.
+[Info   :AIWB role trace] Live registry: AIWB resolved IP only. IP=41 OOP=39. Original entries preserved.
+[Info   :AIWB role trace] Native XI: 24 built-in controls. Stock compact reader returned GK at all four slots.
+[Info   :AIWB role trace] Native XI: BepInEx hooks preserved 24 IP/OOP and team instruction controls.
+[Info   :AIWB role trace] Native XI: 256 AIWB round trips. Nine instruction fields verified on detached team records.
+[Info   :AIWB role trace] Native XI: FM added the instruction row. All 256 Full-Back and AIWB switches preserved both rows.
+[Info   :AIWB role trace] Live registry: restored IP=40 OOP=39. No tactic submitted.
+[Info   :AIWB role trace] AIWB selector active in isolated client.
+[Info   :AIWB role trace] Native role menu observer ready.
+[Info   :AIWB role trace] IP lookup 1 requested=17592186044416 returned=17592186044416
+[Info   :AIWB role trace] IP lookup 2 requested=72057594037927936 returned=72057594037927936
+[Info   :AIWB role trace] Role menu options slot=4 original=40549988832378892 added=288230376151711744
+[Info   :AIWB role trace] Role menu options slot=8 original=40549988832378892 added=288230376151711744
+[Info   :AIWB role trace] Role menu native label Advanced Inverted Wing-Back
+[Info   :AIWB role trace] Role menu native label Advanced Inverted Wing-Back
+[Info   :AIWB role trace] Tactic event 1 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=4503599627370496 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Role menu native label Advanced Inverted Wing-Back
+[Info   :AIWB role trace] Role menu native label Advanced Inverted Wing-Back
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(288230376151711744),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Role menu native label AIWB
+[Info   :AIWB role trace] Role menu native label AIWB
+[Info   :AIWB role trace] Planner after event 1: slot=4 IP=17592186044416, slot=8 IP=288230376151711744
+[Info   :AIWB role trace] Tactic event 2 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=4 previous=17592186044416 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(288230376151711744),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Planner after event 2: slot=4 IP=288230376151711744, slot=8 IP=288230376151711744
+[Info   :AIWB role trace] Tactic event 3 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(4503599627370496),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=288230376151711744 requested=4503599627370496
+[Info   :AIWB role trace] Planner after event 3: slot=4 IP=288230376151711744, slot=8 IP=4503599627370496
+[Info   :AIWB role trace] Tactic event 4 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=4 previous=288230376151711744 requested=17592186044416
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(17592186044416),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] IP lookup 3 requested=17592186044416 returned=17592186044416
+[Info   :AIWB role trace] Planner after event 4: slot=4 IP=17592186044416, slot=8 IP=4503599627370496
+[Info   :AIWB role trace] Tactic event 5 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=4503599627370496 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(288230376151711744),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Planner after event 5: slot=4 IP=17592186044416, slot=8 IP=288230376151711744
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(2),71764a36/DisplayValue=String}
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=288230376151711744 requested=4503599627370496
+[Info   :AIWB role trace] Tactic event 6 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(4503599627370496),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Planner after event 6: slot=4 IP=17592186044416, slot=8 IP=4503599627370496
+[Info   :AIWB role trace] Tactic event 7 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=4503599627370496 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(288230376151711744),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Planner after event 7: slot=4 IP=17592186044416, slot=8 IP=288230376151711744
+[Info   :AIWB role trace] Tactic event 8 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=288230376151711744 requested=4503599627370496
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(4503599627370496),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] IP lookup 4 requested=17592186044416 returned=17592186044416
+[Info   :AIWB role trace] IP lookup 5 requested=72057594037927936 returned=72057594037927936
+[Info   :AIWB role trace] Planner after event 8: slot=4 IP=17592186044416, slot=8 IP=4503599627370496
+[Info   :AIWB role trace] Tactic event 9 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=4503599627370496 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(288230376151711744),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Planner after event 9: slot=4 IP=17592186044416, slot=8 IP=288230376151711744
+[Info   :AIWB role trace] IP lookup 6 requested=17592186044416 returned=17592186044416
+[Info   :AIWB role trace] IP lookup 7 requested=72057594037927936 returned=72057594037927936
+[Info   :AIWB role trace] Tactic event 10 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(4503599627370496),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Role menu native selection slot=8 previous=288230376151711744 requested=4503599627370496
+[Info   :AIWB role trace] Planner after event 10: slot=4 IP=17592186044416, slot=8 IP=4503599627370496
+[Info   :AIWB role trace] Role menu options slot=64 original=36046664082915336 added=288230376151711744
+[Info   :AIWB role trace] Role menu options slot=32 original=36046664082915336 added=288230376151711744
+[Info   :AIWB role trace] Tactic event 11 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu Choice {7074766c/PropertyValue=DynamicNumber(1),71764a36/DisplayValue={506f736a/Role=DynamicNumber(288230376151711744),57487955/StarRange={4d617856/MaxValue=DynamicNumber,4d696e56/MinValue=DynamicNumber,534f7069/IsScoutsOpinion=Boolean},736c7464/Selected=Boolean,36392020/TacticsRoleName=String}}
+[Info   :AIWB role trace] Role menu native selection slot=32 previous=8 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Planner after event 11: slot=32 IP=288230376151711744, slot=64 IP=8
+[Info   :AIWB role trace] Tactic event 12 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=64 previous=8 requested=288230376151711744 flags=138477568
+[Info   :AIWB role trace] Planner after event 12: slot=32 IP=288230376151711744, slot=64 IP=288230376151711744
+[Info   :AIWB role trace] Tactic event 13 EventFmxSelectRole
+[Info   :AIWB role trace] Role menu native selection slot=64 previous=288230376151711744 requested=8
+[Info   :AIWB role trace] Planner after event 13: slot=32 IP=288230376151711744, slot=64 IP=8
+[Info   :AIWB role trace] Role menu native selection slot=32 previous=288230376151711744 requested=8
+[Info   :AIWB role trace] Tactic event 14 EventFmxSelectRole
+[Info   :AIWB role trace] Planner after event 14: slot=32 IP=8, slot=64 IP=8

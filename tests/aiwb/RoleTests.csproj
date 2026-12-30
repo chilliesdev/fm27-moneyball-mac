@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <Import Project="../../mod/AdvancedInvertedWingBack/Interop.props" />
+  <ItemGroup>
+    <Compile Include="../../tools/aiwb-trace/ReadbackState.cs" />
+    <Compile Include="../../tools/aiwb-trace/MatchSpacing.cs" />
+    <Compile Include="../../tools/aiwb-trace/RoleMenu.cs" />
+    <Compile Include="../../tools/aiwb-trace/MatchVector.cs" />
+    <Compile Include="../../tools/aiwb-trace/MatchPlay.cs" />
+    <Compile Include="../../tools/aiwb-trace/PreviewTarget.cs" />
+    <ProjectReference Include="../../mod/AdvancedInvertedWingBack/AdvancedInvertedWingBack.csproj" />
+    <AssemblyMetadata Include="Interop" Value="$(FM27_BEPINEX_DIR)/interop" />
+    <EmbeddedResource Include="../../tools/visualiser/replay/PreparationZones.tsv" LogicalName="PreparationZones.tsv" />
+  </ItemGroup>
+</Project>

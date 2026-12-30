@@ -1,0 +1,6 @@
+[Info   :AIWB role trace] Role menu preview slot=4 depth=-33.19 original=27.00,-27.74 target=27.00,-27.74
+[Info   :AIWB role trace] Role menu preview slot=4 depth=0.00 original=27.00,1.92 target=15.00,8.98
+[Info   :AIWB role trace] Role menu preview slot=4 depth=33.19 original=24.41,19.98 target=15.00,32.29
+[Info   :AIWB role trace] Role menu preview slot=8 depth=-33.19 original=-27.00,-27.74 target=-27.00,-27.74
+[Info   :AIWB role trace] Role menu preview slot=8 depth=0.00 original=-27.00,1.92 target=-15.00,8.98
+[Info   :AIWB role trace] Role menu preview slot=8 depth=33.19 original=-20.49,24.84 target=-15.00,32.29

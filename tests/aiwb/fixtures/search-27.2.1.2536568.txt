@@ -1,0 +1,21 @@
+[Info   :AIWB role trace] Role menu AIWB raw attribute lookup
+[Info   :AIWB role trace] Role menu profile slot=4 packed=0533 stars=1311
+[Info   :AIWB role trace] Role menu profile slot=8 packed=0537 stars=1210
+[Info   :AIWB role trace] Role menu profile slot=32 packed=0538 stars=1311
+[Info   :AIWB role trace] Role menu profile slot=64 packed=053C stars=110F
+[Info   :AIWB role trace] Role menu profile slot=4 packed=0533 stars=0F0E
+[Info   :AIWB role trace] Role menu profile slot=32 packed=0538 stars=0F0E
+[Info   :AIWB role trace] Role menu profile slot=8 packed=0537 stars=0E0D
+[Info   :AIWB role trace] Role menu profile slot=64 packed=053C stars=0E0D
+[Info   :AIWB role trace] Role menu profile slot=8 packed=0537 stars=1110
+[Info   :AIWB role trace] Role menu profile slot=64 packed=053C stars=100F
+[Info   :AIWB role trace] Role menu profile slot=64 packed=053C stars=0E0C
+[Info   :AIWB role trace] Role menu profile slot=4 packed=0533 stars=1111
+[Info   :AIWB role trace] Role menu Player Database AIWB option
+[Info   :AIWB role trace] Role menu AIWB search requested report rows
+[Info   :AIWB role trace] Role menu AIWB search slot=8 limit=1 tied=3 matched=False
+[Info   :AIWB role trace] Role menu AIWB search slot=8 limit=1 tied=6 matched=False
+[Info   :AIWB role trace] Role menu AIWB search slot=8 limit=1 tied=2 matched=False
+[Info   :AIWB role trace] Role menu AIWB search slot=8 limit=3 tied=11 matched=True
+[Info   :AIWB role trace] Role menu AIWB search slot=8 limit=3 tied=12 matched=True
+[Info   :AIWB role trace] Role menu AIWB search slot=8 limit=3 tied=10 matched=True

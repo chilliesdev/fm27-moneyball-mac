@@ -1,0 +1,59 @@
+[Info   :AIWB role trace] AIWB trace active. Observing role setup, lookups and tactic events.
+[Info   :AIWB role trace] Setup IP=40 OOP=39
+[Info   :AIWB role trace] IP asset 0 AdvancedPlaymaker mask=131072
+[Info   :AIWB role trace] IP asset 1 AdvancedWingBack mask=274877906944
+[Info   :AIWB role trace] IP asset 2 AttackingMidfielder mask=512
+[Info   :AIWB role trace] IP asset 3 BallPlayingCentreBack mask=16777216
+[Info   :AIWB role trace] IP asset 4 BallPlayingGoalkeeper mask=4096
+[Info   :AIWB role trace] IP asset 5 BoxToBoxMidfielder mask=65536
+[Info   :AIWB role trace] IP asset 6 BoxToBoxPlaymaker mask=70368744177664
+[Info   :AIWB role trace] IP asset 7 CentreBack mask=2
+[Info   :AIWB role trace] IP asset 8 CentralMidfielder mask=32
+[Info   :AIWB role trace] IP asset 9 CentreForward mask=2048
+[Info   :AIWB role trace] IP asset 10 ChannelForward mask=2147483648
+[Info   :AIWB role trace] IP asset 11 ChannelMidfielder mask=72057594037927936
+[Info   :AIWB role trace] IP asset 12 DeepLyingForward mask=1024
+[Info   :AIWB role trace] IP asset 13 DeepLyingPlaymaker mask=32768
+[Info   :AIWB role trace] IP asset 14 DefensiveMidfielder mask=16
+[Info   :AIWB role trace] IP asset 15 FalseNine mask=1099511627776
+[Info   :AIWB role trace] IP asset 16 FullBack mask=4
+[Info   :AIWB role trace] IP asset 17 Goalkeeper mask=1
+[Info   :AIWB role trace] IP asset 18 HalfBack mask=34359738368
+[Info   :AIWB role trace] IP asset 19 InsideForward mask=134217728
+[Info   :AIWB role trace] IP asset 20 InsideFullBack mask=4503599627370496
+[Info   :AIWB role trace] IP asset 21 InsideWingBack mask=17592186044416
+[Info   :AIWB role trace] IP asset 22 InsideWinger mask=562949953421312
+[Info   :AIWB role trace] IP asset 23 AdvancedCentreBack mask=16384
+[Info   :AIWB role trace] IP asset 24 MidfieldPlaymaker mask=144115188075855872
+[Info   :AIWB role trace] IP asset 25 NoNonsenseCentreBack mask=536870912
+[Info   :AIWB role trace] IP asset 26 NoNonsenseGoalkeeper mask=9007199254740992
+[Info   :AIWB role trace] IP asset 27 OverlappingCentreBack mask=18014398509481984
+[Info   :AIWB role trace] IP asset 28 PlaymakingWingBack mask=36028797018963968
+[Info   :AIWB role trace] IP asset 29 Poacher mask=524288
+[Info   :AIWB role trace] IP asset 30 SecondStriker mask=2199023255552
+[Info   :AIWB role trace] IP asset 31 TargetForward mask=262144
+[Info   :AIWB role trace] IP asset 32 FreeRole mask=4294967296
+[Info   :AIWB role trace] IP asset 33 WideCentreBack mask=2251799813685248
+[Info   :AIWB role trace] IP asset 34 WideCentralMidfielder mask=281474976710656
+[Info   :AIWB role trace] IP asset 35 WideForward mask=35184372088832
+[Info   :AIWB role trace] IP asset 36 WideMidfielder mask=64
+[Info   :AIWB role trace] IP asset 37 PlaymakingWinger mask=8796093022208
+[Info   :AIWB role trace] IP asset 38 WingBack mask=8
+[Info   :AIWB role trace] IP asset 39 Winger mask=128
+[Info   :AIWB role trace] Private registry: AIWB IP=41 OOP=39. Two rebuilds preserved all 79 originals.
+[Info   :AIWB role trace] Private registry: AIWB removed. Source IP=40 OOP=39 unchanged.
+[Info   :AIWB role trace] Private registry: FM formatter preserved AIWB name, code and description.
+[Info   :AIWB role trace] Live registry: AIWB resolved IP only. IP=41 OOP=39. Original entries preserved.
+[Info   :AIWB role trace] Native XI: 24 built-in controls. Stock compact reader returned GK at all four slots.
+[Info   :AIWB role trace] Native XI: BepInEx hooks preserved 24 IP/OOP and team instruction controls.
+[Info   :AIWB role trace] Native attributes: 69 highlight checks, 15 eligible training attributes, 276 weighted scores and familiarity on separate inputs.
+[Info   :AIWB role trace] Native targets: 48 stock controls, 8 AIWB pocket targets and 8 unchanged recovery targets.
+[Info   :AIWB role trace] Native match: 32 detached assignments, 192 inversion probes and 224 position checks in both directions.
+[Info   :AIWB role trace] Native XI: edited and reset four optional IP choices at all four positions.
+[Info   :AIWB role trace] Native XI: 256 AIWB round trips. Nine instruction fields verified on detached team records.
+[Info   :AIWB role trace] Native XI: FM added the instruction row. All 256 Full-Back and AIWB switches preserved both rows.
+[Info   :AIWB role trace] Live registry: restored IP=40 OOP=39. No tactic submitted.
+[Info   :AIWB role trace] Role menu Role description, movement tooltip and three instruction strings resolved.
+[Info   :AIWB role trace] Role menu Stored list and lookup IP=41 OOP=39. All 79 originals verified.
+[Info   :AIWB role trace] AIWB selector active in isolated client.
+[Info   :AIWB role trace] Native role menu observer ready.

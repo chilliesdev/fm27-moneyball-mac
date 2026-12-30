@@ -1,0 +1,7 @@
+[Info   :AIWB role trace] Role menu AIWB forward and channel role labels registered.
+[Info   :AIWB role trace] Role menu Stored list and lookup IP=41 OOP=39. All 79 originals verified.
+[Info   :AIWB role trace] AIWB selector active in isolated client.
+[Info   :AIWB role trace] Role menu AIWB title via native formatter
+[Info   :AIWB role trace] Role menu native label AIWB
+[Info   :AIWB role trace] Role menu native label Advanced Inverted Wing-Back
+[Info   :AIWB role trace] Role menu Player Database AIWB option

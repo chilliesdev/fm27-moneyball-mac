@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <FM27_BEPINEX_DIR Condition="'$(FM27_BEPINEX_DIR)' == ''">$(HOME)/Library/Application Support/Steam/steamapps/common/Football Manager 27/FM27-BepInEx/BepInEx</FM27_BEPINEX_DIR>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="FM.UI" HintPath="$(FM27_BEPINEX_DIR)/interop/FM.UI.dll" Private="false" />
+  </ItemGroup>
+</Project>
