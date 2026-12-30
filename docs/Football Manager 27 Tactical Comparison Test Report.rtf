@@ -1,0 +1,67 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2908
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww23240\viewh13940\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 Football Manager 27 mod \'97 tactical comparison: end-user test report\
+Tested 28 December 2026 on macOS, in a 1024 \'d7 640 window. Save: \'93Kayode Matthew - Hull - Skydive test\'94, a duplicate. Fixture: Hull City v Slavia Praha, 18 March 2032. Testing was by using the interface, not by inspecting code.\
+\
+Summary\
+The main comparison was limited by missing opponent placement in this fixture. Before the match, all 11 opponent names were available but no opponent positions were placed. Immediately before kickoff and at 00:01, Hull\'92s XI was placed but Slavia\'92s was not. During the match, Live pitch remained blank even though both match-role lists and FM\'92s own match dashboard showed the teams. The paused-board instruction also remained visible after an explicit native pause. These are observed user-facing failures; the underlying source of the missing data has not been established.\
+\
+1. Opponent shape unavailable for comparison \'97 high impact\
+Reproduce: on 17 March, open Match Preparation for Hull v Slavia. In Opponent Report, choose Visualiser XI, Projected XI or Last XI. Each showed 11/11 names, 0 FM and 11 unplaced, with a message that FM had not linked the tactic to the fixture. Tactical Data nevertheless showed an expected 5-2-1-2 DM AM and Tiki-Taka. The pitch could not automatically show the opponent shape. This may be an FM source-data limitation, not necessarily a mod defect.\
+At Team News immediately before kickoff, the announced XI was visible. Match Preparation showed Hull 11 FM/0 unplaced and included the replacement Mu\'f1oz; Slavia showed 11 match roles but 0 FM/11 unplaced, with \'93Visualiser returned a different XI (7 of 11 slots)\'94. The listed names appeared to match the announced XI; the warning concerns slots, not a proven name mismatch. In-match phase preview at 00:01 still showed 0 FM/11 unplaced for Slavia and \'93Match instructions differ from FM\'92s confirmed tactic\'94.\
+Impact: the core side-by-side phase comparison lacks the opponent\'92s shape without manual work. The warnings are useful but do not tell an ordinary user which slots differ, what data is missing, or how to obtain an automatic shape. Suggested next check: show the differing slots and source/status clearly, and test other fixtures and formations before assigning blame to FM or the mod.\
+\
+2. Live pitch empty and paused board unavailable \'97 high impact\
+Reproduce: after kickoff, open Tactics > Match Preparation. At 00:01 Live pitch listed 11 match roles on each side but showed an empty field and \'93Waiting for FM to confirm both lineups\'94. The lower message said \'93Pause the match to use Tactics board\'94; the board tab was unavailable. Phase preview was available.\
+I let the match advance to 01:19, explicitly paused using FM\'92s top-right control (the clock stopped and the control showed Play), reopened Match Preparation and clicked Tactics board. It still did not open, and the same waiting and pause messages remained. Refresh briefly showed \'93Checking live frame\'85\'94 then returned to the same state. FM\'92s own match dashboard had shown both formations and live player dots before the pause. After resuming, the mod\'92s live pitch was still empty at 01:21.\
+Impact: a user cannot see live positions or use the paused board in this test and receives an instruction that appears already satisfied. This is a repeatable observation within the session, not proof of why the live frame or pause state was unavailable. Suggested check: distinguish \'93paused but no valid live frame\'94 from \'93match running\'94, expose the reason, and retry after fixture state changes.\
+\
+3. Manual recovery is demanding and phase-specific \'97 medium impact\
+On the pre-match Visualiser XI / In Possession / Build-up view, I dragged Stan\uc0\u283 k from the unplaced tray to goal: the count became 1 moved/10 unplaced. Out of Possession / High Press and In Possession / Progression showed 0 moved/11 unplaced; returning to Build-up restored him. The user must place players individually in each tested phase rather than receiving a complete fallback shape. Consider an explicit copy-to-phase or seed-from-formation action, with a clear indication that the result is a manual approximation.\
+The opponent list was headed \'93On pitch\'94 while all 11 players were unplaced in the board. That label can imply that the names are already drawn on the pitch. Separate \'93match XI\'94 from \'93placed on board\'94, and make unplaced counts and drag instructions prominent.\
+\
+4. Navigation resets the selected phase \'97 medium/low impact\
+Before the match, while viewing Progression, switching from Visualiser XI to Projected XI silently returned the view to Build-up. Switching back to Visualiser restored the earlier manual position. Closing and reopening the pre-kickoff view also returned to In Possession / Build-up; returning to Out of Possession / High Press restored Stan\uc0\u283 k\'92s placement. This is navigation context loss, not demonstrated data loss. Preserve the selected phase where possible or make the reset visible.\
+\
+5. Legibility and feedback \'97 low/medium impact\
+At 1024 \'d7 640, names and role abbreviations were small and dense, status text was muted, and the unplaced tray was narrow. This makes identifying and dragging the correct player harder. The board\'92s \'93Board only \'b7 Tactics unchanged\'94 notice is valuable, but small. Consider larger text/targets, stronger status contrast, expanded role labels or tooltips, and a more spacious tray.\
+Initial Match Preparation reads took roughly 4\'965 seconds in these observations; a refresh took around 2\'963 seconds. The screen said \'93Reading tactics from FM27\'85\'94 but offered no progress or estimate. An activity indicator and a clearer fallback or retry state would make the wait less ambiguous. These timings are approximate and machine-specific.\
+\
+What worked\
+Before kickoff, Hull\'92s 11 FM placements reflected the selected XI, including Mu\'f1oz. The tested In Possession Build-up, Progression and Final Third views changed Hull\'92s shape and paired the opponent with High Press, Mid Block and Low Block; Out of Possession High Press and Low Block paired with the opponent\'92s Build-up and Final Third. Manual placement was retained per tested phase and source. Refresh preserved the selected pre-kickoff phase, Stan\uc0\u283 k\'92s position and the open player detail; reopening and selecting the phase again restored his position. Undo removed the pre-match manual placement. The board stated that tactics were unchanged.\
+\
+Scope and follow-up\
+This was one fixture and one window size, before kickoff and in the first minutes. It was not a comprehensive compatibility or regression test: other opponents, formations, substitutions, later match states, saves and resolutions remain untested. FM\'92s match presentation showed Slavia in a 4-2-3-1 while the earlier report predicted 5-2-1-2; a prediction can change, so that alone is not evidence of a mod bug. Re-test the live/paused state and opponent placement across multiple fixtures, including after an actual substitution or tactical change, before drawing conclusions about cause or generality.\
+\
+\
+ADDENDUM \'97 broader Moneyball end-user testing\
+After the Slavia match, I continued on the duplicate. The game was at 18 March 2032, 21:30; Moneyball displayed a 17 March snapshot and explicitly showed \'93Last updated\'94 and the contract-data date. This is a freshness/discoverability concern, not proof that data is wrong: the archive may require an update or save. Make the snapshot date prominent and explain how to refresh it and which views use live versus archived values.\
+\
+6. Opponent shape unavailable again \'97 high impact, cause unconfirmed\
+Opening Match Preparation for Hull v Newcastle on 21 March showed Hull 11 FM/0 unplaced and Newcastle\'92s predicted 11 names but 0 FM/11 unplaced, with \'93XI or roles differ from FM\'92s active tactic.\'94 This is a second fixture in which side-by-side shape was unavailable automatically. It strengthens the practical impact of issue 1, but does not establish whether FM source data or the mod caused it. Test different leagues, formations and confirmed lineups, and expose a clear fallback.\
+\
+7. Small samples dominate an unfiltered ranking \'97 medium UX risk\
+In the unfiltered GK ranking, multiple players with only 90 minutes appeared near the top; Jonathan Sirois had 99.7 with 90 minutes. Minutes were visible, so this is not evidence of a wrong formula. Nevertheless a precise, green score can look more certain than the sample warrants. Consider a visible low-sample badge, confidence cue, or a clearly disclosed default minimum; let users override it.\
+\
+8. Export feedback is easy to miss \'97 low/medium UX impact\
+Actions > Export CSV wrote directly to Documents/Moneyball Exports without a save dialog. The only visible destination was a very small path in the bottom status line. A user can easily miss where the file went. A durable success message with an \'93Open folder\'94 action and an option to choose the destination would help. Finder confirmed the test CSV existed; Quick Look showed Rogers, Hull City, W, 94.5, 2,762 minutes, 13 goals, 11 assists and 7.35, matching the visible shortlist row. This verifies those fields for one row, not every exported column.\
+\
+9. Loading feedback and dense tables \'97 low/medium UX impact\
+Switching rankings and charts often kept the old view visible for roughly 1\'963 seconds with only a small \'93Updating...\'94 status; the new view sometimes briefly appeared empty. An end user could mistake the old results for those of the newly selected tab. Make pending state more conspicuous and distinguish it from an empty result. At 1024 x 640, small labels, dense rows, abbreviations and low-contrast status text also slow scanning and make export or update feedback easy to miss.\
+\
+Coverage and checks that worked\
+Search found Morgan Rogers; his report, statistics, comparison and progression opened. Adding and removing Victor Mu\'f1oz updated the comparison. The scout note persisted across views, and shortlist, undo and removal worked; the test note and star were removed. All eight position rankings opened. The age/value/minutes preset filtered the inspected goalkeeper rows and carried across tabs; pagination worked. Scatter showed plotted, missing and out-of-view counts, a player tooltip and correctly relabelled swapped axes. On the Newcastle board, Pass, Run and Curve drew arrows; Undo and Erase removed drawings without changing tactics. These are spot checks, not validation of every calculation or combination.\
+\
+Remaining coverage: archive refresh, other saves and seasons, edge-case filters, later match states and substitutions, and independent validation of calculations and all CSV fields. No claim that all bugs have been found. Repeat on other machines and window sizes, and separate FM source limitations from mod defects.\
+\
+10. Archive and slow-state feedback \'97 follow-up observation\
+After saving the duplicate, Moneyball showed 18 March and an archive update for the test save. Its elapsed status reached at least 95 seconds; switching views replaced that status with a generic \'93Updating\'85\'94 message, and completion was not observed. The system was under heavy load, so this is not proof of an archive failure or of the mod causing the slowdown. Give the update a persistent, prominent state, completion/error outcome, and clear indication of which snapshot the user is viewing.\
+\
+Selecting Alex Meret\'92s 2030\'9631 season left the previous report and \'93Current season\'94 label onscreen while updating. After leaving and reopening Moneyball, the report showed Napoli, 28 appearances and 2,520 minutes, with 2030-31 and league scope labeled. This took roughly 14 seconds in the loaded session, not a benchmark. A pending selection cue would reduce the chance of mistaking stale data for the selected season.\
+\
+Further checks: Age plus Shift-Minutes sorting, Page Up/Down, Expand table and Show filters, keyboard help and Percentiles toggling worked. No immediate cohort explanation was visible on the table when Percentiles was enabled. Export table columns produced a separate CSV with all 31 Squad rows, including page 2; inspected values matched the table. This was a spot check, not validation of every field.}
