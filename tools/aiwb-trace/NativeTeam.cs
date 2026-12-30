@@ -45,11 +45,11 @@ internal sealed partial class NativeTeam : IDisposable
     {
         if (!OperatingSystem.IsMacOS() || RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
             throw new PlatformNotSupportedException();
-        const string path = "/private/tmp/mb-prep-9e6f/auto44/shadow/FMAuto44.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin";
+        string path = CareerProfile.Bundle + "/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin";
         for (uint i = 0; i < _dyld_image_count(); i++)
         {
             var file = PtrToStringUTF8(_dyld_get_image_name(i));
-            if (file != path && file != path.Substring(8)) continue;
+            if (file != path && !(path.StartsWith("/private/tmp/", StringComparison.Ordinal) && file == path.Substring(8))) continue;
             var image = _dyld_get_image_header(i);
             if (image == IntPtr.Zero || (uint)ReadInt32(image) != 0xfeedfacf || ReadInt32(image, 4) != 0x100000c)
                 break;
@@ -70,7 +70,7 @@ internal sealed partial class NativeTeam : IDisposable
                 pos += size;
             }
         }
-        throw new InvalidOperationException("No matching QA game_plugin loaded");
+        throw new InvalidOperationException("No matching FM27 game_plugin loaded");
     }
 
     private readonly IntPtr image = FindGame();

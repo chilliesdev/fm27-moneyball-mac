@@ -1003,9 +1003,19 @@ internal sealed class BoardFixture
                           (ManagerTeam==Home.Index||ManagerTeam==Away.Index);
     private bool PositionsBlocked=>OpposingConflict()||Home.HasConflicts()||Away.HasConflicts();
     private Projection Viewpoint(BoardTeam team,bool home,int phase,int zone)=>new((team==Home)==home,phase,zone);
-    internal bool UsesFormation(BoardTeam team,Projection viewpoint)=>Valid&&team==Opponent&&
-        team.Players.Count>0&&!PositionsBlocked&&
-        (team.Unavailable!=null&&team.Comparison==null||team.Players.Any(p=>!p.Visualiser.ContainsKey(viewpoint)));
+    internal bool UsesFormation(BoardTeam team,Projection viewpoint)
+    {
+        if(!Valid||team.Players.Count==0||PositionsBlocked)return false;
+        if((team.Unavailable==null||team.Comparison!=null)&&
+            team.Players.All(p=>p.Visualiser.ContainsKey(viewpoint)))return false;
+        if(team==Opponent)return true;
+        // A match tweak can invalidate the projection without invalidating the
+        // on-pitch XI. Never invent or borrow a position for the managed team.
+        if(team.Index!=ManagerTeam||!team.OnPitch||team.LineupIssue!=null)return false;
+        var slots=new HashSet<string>();
+        return team.Players.All(p=>!p.Vacant&&p.Slot.HasValue&&
+            p.PitchSlot(viewpoint.Attack) is string slot&&BoardPitch.FormationSlot(slot)!=null&&slots.Add(slot));
+    }
     internal static Spot FormationPoint(string slot,bool home)
     {
         var point=BoardPitch.FormationSlot(slot).Value;
@@ -1023,11 +1033,15 @@ internal sealed class BoardFixture
     }
     internal string FormationNotice(bool home,int phase,int zone,PreparationPlan plan)
     {
-        var team=Opponent;
+        bool Fixed(BoardTeam t)=>UsesFormation(t,Viewpoint(t,home,phase,zone))&&!t.Players.All(plan.Moved);
+        bool left=Fixed(Home),right=Fixed(Away);
+        if(!left&&!right)return null;
+        var team=left&&right?Opponent:left?Home:Away;
         var ball=Viewpoint(team,home,phase,zone);
-        if(!UsesFormation(team,ball)||team.Players.All(plan.Moved))return null;
         var slots=team.FormationSlots(ball.Attack);
         bool estimated=team.Players.Any(p=>slots.GetValueOrDefault(p)!=p.PitchSlot(ball.Attack));
+        if(left&&right)return "Both teams · Formation view · "+
+            (estimated||team.Estimated?team.Name+" estimated · ":"FM slots · ")+"Fixed shape";
         return team.Name+" · "+(team.Estimated?team.Source+" · ":"")+"Formation view · "+
             (estimated?"Estimated slots":"FM slots")+" · Fixed shape";
     }

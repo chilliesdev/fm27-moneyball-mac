@@ -28,7 +28,7 @@ Switch to **Live pitch** for the original frame or **Phase preview** for the sep
 
 - Before the team sheets, the board checks the next fixture on each club, both team IDs, match date, pitch dimensions and next opponent. It requests the full TeamTacticReference on both sides. The opposition is a prediction. An opposition report must also agree with the tactical style and the supplied instruction options.
 - At Team News and in Match Tactics, MatchReference supplies a separate MatchTacticReference for each team. The board checks the current players, pending changes, submitted and draft instructions, selection indices and both linked roles. A dismissal can reduce the team size. An empty padding row is valid only with no player, indices −1 and position zero.
-- For a match the reader compares mentality, 29 team instruction options and 17 individual instruction groups per active player against FM’s baseline. It also reads personalised instruction flags. A pending change or a tactical tweak the reader cannot verify blocks positions.
+- For a match the reader compares mentality, 29 team instruction options and 17 individual instruction groups per active player against FM’s baseline. It also reads personalised instruction flags. A pending change or a tactical tweak the reader cannot verify blocks projected movement.
 - The scouting panel continues to show the scout’s prediction. It does not describe the live instructions.
 
 ## How preview positions qualify
@@ -40,6 +40,8 @@ Each request uses a fresh tactic handle for all instructions and positions. The 
 Each ball zone needs two matching reads for every player. A bad point affects that zone alone. **FM Visualiser · separate tactic** identifies positions from the separate Visualiser XI. Select the **ⓘ** on a team card to see lineup details and any differences in players or roles. This keeps the current lineup. To switch to FM’s separate lineup, select **Visualiser XI** in the opponent menu above the pitch.
 
 When a zone lacks verified points, **Formation view** uses the selected opponent XI and FM’s measured formation slots. The shape stays fixed as the ball moves. **Estimated slots** identifies missing assignments filled from player positions or open slots. The formation never contributes to the verified zone count.
+
+During a match, the board can also show your current XI as a fixed shape. FM must confirm who is on the pitch and supply a distinct formation slot for every player in the selected possession state. The board keeps your manual moves and uses verified phase coordinates when they become available. The **AIWB** badge identifies the Advanced Inverted Wing-Back in possession. The defensive role stays separate.
 
 An amber dot inside **Refresh** means FM is updating the lineup. The current lineup stays visible. Background checks that finish within half a second show no dot. Before kickoff, the default order is Fixture XI, Opposition Report, Projected XI, Visualiser XI and Last XI. When all are incomplete, **Estimated XI** uses the opponent’s squad, known injuries, best positions, recent starters and minutes. An open slot means FM supplied too few names.
 

@@ -41,7 +41,7 @@ internal sealed partial class NativeTeam
         var bytes = Fm27Attributes.CreateScoringInput();
         scoring = AllocHGlobal(bytes.Length);
         Copy(bytes, 0, scoring, bytes.Length);
-        bridge = NativeLibrary.Load(Bridge);
+        bridge = NativeLibrary.Load(CareerProfile.Library);
         var dispatch = NativeLibrary.GetExport(bridge, "aiwb_attribute");
         var target = GetDelegateForFunctionPointer<Highlight>(dispatch);
         Require(GetFunctionPointerForDelegate(target) == dispatch, "Invalid attribute route");

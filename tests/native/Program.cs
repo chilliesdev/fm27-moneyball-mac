@@ -7,6 +7,84 @@ using FM27MoneyballButton;
 TabHighlightTests.Run();
 PreparationTests.Run();
 if(args.Length==1&&args[0]=="--preparation")return;
+if(args.Length==2&&args[0]=="--scan-replay")
+{
+    using var file=new StreamReader(new System.IO.Compression.GZipStream(File.OpenRead(args[1]),System.IO.Compression.CompressionMode.Decompress));
+    var header=JsonSerializer.Deserialize<JsonElement>(file.ReadLine());
+    var identity=header[1].GetString();
+    int bound=DirectoryScan.LastIndex(args[1],identity);
+    var replay=new DirectoryScan();
+    var indices=new System.Collections.Generic.HashSet<int>();
+    while(file.ReadLine() is string line)
+    {
+        using var block=JsonDocument.Parse(line);
+        foreach(var row in block.RootElement.EnumerateArray())indices.Add(row[0].GetInt32());
+    }
+    if(bound!=indices.Max())throw new Exception("Missing last player");
+    int seen=0,steps=0;
+    do
+    {
+        if(++steps>10000)throw new Exception("Discovery did not finish");
+        while(replay.Next(out int index,out bool first))
+        {
+            if(first&&index is >14019 and <=14848){replay.Miss(index,first);continue;}
+            if(indices.Contains(index)){seen++;replay.High=Math.Max(index,replay.High);}
+        }
+    }while(!replay.Finished(false,bound,0));
+    if(seen!=indices.Count)throw new Exception("Skipped player during replay");
+    Console.WriteLine($"PASS sparse directory replay · {seen} players through {bound}");
+}
+var fixtureFile=Path.GetTempFileName();
+try
+{
+    const string career="creation|665|new|1=101,2=102,3=103";
+    void WriteFixture(string body)
+    {
+        using var writer=new StreamWriter(new System.IO.Compression.GZipStream(File.Create(fixtureFile),System.IO.Compression.CompressionMode.Compress));
+        writer.WriteLine(JsonSerializer.Serialize(new object[]{2,career.Replace("new","old"),2}));
+        writer.WriteLine(body);
+    }
+    WriteFixture("[[337330,{}],[13,{}]]");
+    if(DirectoryScan.LastIndex(fixtureFile,career)!=337330||
+        DirectoryScan.LastIndex(fixtureFile,career.Replace("665","33"))!=0||
+        DirectoryScan.LastIndex(fixtureFile,career.Replace("3=103","3=999"))!=0)
+        throw new Exception("Unsafe scan bounds");
+    WriteFixture("[[337330,{}]]");
+    if(DirectoryScan.LastIndex(fixtureFile,career)!=0)throw new Exception("Truncated snapshot trusted");
+    WriteFixture("broken");
+    if(DirectoryScan.LastIndex(fixtureFile,career)!=0)throw new Exception("Damaged snapshot trusted");
+}
+finally{File.Delete(fixtureFile);}
+// The interrupted scan had 328 players at 14,019. Fixture updates added
+// another 94, but the managed XI itself contained person 81,438.
+var discovery=new DirectoryScan{High=14019,End=14848,Cursor=14849};
+discovery.Miss(14100,true);
+if(discovery.Finished(true,81438,0)||discovery.Finished(false,81438,0)||
+    !discovery.Next(out int missed,out bool initial)||missed!=14100||initial)
+    throw new Exception("Missed reply was not retried");
+discovery.Miss(missed,initial);
+if(discovery.Next(out _,out _))throw new Exception("Unbounded discovery retry");
+int attempts=0;
+while(discovery.End<81438)
+{
+    discovery.Cursor=discovery.End+1;
+    if(discovery.Finished(false,81438,0)||++attempts>300)
+        throw new Exception("Scan stopped before known squad member");
+}
+discovery.High=81438;
+discovery.Cursor=discovery.End+1;
+if(discovery.Finished(false,81438,0))throw new Exception("Stopped after live reply");
+for(int pass=0;pass<20;pass++)
+{
+    discovery.Cursor=discovery.End+1;
+    if(discovery.Finished(false,81438,83000))
+    {
+        if(discovery.End<83000+4*DirectoryScan.Page)throw new Exception("Insufficient discovery coverage");
+        break;
+    }
+    if(pass==19)throw new Exception("Directory never finished");
+}
+Console.WriteLine("PASS interrupted directory scan, late responses, sparse pages and finite end");
 var cycle=new RefreshCycle();
 const string day1="2031-11-26",day2="2031-11-27",day3="2031-11-28";
 const string cachedDay1="Last updated   ·   26 Nov 2031";

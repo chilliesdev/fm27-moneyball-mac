@@ -1,8 +1,28 @@
 # Advanced Inverted Wing-Back (AIWB)
 
-The BepInEx plugin registers AIWB as a separate in-possession role in the isolated FM27 client. The native Tactics dropdown and planner accept it at DL, DR, WBL and WBR. Both full-backs kept AIWB through a save, reload and full match. Both wing-backs completed a match with AIWB and kept the role through a save and reload. The visualiser passed all three phases on both sides. In the sixth replay both backs ran forward and inside past the DM. Profiles showed native stars on both sides at full-back and wing-back. Stability and several behaviours still need work.
+The BepInEx plugin registers AIWB as a separate in-possession role in guarded FM27 clients. The native Tactics dropdown and planner accept it at DL, DR, WBL and WBR. Both full-backs kept AIWB through a save, reload and full match. Both wing-backs completed a match with AIWB and kept the role through a save and reload. The visualiser passed all three phases on both sides. In the sixth replay both backs ran forward and inside past the DM. Profiles showed native stars on both sides at full-back and wing-back. Stability and several behaviours still need work.
 
-**Use a disposable copy only.** FM does not reserve the trial identifiers. A stock client cannot reliably decode them. Keep the plugin and all test saves out of your regular installation and careers. The plugin checks the isolated client path, build and native entry points. Only macOS ARM64 FM27 27.2.1.2536568 has been tested.
+**Keep AIWB saves separate.** Stock FM cannot reliably read the trial role identifiers. Only macOS ARM64 FM27 27.2.1.2536568 has been tested. Keep AIWB saves and tactics out of Steam Cloud and stock FM.
+
+## Steam with Moneyball
+
+Use **Steam → Football Manager 27 → Play**. Select **Load Game → Local** or the most recent career. The names match the original local careers. Progress goes to independent copies in `~/Library/Application Support/FM27 AIWB/Steam/games`. The original saves stay in the Sports Interactive folder. Only use Local. Never move an AIWB career back to the original folder.
+
+The launcher checks the client version, game files, plugin hashes, free space and memory. It backs up local saves in `~/Library/Application Support/FM27 AIWB/Steam Backups` before starting the game. It retains the prior backup in `previous` when a file changes. The game process cannot write to the original profile or backups. The plugin releases the career folder after Moneyball loads and the role checks pass. A failed startup can leave the copies in `.awaiting-aiwb`. Leave that folder in place for the next compatible launch. If Steam stops at launch, check `FM27-BepInEx/AIWB/launch.log`, `FM27-BepInEx/launch.log` and `BepInEx/LogOutput.log`. Revalidate the integration after game or plugin updates.
+
+Save locally and wait for completion before quitting. An intermittent crash on the Backtrace breadcrumbs thread can occur after Unity shutdown, including after returning to the start screen. The AIWB workaround for reflection rendering also applies in this profile.
+
+### Install or restore the pinned Moneyball launcher
+
+Requires the existing Moneyball Steam launch option and supported launcher. Close FM. From the repository root run the following commands for a fresh install.
+
+```sh
+dotnet build tools/aiwb-trace -c Release
+xcrun clang -arch arm64 -dynamiclib tools/aiwb-trace/RoleScore.S tools/aiwb-trace/Inversion.c -o tools/aiwb-trace/bin/Release/net6.0/libAiwbScore.dylib
+python3 -B tools/aiwb-trace/install_steam.py
+```
+
+With FM closed, run `python3 -B tools/aiwb-trace/install_steam.py --rollback` to restore the prior Moneyball launcher. This keeps the separate AIWB careers and backups. The installer refuses to overwrite an existing profile.
 
 ## Play in a separate career
 

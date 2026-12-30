@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -34,8 +35,96 @@ internal sealed class PlayerRecord
     }
 }
 
+internal sealed class DirectoryScan
+{
+    // A snapshot can be too old to restore statistics but still indicate
+    // how far to scan. Only read person indices from the same career. Run
+    // off Unity's thread and bound memory to one compressed-directory block.
+    internal static int LastIndex(string path,string identity)
+    {
+        if(string.IsNullOrEmpty(identity)||!File.Exists(path))return 0;
+        try
+        {
+            using var input=new GZipStream(File.OpenRead(path),CompressionMode.Decompress);
+            var buffer=new byte[2*1024*1024];
+            int used=0,count=0,last=0,expected=0;
+            while(used<buffer.Length)
+            {
+                int read=input.Read(buffer,used,buffer.Length-used);
+                if(read==0)return used==0&&count==expected?last:0;
+                int start=0,end=used+read;
+                for(int i=used;i<end;i++)
+                {
+                    if(buffer[i]!=10)continue;
+                    var line=buffer.AsMemory(start,i-start);
+                    start=i+1;
+                    if(expected==0)
+                    {
+                        using var doc=JsonDocument.Parse(line);
+                        var header=doc.RootElement;
+                        if(header.GetArrayLength()<3||header[0].GetInt32()!=2)return 0;
+                        var old=header[1].GetString()?.Split('|');
+                        var now=identity.Split('|');
+                        if(old?.Length!=4||now.Length!=4||old[0]!=now[0]||old[1]!=now[1]||
+                            old[3].Split(',').Intersect(now[3].Split(',')).Take(3).Count()!=3)return 0;
+                        expected=header[2].GetInt32();
+                        if(expected is <1 or >1000000)return 0;
+                        continue;
+                    }
+                    var json=new Utf8JsonReader(line.Span);
+                    if(!json.Read()||json.TokenType!=JsonTokenType.StartArray)return 0;
+                    while(json.Read()&&json.TokenType==JsonTokenType.StartArray)
+                    {
+                        if(!json.Read()||!json.TryGetInt32(out int index)||index is <1 or >2000000)return 0;
+                        last=Math.Max(last,index);
+                        if(++count>expected||!json.Read()||json.TokenType!=JsonTokenType.StartObject)return 0;
+                        json.Skip();
+                        if(!json.Read()||json.TokenType!=JsonTokenType.EndArray)return 0;
+                    }
+                    if(json.TokenType!=JsonTokenType.EndArray||json.Read())return 0;
+                }
+                used=end-start;
+                if(start>0)Buffer.BlockCopy(buffer,start,buffer,0,used);
+            }
+        }
+        catch(Exception e) when(e is IOException or InvalidDataException or InvalidOperationException
+            or UnauthorizedAccessException or JsonException or FormatException){return 0;}
+        return 0;
+    }
+
+    internal const int Page=512;
+    internal int Cursor=1, End=Page, High;
+    private readonly Queue<int> _missed=new();
+    internal void Miss(int index,bool first)
+    {
+        if(first)_missed.Enqueue(index);
+    }
+    internal bool Next(out int index,out bool first)
+    {
+        first=!_missed.TryDequeue(out index);
+        if(!first)return true;
+        if(Cursor>End)return false;
+        index=Cursor++;
+        return true;
+    }
+    // A gap or missing callbacks in one page do not prove the end of FM's
+    // person table. Previously observed counts guide reads, never rankings.
+    internal bool Finished(bool pending,int knownIndex,int cachedCount)
+    {
+        if(Cursor<=End)return false;
+        if(High<=End-Page)
+        {
+            if(pending||_missed.Count>0)return false;
+            if(End>=Math.Max(High,Math.Max(knownIndex,cachedCount))+4*Page)return true;
+        }
+        End+=Page;
+        return false;
+    }
+}
+
 internal sealed class PlayerDirectory
 {
+    internal int ScanThrough;
     internal string Previous;
     internal bool Rollback, Fixtures;
     internal FixtureCalendar Calendar;
@@ -98,7 +187,7 @@ internal sealed class ScoutWorker : IDisposable
     private Task<JsonElement> _job;
     private bool _disposed;
     private PlayerDirectory _restored;
-    internal void Restore(string identity) => Query(new {view="Restore",snapshot=Snapshot,identity,fingerprints=true,fixtures=true});
+    internal void Restore(string identity) => Query(new {view="Restore",snapshot=Snapshot,identity,fingerprints=true,fixtures=true},identity);
     internal void Checkpoint(string identity,int count) => Query(new {view="Checkpoint",snapshot=Snapshot,identity,count});
     internal static string CalendarPath=>Path.Combine(Plugin.DirectoryPath,"moneyball.fixtures");
     private static string Snapshot => Path.Combine(Plugin.DirectoryPath,"moneyball.world.gz");
@@ -124,7 +213,7 @@ internal sealed class ScoutWorker : IDisposable
         return child;
     }
 
-    internal void Query(object request)
+    internal void Query(object request,string restoreIdentity=null)
     {
         if (Busy || _disposed) return;
 
@@ -139,6 +228,8 @@ internal sealed class ScoutWorker : IDisposable
             if(result.TryGetProperty("directory",out _))
             {
                 _restored=PlayerDirectory.Decode(result);
+                if(_restored.Roster.Count==0)
+                    _restored.ScanThrough=DirectoryScan.LastIndex(Snapshot,restoreIdentity);
                 // Do not hold the large JSON document on the game thread.
                 return JsonSerializer.SerializeToElement(new {ack=true,restored=_restored.Roster.Count});
             }

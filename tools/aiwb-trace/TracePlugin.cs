@@ -8,13 +8,11 @@ using UnityEngine;
 
 namespace AiwbTrace;
 
-// Only the isolated Visualiser client. The optional native test uses its
-// own XI. Only --aiwb-role extends the disposable career selector.
-[BepInPlugin(Id, "AIWB role trace", "0.1.0")]
+[BepInDependency("com.fm27.moneyball.button", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInPlugin(Id, "AIWB role trace", "0.2.0")]
 public sealed class TracePlugin : BasePlugin
 {
     private const string Id = "com.fm27.moneyball.aiwb.trace";
-    private const string Root = "/private/tmp/mb-prep-9e6f/auto44/";
     private static ManualLogSource logger;
     private static NativeTeam observer;
     private readonly Harmony hooks = new(Id);
@@ -48,10 +46,19 @@ public sealed class TracePlugin : BasePlugin
                 observer = new NativeTeam();
                 if (Environment.GetEnvironmentVariable("FM27_AIWB_ROLE") == "1")
                 {
+                    if (CareerProfile.Integrated &&
+                        (!IL2CPPChainloader.Instance.Plugins.TryGetValue("com.fm27.moneyball.button", out var moneyball)
+                        || moneyball.Instance == null))
+                        throw new InvalidOperationException("Moneyball was not loaded");
                     observer.EnableSelector();
                     RegistryProbe.Register(source);
                     observer.Activate();
-                    logger.LogInfo("AIWB selector active in isolated client.");
+                    if (CareerProfile.Integrated)
+                    {
+                        CareerProfile.Publish(CareerProfile.Data);
+                        logger.LogInfo("AIWB and Moneyball active. Local AIWB careers unlocked.");
+                    }
+                    else logger.LogInfo("AIWB selector active in isolated client.");
                 }
                 else observer.ObserveSelection();
                 logger.LogInfo("Native role menu observer ready.");
@@ -59,6 +66,11 @@ public sealed class TracePlugin : BasePlugin
         }
         catch (Exception error)
         {
+            if (CareerProfile.Integrated)
+            {
+                logger?.LogError("AIWB startup failed. Careers remain locked. " + error.Message);
+                Application.Quit();
+            }
             RegistryProbe.Remove();
             observer?.Dispose();
             observer = null;
@@ -69,12 +81,9 @@ public sealed class TracePlugin : BasePlugin
 
     public override void Load()
     {
-        if (Application.version != "27.2.1.2536568" ||
-            !Application.dataPath.StartsWith(Root + "shadow/FMAuto44.app/", StringComparison.Ordinal) ||
-            Environment.GetEnvironmentVariable("CFFIXED_USER_HOME") != Root + "home" ||
-            !File.Exists(Root + "guard.sb"))
+        if (!CareerProfile.Configure(Application.version, Application.dataPath))
         {
-            Log.LogWarning("AIWB trace inactive outside the matching QA client.");
+            Log.LogWarning("AIWB inactive. Check the FM27 version, launcher and career profile.");
             return;
         }
 

@@ -21,6 +21,8 @@ internal sealed record PreparationRole(string Code,string Name)
         [44]=new("IWB","Inside Wing-Back"),
         [52]=new("IFB","Inside Full-Back"),
         [55]=new("PWB","Playmaking Wing-Back"),
+        // FM27 AIWB uses bit 58 in the full IP word. 51 is its packed save index.
+        [58]=new("AIWB","Advanced Inverted Wing-Back"),
         [1]=new("CB","Centre-Back"),
         [14]=new("ACB","Advanced Centre-Back"),
         [24]=new("BCB","Ball-Playing Centre-Back"),

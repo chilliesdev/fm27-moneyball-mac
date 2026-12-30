@@ -23,7 +23,7 @@ internal sealed partial class LiveFeed
         internal Bindings.Key Key;
         internal int Club, Apps;
         internal double? Minutes,Rating;
-        internal bool Valid, Measured, Shared, Failed, NoDivision;
+        internal bool Valid, Measured, Shared, Failed, NoDivision, FirstProbe;
     }
 
     private static readonly string[] Identify={"IsPlayer"};
@@ -92,6 +92,8 @@ internal sealed partial class LiveFeed
         if(_waitingSince==0)_waitingSince=_now;
         _started=true;
         _nextRead=0;
+        _scanThrough=directory?.ScanThrough??0;
+        if(_scanThrough>0)Plugin.Logger.LogInfo($"World scan through at least {_scanThrough:N0}. No old results imported.");
         if(directory?.Roster.Count>0)
         {
             _records=directory.Records;_genderChecks=directory.GenderChecks;
@@ -101,7 +103,7 @@ internal sealed partial class LiveFeed
             _knownClubs=directory.Clubs;
             _leagueSamples=directory.LeagueSamples;
             _discovering=false;
-            _high=_roster.Max();
+            _directory.High=_roster.Max();
             if(directory.Fixtures)
             {
                 _checking=false;_passes=1;
@@ -121,7 +123,8 @@ internal sealed partial class LiveFeed
     }
     private readonly Queue<(int index,bool attached)> _bio=new();
     private List<int> _roster=new();
-    private int _cursor=1,_high,_range=512,_end,_scan,_outstanding,_passes,_updated,_errors;
+    private DirectoryScan _directory=new();
+    private int _scanThrough,_end,_scan,_outstanding,_passes,_updated,_errors;
     private float _now,_again,_began,_progress;
     private string _clock="",_passClock="";
     private bool _discovering=true,_checking=true;
@@ -143,15 +146,15 @@ internal sealed partial class LiveFeed
         _idleFrames=0;_idleStart=0;
         _frames=_fields=_verified=0;_work=0;
         _hits=_logged=_incomplete=0;_observed=_clock=_directoryDate="";FirstResultAt=_changedAt=0;
-        _cursor=1;_high=_end=_scan=_outstanding=_passes=_updated=_errors=0;_range=512;
+        _directory=new();_end=_scan=_outstanding=_passes=_updated=_errors=0;
         _again=_began=_progress=0;_clock=_passClock=Status="";
         _discovering=_checking=true;Removed.Clear();WorldChanged=false;
     }
 
-    private void Send(int index,string kind,string[] fields,bool team=false)
+    private void Send(int index,string kind,string[] fields,bool team=false,bool firstProbe=false)
     {
         var person=new PersonReference(index);
-        var r=new Read{Index=index,Start=_readTime,Kind=kind,Person=person,Left=fields.Length+(team?Team.Length:0)};
+        var r=new Read{Index=index,FirstProbe=firstProbe,Start=_readTime,Kind=kind,Person=person,Left=fields.Length+(team?Team.Length:0)};
         if(kind is "bio" or "stats" or "verify")
         {
             r.Row=new Batch{Index=index};
@@ -198,7 +201,7 @@ internal sealed partial class LiveFeed
             switch(field)
             {
                 case "IsPlayer":
-                    _high=Math.Max(_high,r.Index);
+                    _directory.High=Math.Max(_directory.High,r.Index);
                     r.Valid=value?.AsString()=="True";
                     break;
                 case "UniqueId":
@@ -266,6 +269,7 @@ internal sealed partial class LiveFeed
         {
             if(r.Failed)
             {
+                _directory.Miss(r.Index,r.FirstProbe);
                 if(_records.TryGetValue(r.Index,out var known))known.Complete=false;
                 return;
             }
@@ -444,6 +448,7 @@ internal sealed partial class LiveFeed
             if(_tree.TryGetNode(ref expired,out _))_tree.Remove(ref expired);
             if(r.Kind=="find")
             {
+                _directory.Miss(r.Index,r.FirstProbe);
                 if(_records.TryGetValue(r.Index,out var cached))cached.Complete=false;
             }
             else if(r.Kind=="bio" && PlayerDirectory.MissingDivisionName(r.Row.Data,r.Left,r.NoDivision))
@@ -476,7 +481,7 @@ internal sealed partial class LiveFeed
             {
                 // July resets the season totals, including players with no fixture.
                 _session++;ResetFixtures();_knownClubs.Clear();_leagueSamples.Clear();
-                _passes=0;_cursor=1;_range=_high+512;_discovering=true;
+                _passes=0;_directory=new(){End=_directory.High+DirectoryScan.Page,High=_directory.High};_discovering=true;
                 foreach(var record in _records.Values)record.Described=false;
             }
             else if(clockChanged)MatchesSince(_directoryDate);
@@ -549,21 +554,19 @@ internal sealed partial class LiveFeed
             Send(b.index,"bio",Bio,b.attached);budget-=Bio.Length+(b.attached?Team.Length:0);
         }
         n=0;
-        while(_discovering&&_cursor<=_range&&budget>0&&n++<Math.Max(4,limit/3)&&TimeLeft()
+        while(_discovering&&budget>0&&n++<Math.Max(4,limit/3)&&TimeLeft()
             &&_inspect.Count<1024&&_bio.Count<1024&&_detail.Count+_verify.Count<1024)
         {
-            int index=_cursor++;
-            Send(index,"find",Identify);budget--;
+            if(!_directory.Next(out int index,out bool first))break;
+            Send(index,"find",Identify,firstProbe:first);budget--;
         }
-        if(_discovering&&_cursor>_range)
+        if(_discovering&&_directory.Cursor>_directory.End&&
+            _directory.Finished(_reads.Values.Any(x=>x.Kind=="find"),
+                Math.Max(_scanThrough,_squad.Count==0?0:_squad.Keys.Max()),_cache?.CachedCount??0))
         {
-            if(_high>_range-512)_range+=512;
-            else if(_reads.Count==0||!_reads.Values.Any(x=>x.Kind=="find"&&_readTime-x.Start<1.5f))
-            {
-                _discovering=false;
-                _roster.RemoveAll(i=>!_records.ContainsKey(i));
-                Plugin.Logger.LogInfo($"World directory through {_high:N0} · {_records.Count:N0} players");
-            }
+            _discovering=false;
+            _roster.RemoveAll(i=>!_records.ContainsKey(i));
+            Plugin.Logger.LogInfo($"World directory through {_directory.High:N0} · {_records.Count:N0} players");
         }
         n=0;
         while(budget>0 && n++<(_inspect.Count>0?Math.Max(4,limit/7):limit) && TimeLeft())
@@ -620,7 +623,7 @@ internal sealed partial class LiveFeed
         {
             if((int)(_now-_began)/20>_logged){
                 _logged=(int)(_now-_began)/20;
-                Plugin.Logger.LogInfo($"World · {Status} · {_frames} frames · {_work/_frames:0.00} ms dispatch/frame · {_fields:N0} fields · {_cursor} references · {_updated} updates · {_outstanding} pending · {_errors} errors");
+                Plugin.Logger.LogInfo($"World · {Status} · {_frames} frames · {_work/_frames:0.00} ms dispatch/frame · {_fields:N0} fields · {_directory.Cursor} references · {_updated} updates · {_outstanding} pending · {_errors} errors");
             }
             _progress=_now+1;
             Status=!_checking?(_incomplete>0?$"{_records.Count-_incomplete:N0} players   ·   {_incomplete:N0} pending":$"Live   ·   {_records.Count:N0} players"):_discovering?(_restored&&_passes==0?$"Checking players   ·   {_verified:N0} / {_records.Count:N0}":$"Finding players   ·   {_records.Count:N0}") :

@@ -1,17 +1,27 @@
 #!/bin/bash
-# Test client only. Use the installed mod's existing APFS shadow and launcher.
+# Use the installed mod's existing APFS shadow and launcher.
 set -euo pipefail
 # Keep the normal FM preferences intact. Only layout tests request a small window.
-case "$#" in
-    1) mode=desktop ;;
-    2) mode=$2; [[ "$mode" == --responsive || "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-role ]] || exit 2 ;;
-    *) echo "Usage: bash tools/visualiser/launch.sh /absolute/test.fm [--responsive|--aiwb-trace|--aiwb-native|--aiwb-role]" >&2; exit 2 ;;
-esac
-test -f "$1"
+if [[ "${1:-}" == --steam ]]; then
+    mode=--steam
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin PYTHONDONTWRITEBYTECODE=1
+else
+    case "$#" in
+        1) mode=desktop ;;
+        2) mode=$2; [[ "$mode" == --responsive || "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-role || "$mode" == --aiwb-steam ]] || exit 2 ;;
+        *) echo "Usage: bash tools/visualiser/launch.sh /absolute/test.fm [--responsive|--aiwb-trace|--aiwb-native|--aiwb-role|--aiwb-steam]" >&2; exit 2 ;;
+    esac
+    test -f "$1"
+fi
 guard="$(cd "$(dirname "$0")" && pwd)/launch_guard.py"
 if [[ "${FM27_QA_LAUNCH_PID:-}" != "$$" ]]; then
     exec python3 "$guard" "$0" "$@"
 fi
+if [[ "$mode" == --steam ]]; then
+    shift
+    exec /usr/bin/python3 -B "$(dirname "$guard")/steam.py" "$@"
+fi
+unset FM27_AIWB_PROFILE
 if [[ "$mode" == --responsive ]]; then
     width=1152 height=720
 else
@@ -49,13 +59,13 @@ cp "$DATA/games/config.xml" "$Q/data/games/"
 cat >"$Q/guard.sb" <<EOF
 (version 1)
 (allow default)
-(deny file-write* (subpath "$DATA") (subpath "$MOD") (subpath "$HOME/Library/Application Support/Steam/userdata") (literal "$HOME/Library/Preferences/com.SportsInteractive.FootballManager27.plist"))
+(deny file-write* (subpath "$Q/data/cloud") (subpath "$Q/backups") (subpath "$DATA") (subpath "$MOD") (subpath "$HOME/Library/Application Support/Steam/userdata") (literal "$HOME/Library/Preferences/com.SportsInteractive.FootballManager27.plist"))
 EOF
 APP="$Q/shadow/FMAuto44.app"
 mv "$Q/shadow/fm.app" "$APP"
 plutil -replace CFBundleIdentifier -string com.moneyball.auto44 "$APP/Contents/Info.plist"
 plutil -replace CFBundleName -string 'FM27 Auto 44' "$APP/Contents/Info.plist"
-if [[ "$mode" == --aiwb-role ]]; then
+if [[ "$mode" == --aiwb-role || "$mode" == --aiwb-steam ]]; then
     # Unity's SerializedType.get_Value tries to load an absent Android
     # assembly on this Mac build. Avoid that startup exception in the clone.
     python3 tools/aiwb-trace/mac_assets.py "$APP" "$Q/BepInEx/interop"
@@ -71,16 +81,25 @@ sed -i '' '/^# --- 4)/i\
 ' "$Q/run_fm27_bepinex.sh"
 grep -q 'exit 74' "$Q/run_fm27_bepinex.sh"
 unset FM27_AIWB_NATIVE FM27_AIWB_ROLE
-if [[ "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-role ]]; then
+if [[ "$mode" == --aiwb-trace || "$mode" == --aiwb-native || "$mode" == --aiwb-role || "$mode" == --aiwb-steam ]]; then
     # Do not stage the tactic automation driver for AIWB clients.
     if [[ "$mode" != --aiwb-trace ]]; then export FM27_AIWB_NATIVE=1; fi
-    if [[ "$mode" == --aiwb-role ]]; then export FM27_AIWB_ROLE=1; fi
+    if [[ "$mode" == --aiwb-role || "$mode" == --aiwb-steam ]]; then export FM27_AIWB_ROLE=1; fi
     FM27_BEPINEX_DIR="$Q/BepInEx" dotnet build tools/aiwb-trace -c Release -o "$Q/staging" \
         -p:UseSharedCompilation=false -p:NuGetAudit=false --disable-build-servers
     if [[ "$mode" != --aiwb-trace ]]; then
         xcrun clang -arch arm64 -dynamiclib tools/aiwb-trace/RoleScore.S tools/aiwb-trace/Inversion.c -o "$Q/staging/libAiwbScore.dylib"
     fi
-    cp "$Q/staging/AiwbTrace.dll" "$Q/BepInEx/plugins/"
+    if [[ "$mode" == --aiwb-steam ]]; then
+        mkdir "$Q/BepInEx/plugins/AIWB"
+        cp "$Q/staging/"{AiwbTrace.dll,libAiwbScore.dylib} "$Q/BepInEx/plugins/AIWB/"
+        cp "$MOD/BepInEx/plugins/"{FM27MoneyballButton.dll,moneyball.config.txt} "$Q/BepInEx/plugins/"
+        export FM27_AIWB_PROFILE="$Q/data" PYTHONDONTWRITEBYTECODE=1
+        printf '%s\n' 27.2.1.2536568 > "$Q/data/.aiwb-profile"
+        PYTHONPATH=tools/aiwb-trace python3 -B -c 'import steam,sys; q=steam.Path(sys.argv[1]); steam.lock_games(q/"data", q/"backups")' "$Q"
+    else
+        cp "$Q/staging/AiwbTrace.dll" "$Q/BepInEx/plugins/"
+    fi
 else
     python3 tools/visualiser/build.py
     cp "$Q/staging/MatchQA.dll" "$Q/BepInEx/plugins/"

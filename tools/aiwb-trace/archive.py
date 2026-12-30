@@ -33,9 +33,13 @@ def regular(root, path):
 def sources(root):
     if root.resolve() != root or root.stat().st_uid != os.getuid():
         raise ValueError("Unexpected test directory")
-    plugin = regular(root, root / "BepInEx/plugins/AiwbTrace.dll")
+    integrated = (root / "data/.aiwb-profile").exists()
+    dll = "AIWB/AiwbTrace.dll" if integrated else "AiwbTrace.dll"
+    marker = (b"AIWB and Moneyball active. Local AIWB careers unlocked." if integrated
+              else b"AIWB selector active in isolated client.")
+    plugin = regular(root, root / "BepInEx/plugins" / dll)
     log = regular(root, root / "BepInEx/LogOutput.log")
-    if not plugin.stat().st_size or b"AIWB selector active in isolated client." not in log.read_bytes():
+    if not plugin.stat().st_size or marker not in log.read_bytes():
         raise ValueError("Cannot confirm an AIWB role session")
     games = root / "data/games"
     regular(root, games / "Live Test.fm")

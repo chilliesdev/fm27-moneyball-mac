@@ -54,6 +54,7 @@ internal sealed class WorldCache
         }
         return result;
     }
+    internal int CachedCount=>_load.IsCompletedSuccessfully?_load.Result.Count:0;
     internal bool CanCheck(string id)=>_load.IsCompletedSuccessfully&&_load.Result.ContainsKey(id);
 
     internal bool TryRead(string id,int club,int apps,double? minutes,Dictionary<string,object> checks)

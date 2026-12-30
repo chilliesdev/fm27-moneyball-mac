@@ -344,7 +344,7 @@ internal static class PreparationTests
         foreach(bool attack in new[]{true,false})
         {
             var catalog=PreparationRole.All(attack).ToArray();
-            Check(catalog.Length==(attack?50:39)&&catalog.Select(x=>x.Code).Distinct().Count()==catalog.Length,"Role catalog");
+            Check(catalog.Length==(attack?51:39)&&catalog.Select(x=>x.Code).Distinct().Count()==catalog.Length,"Role catalog");
             foreach(var role in catalog)
             {
                 Check(PreparationRole.Find(attack,role.Code)==role,"Badge lookup");
@@ -378,6 +378,46 @@ internal static class PreparationTests
         home[6].AttackSide=-1;home[7].AttackSide=1;
         home[5].DefendSide=-1;home[7].DefendSide=1;
         LiveOnly();
+        // Udinese v Hull, 28:19. A tweak invalidated the phase grid but the
+        // on-pitch XI retained its FM assignments in both states.
+        var match=new BoardFixture{Date="2032-05-06",ManagerTeam=665};
+        match.Home.Index=33;match.Home.Name="Udinese";
+        match.Away.Index=665;match.Away.Name="Hull City";
+        match.Away.OnPitch=true;match.Away.Unavailable="FM has a tactical tweak we cannot verify.";
+        match.Home.Players.AddRange(away);
+        string[] hullIp="1 4 2097168 1048592 8 128 1049600 4096 2098176 2048 16384".Split();
+        string[] hullOop="1 4 2097168 1048592 8 1048704 8192 512 2097280 256 16384".Split();
+        string[] hullRoles="GK 288230376151711744 CB BCB IFB DLP AP WFD MPM W TF".Split();
+        for(int n=0;n<11;n++)
+        {
+            var man=new BoardPlayer(200+n);
+            man.Bind(n,true,hullIp[n],PreparationRole.Find(true,hullRoles[n]),true);
+            man.Bind(n,false,hullOop[n],PreparationRole.Find(false,oop[n]),true);
+            match.Away.Players.Add(man);
+        }
+        var back=match.Away.Players[1];
+        Check(back.Badge(true)=="AIWB"&&back.Badge(false)=="PFB"&&
+            PreparationRole.Find(false,hullRoles[1])==null&&
+            PreparationRole.Find(true,((1UL<<58)|(1UL<<22)).ToString())==back.Role(true),"AIWB duty or possession");
+        foreach(bool ballHome in new[]{true,false})
+        foreach(int phase in new[]{0,1,2})
+        {
+            var points=match.Anchors(ballHome,phase,1,new());
+            Check(points.Count==22&&points[back]==BoardFixture.FormationPoint("DR",false)&&
+                points[match.Away.Players[6]]==BoardFixture.FormationPoint(ballHome?"AMC":"MC-L",false)&&
+                match.Away.Players.All(p=>p.Visualiser.Count==0)&&
+                match.FormationNotice(ballHome,phase,1,new()).Contains("Both teams"),"Lost Hull match shape");
+        }
+        match.Away.LineupIssue="Conflicting selection";
+        Check(!match.Anchors(false,1,1,new()).ContainsKey(back),"Conflicting XI accepted");
+        match.Away.LineupIssue=null;
+        back.Attack=null;
+        Check(!match.Anchors(false,1,1,new()).ContainsKey(back),"Missing Hull slot invented");
+        back.Attack="DR";
+        match.Away.Unavailable=null;
+        foreach(var p in match.Away.Players)p.ProjectPosition(new(true,1,1),new(.61f,.32f));
+        Check(!match.UsesFormation(match.Away,new(true,1,1)),"Formation replaced valid movement");
+        Console.WriteLine("PASS Udinese v Hull match XI, AIWB and active tweak fallback");
         var drag=new BoardDrag(140,170);
         Check(!drag.Started(141,172)&&drag.Started(144,170),"Click threshold");
         Check(drag.Destination(new(.5f,.5f),240,120,1000,500)==new Spot(.6f,.4f),"Offset drag");
@@ -507,7 +547,7 @@ internal static class PreparationTests
         Check(game.Anchors(true,2,2,move).Keys.All(away.Contains),"Missing zone received a position");
         Check(PreparationPlan.Key("test",0,true)=="board test 0 True"&&
             PreparationPlan.Key("test",0,true,2)!=PreparationPlan.Key("test",0,true),"Zone key changed old plans");
-        Console.WriteLine("PASS 89 role flags, possession badges, pitch zones, native projections and 128 label layouts");
+        Console.WriteLine("PASS 90 role flags, possession badges, pitch zones, native projections and 128 label layouts");
         Console.WriteLine("PASS live match preparation, phases, predictions, movement, drawings and storage");
     }
 

@@ -20,7 +20,7 @@ internal sealed partial class NativeTeam
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint Route(IntPtr player, IntPtr state, IntPtr source, IntPtr point, IntPtr context, IntPtr caller);
-    private const string Bridge = "/private/tmp/mb-prep-9e6f/auto44/staging/libAiwbScore.dylib";
+    internal const string Bridge = "libAiwbScore.dylib";
     [DllImport(Bridge, EntryPoint = "aiwb_set_route", CallingConvention = CallingConvention.Cdecl)]
     private static extern void SetRoute(IntPtr route);
     [DllImport(Bridge, EntryPoint = "aiwb_timing", CallingConvention = CallingConvention.Cdecl)]
